@@ -2,7 +2,7 @@
 
 # Robot service
 
-[Return to the project home page](../README.en.md)
+[Return to the project home page](../README.md)
 
 The robot service (`apps/control_panel/server.py`) controls the MG400 and the vacuum suction cup.
 It uses the Python 3.12+ standard library and provides an HTTP interface.

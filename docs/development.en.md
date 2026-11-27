@@ -3,7 +3,7 @@
 # Development reference
 
 This page describes the development environment, code responsibilities, and control interfaces.
-To use existing functions, select an operating guide from the [README](../README.en.md).
+To use existing functions, select an operating guide from the [README](../README.md).
 For service installation and configuration, see [Host deployment](deploy.en.md).
 For Olares-specific settings, see [Olares configuration and maintenance](olares.en.md).
 
@@ -128,8 +128,9 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 | `src/orchestrator/` | [Recipe service](orchestrator.en.md) and `labctl`. `web/` is the [Lab Console](dashboard.en.md) |
 | `recipes/` | TOML recipes |
 | `config/trays/`, `config/proxy/`, `config/udev/` | Tray geometry, proxy template, and USB access rule templates |
-| `firmware/three-motor-demo/` | Stage Arduino firmware and wiring instructions in English |
-| `firmware/microscope-axes/` | Microscope turret and focus firmware. See the [firmware guide](../firmware/microscope-axes/README.en.md) |
+| `firmware/stage-controller-v3/` | Current stage firmware and [wiring guide](../firmware/stage-controller-v3/README.en.md) |
+| `firmware/microscope-motion-v2/` | Current turret and focus firmware. See the [firmware guide](../firmware/microscope-motion-v2/README.en.md) |
+| `firmware/legacy-firmware/` | [Older stage and microscope controllers](../firmware/legacy-firmware/README.en.md) |
 | `scripts/` | Camera preview, control mode switching, console screenshots (`console_shots.py`), test selection (`select_tests.py`), document pair checks (`check_doc_pairs.py`), agent signals (`agent_signal.py`), detector evaluation (`vision_eval.py`), and the console font (`console_font.py`) |
 | `examples/` | Single-file tutorials and notebooks |
 | `tests/` | Python and JavaScript offline tests |

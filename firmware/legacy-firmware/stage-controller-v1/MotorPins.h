@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-// Edit these pairs to match the wiring, then re-upload three-motor-demo.ino.
+// Edit these pairs to match the wiring, then re-upload stage-controller-v1.ino.
 // Each pair is {STEP, DIR}, using Arduino pin numbers (not chip/package pins).
 // Motor names in the serial commands and web app use these same assignments.
 namespace MotorPins {

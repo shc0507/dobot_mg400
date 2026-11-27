@@ -1,6 +1,8 @@
 [English](README.en.md)
 
-# 显微镜转盘与调焦固件
+# 显微镜运动控制器 v1（旧版）
+
+此目录保留旧版控制器。当前固件见 [microscope-motion-v2](../../microscope-motion-v2/README.md)。
 
 此固件在 Arduino Uno R3 上控制 2 个 A4988 驱动器。串口波特率为 115200，ASCII 命令以换行符结束。
 
@@ -19,7 +21,7 @@
 人工监督配置时，调焦电机可在未建立参考位置时手动移动。固件不知道炉体几何或转盘避让位置。自动移动前，主机必须确认调焦零点和限位。主机只允许转盘在已验证的避让位置转动，下述有界校准移动除外。
 
 物镜和轻量物镜校准可以在实测转盘范围 `NUDGE_WINDOW` 内，在工作焦点处转动。
-此例外必须具备已知调焦零点、实测限位、静止的调焦轴，以及[显微镜指南](../../docs/microscope.md)中的监督确认。
+此例外必须具备已知调焦零点、实测限位、静止的调焦轴，以及[显微镜指南](../../../docs/microscope.md)中的监督确认。
 未配置或为 `0` 时，保留避让规则。允许的正范围为 `1` 到 `20` 整步。
 服务的 `objective_nudge` 也可在此范围内于工作焦点处转动转盘。
 实验和完整物镜切换仍必须避让。
@@ -34,7 +36,7 @@
 
 ```sh
 arduino-cli core install arduino:avr
-arduino-cli compile --fqbn arduino:avr:uno firmware/microscope-axes
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/microscope-motion-v1
 ```
 
 固件不依赖外部 Arduino 库。协议测试使用 `g++`、模拟 GPIO、虚拟时钟和模拟串口输入：

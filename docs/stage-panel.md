@@ -2,7 +2,7 @@
 
 # 位移台
 
-[返回项目主页](../README.md)
+[返回项目主页](../README.ch.md)
 
 `stage-panel` 服务通过 USB 串口控制 3 个 Arduino 电机，波特率为 115200。Arduino 执行编码器闭环控制。控制台按电机轴圈数发送目标并读取实测位置。请使用 Lab Console 的 **Motion** 工作区。位移台服务没有独立网页。
 

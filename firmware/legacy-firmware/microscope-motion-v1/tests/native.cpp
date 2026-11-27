@@ -15,7 +15,7 @@ void digitalWrite(uint8_t pin, uint8_t level) {
   if ((pin == 9 || pin == 12) && level == HIGH) ++stepEdges[pin];
 }
 int digitalRead(uint8_t pin) { assert(pin < 20); return switchActive ? LOW : HIGH; }
-#include "../microscope-axes.ino"
+#include "../microscope-motion-v1.ino"
 
 int main() {
   setup();

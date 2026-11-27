@@ -9,7 +9,7 @@ This English documentation pack is for an external agent's developer or coding a
 
 Read additional repository files only when these documents point to a relevant implementation detail. The external agent does not need the repository's development history or a complete source review. Obtain experimental goals and missing physical context from the human.
 
-The [root README](../../README.en.md#connect-an-external-agent) contains the prompt to copy into a coding agent. The [operator guide](../agent-connect.en.md) explains the existing local portal and Console controls.
+The [root README](../../README.md#connect-an-external-agent) contains the prompt to copy into a coding agent. The [operator guide](../agent-connect.en.md) explains the existing local portal and Console controls.
 
 ## Adapt first, operate later
 

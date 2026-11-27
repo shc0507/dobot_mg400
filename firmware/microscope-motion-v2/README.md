@@ -2,7 +2,7 @@
 
 # 显微镜运动控制器 v2
 
-此 Arduino Uno R3 固件控制转盘和调焦 A4988 驱动器。Timer1 产生脉冲，逐渐改变速度，并在空闲时自动降低功耗。原固件保留在 `../microscope-axes/`。
+此 Arduino Uno R3 固件控制转盘和调焦 A4988 驱动器。Timer1 产生脉冲，逐渐改变速度，并在空闲时自动降低功耗。原固件保留在 `../legacy-firmware/microscope-motion-v1/`。
 
 ## 接线
 

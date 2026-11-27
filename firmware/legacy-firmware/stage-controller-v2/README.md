@@ -1,8 +1,10 @@
 [English](README.en.md)
 
-# 三个 A4988 电机演示
+# 位移台控制器 v2（旧版）
 
-在 Arduino IDE 中打开 `three-motor-demo.ino`。
+此目录保留旧版控制器。当前固件见 [stage-controller-v3](../../stage-controller-v3/README.md)。
+
+在 Arduino IDE 中打开 `stage-controller-v2.ino`。
 把 `MotorControl.h`、`MotorControl.cpp` 和 `MotorPins.h` 放在同一草图目录。
 Arduino 会自动编译 `.cpp`。
 使用库管理器。
@@ -21,8 +23,8 @@ Arduino 会自动编译 `.cpp`。
 ```sh
 arduino-cli core install arduino:avr
 arduino-cli lib install AccelStepper
-arduino-cli compile --fqbn arduino:avr:uno firmware/three-motor-demo
-python firmware/three-motor-demo/tests/run.py --library /path/to/AccelStepper
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/stage-controller-v2
+python firmware/legacy-firmware/stage-controller-v2/tests/run.py --library /path/to/AccelStepper
 ```
 
 本机检查依赖 Python 和 `g++`。
@@ -34,7 +36,7 @@ Arduino CLI 的数据、下载和用户目录使用工作区内的配置。
 
 位移台服务（`stage_controller`）驱动此草图。
 操作员使用实验室控制台运动工作区的位移台卡片：连接、细分、步进 − / 步进 +、回零、设零、检查参考、命名位置和停止位移台。
-参见[位移台说明](../../docs/stage-panel.md)。
+参见[位移台说明](../../../docs/stage-panel.md)。
 连接前，关闭串口监视器。
 
 如果主机有多个串口设备，把 `MG400_STAGE_SERIAL` 设为 Arduino 的 `/dev/serial/by-id/` 路径。

@@ -374,7 +374,7 @@ An unknown version or failed handshake refuses the connection.
 `objective_move()` waits for command acceptance, while the calling algorithm retains its objective travel estimate.
 Stop requests can interrupt a completion wait.
 Unknown transport or completion outcomes latch a fault and require an explicit reconnect.
-See the [firmware guide](../firmware/microscope-axes/README.en.md) for commands, wiring, and firmware limits.
+See the [firmware guide](../firmware/legacy-firmware/microscope-motion-v1/README.en.md) for commands, wiring, and firmware limits.
 
 The [motion firmware](../firmware/microscope-motion-v2/README.en.md) adds timer pulses, speed ramps, and sleep outputs on D6 and D7.
 It releases idle focus after 30 seconds and sleeps each inactive axis after 120 seconds. The service can release focus earlier after an operation.

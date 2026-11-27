@@ -2,7 +2,7 @@
 
 # Microscope motion controller v2
 
-This Arduino Uno R3 sketch drives the turret and focus A4988 modules. It uses Timer1 for pulses, gradual speed changes, and automatic idle power control. The original sketch remains in `../microscope-axes/`.
+This Arduino Uno R3 sketch drives the turret and focus A4988 modules. It uses Timer1 for pulses, gradual speed changes, and automatic idle power control. The original sketch remains in `../legacy-firmware/microscope-motion-v1/`.
 
 ## Wiring
 

@@ -2,7 +2,7 @@
 
 # 机器人服务
 
-[返回项目首页](../README.md)
+[返回项目首页](../README.ch.md)
 
 机器人服务（`apps/control_panel/server.py`）控制 MG400 和真空吸盘。
 它使用 Python 3.12+ 标准库，提供 HTTP 接口。

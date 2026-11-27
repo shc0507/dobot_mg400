@@ -49,7 +49,7 @@ int digitalRead(uint8_t pin) {
   return inputs[pin];
 }
 
-#include "../three-motor-demo.ino"
+#include "../stage-controller-v1.ino"
 
 using MotorControl::Direction;
 using MotorControl::HomeError;

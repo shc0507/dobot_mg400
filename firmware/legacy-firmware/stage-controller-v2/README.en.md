@@ -1,8 +1,10 @@
 [中文](README.md)
 
-# Three A4988 motor demo
+# Stage controller v2 (legacy)
 
-Open `three-motor-demo.ino` in Arduino IDE. Keep `MotorControl.h`,
+This folder preserves an older controller. The active firmware is [stage-controller-v3](../../stage-controller-v3/README.en.md).
+
+Open `stage-controller-v2.ino` in Arduino IDE. Keep `MotorControl.h`,
 `MotorControl.cpp`, and `MotorPins.h` in the same sketch directory; Arduino compiles the `.cpp`
 automatically. Install **AccelStepper by Mike McCauley** through Library Manager,
 select your board and port, then upload.
@@ -19,8 +21,8 @@ These commands run from the repository root. They compile without a board or ser
 ```sh
 arduino-cli core install arduino:avr
 arduino-cli lib install AccelStepper
-arduino-cli compile --fqbn arduino:avr:uno firmware/three-motor-demo
-python firmware/three-motor-demo/tests/run.py --library /path/to/AccelStepper
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/stage-controller-v2
+python firmware/legacy-firmware/stage-controller-v2/tests/run.py --library /path/to/AccelStepper
 ```
 
 The native checks require Python and `g++`. They link the installed AccelStepper source with fake GPIO, clock, and serial interfaces.
@@ -32,7 +34,7 @@ Use a workspace-local Arduino CLI configuration for its data, downloads, and use
 The stage service (`stage_controller`) drives this sketch. Operators use the stage
 card in the Motion workspace of the Lab Console: Connect, Stepping, Step − / Step +,
 Home, Set zero, Check reference, named positions and Stop stage. See the
-[stage guide](../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
+[stage guide](../../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
 
 If the host has more than one serial device, set `MG400_STAGE_SERIAL` to the
 `/dev/serial/by-id/` path of the Arduino. The port list then shows only that port.

@@ -125,7 +125,7 @@ AREAS = [
     ),
     ("deploy/labctl", ORCHESTRATOR),
     ("src/microscope/*", MICROSCOPE),
-    ("firmware/microscope-axes/*", MICROSCOPE),
+    ("firmware/legacy-firmware/microscope-motion-v1/*", MICROSCOPE),
     ("firmware/microscope-motion-v2/*", MICROSCOPE),
     ("src/toupcam_camera/*", ["test_toupcam_camera.py", *MICROSCOPE]),
     (

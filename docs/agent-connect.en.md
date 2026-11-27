@@ -2,7 +2,7 @@
 
 Agent Connect publishes cached device data and provides catalog commands after an explicit operator grant. The control interface uses version 6 and Phase 8. The 8082 production Console enables physical commands, including the supported furnace commands. Read streaming, normal commands and emergency Stop use separate paths.
 
-To integrate a different agent, use the [external agent integration pack](agent-connect/README.md). A human starts adaptation with the prompt in the [root README](../README.en.md#connect-an-external-agent). Read project knowledge first, then the communication contract. Adapt and check the external connector before operation. Runtime discovery checks compatibility and supplies current values; it does not trigger autonomous code changes. This page documents operation of the existing portal and Console.
+To integrate a different agent, use the [external agent integration pack](agent-connect/README.md). A human starts adaptation with the prompt in the [root README](../README.md#connect-an-external-agent). Read project knowledge first, then the communication contract. Adapt and check the external connector before operation. Runtime discovery checks compatibility and supplies current values; it does not trigger autonomous code changes. This page documents operation of the existing portal and Console.
 
 ## Local portal
 

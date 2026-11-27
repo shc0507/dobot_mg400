@@ -3,7 +3,7 @@
 # 开发参考
 
 本页说明开发环境、代码分工和控制接口。
-运行现有功能时，从 [README](../README.md) 选择操作指南。
+运行现有功能时，从 [README](../README.ch.md) 选择操作指南。
 服务的安装与配置见 [主机部署](deploy.md)，Olares 特有的设置见 [Olares 配置与维护](olares.md)。
 
 
@@ -126,8 +126,9 @@ wait "$sim_pid"
 | `src/orchestrator/` | [配方服务](orchestrator.md)和 `labctl`。`web/` 是[实验室控制台](dashboard.md) |
 | `recipes/` | TOML 配方 |
 | `config/trays/`、`config/proxy/`、`config/udev/` | 托盘几何、代理模板和 USB 访问规则模板 |
-| `firmware/three-motor-demo/` | 位移台的 Arduino 固件和接线说明（英文） |
-| `firmware/microscope-axes/` | 显微镜转盘与调焦的固件，见[固件说明](../firmware/microscope-axes/README.md) |
+| `firmware/stage-controller-v3/` | 当前位移台固件和[接线指南](../firmware/stage-controller-v3/README.md) |
+| `firmware/microscope-motion-v2/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v2/README.md) |
+| `firmware/legacy-firmware/` | [旧版位移台和显微镜控制器](../firmware/legacy-firmware/README.md) |
 | `scripts/` | 摄像头预览、控制模式切换、控制台截图（`console_shots.py`）、测试选择（`select_tests.py`）、文档对检查（`check_doc_pairs.py`）、代理信号（`agent_signal.py`）、检测模型评估（`vision_eval.py`）和控制台字体（`console_font.py`） |
 | `examples/` | 单文件教学和 notebook |
 | `tests/` | Python 和 JavaScript 离线测试 |

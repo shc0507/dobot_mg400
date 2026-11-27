@@ -1,6 +1,8 @@
 [中文](README.md)
 
-# Microscope turret and focus firmware
+# Microscope motion controller v1 (legacy)
+
+This folder preserves an older controller. The active firmware is [microscope-motion-v2](../../microscope-motion-v2/README.en.md).
 
 This sketch controls 2 A4988 drivers on an Arduino Uno R3. The serial link uses 115200 baud and newline-terminated ASCII commands.
 
@@ -19,7 +21,7 @@ Before reprogramming a board, an operator must save its existing firmware. Agent
 Manual focus moves remain available without a reference for supervised setup. The firmware does not know the furnace geometry or turret clearance. The host must require a known focus zero and limits before automated motion. The host must permit turret rotation only at the verified clearance position, except the bounded calibration moves below.
 
 Objective and light calibration can turn at working focus within the measured turret window `NUDGE_WINDOW`.
-This exception requires a known focus reference, measured limits, stationary focus, and the supervised confirmations in the [microscope guide](../../docs/microscope.en.md).
+This exception requires a known focus reference, measured limits, stationary focus, and the supervised confirmations in the [microscope guide](../../../docs/microscope.en.md).
 Unset or `0` preserves the clearance rule. The allowed positive window is `1` through `20` full steps.
 The service `objective_nudge` also turns the turret at working focus within this window.
 Experiments and full objective switches still require clearance.
@@ -34,7 +36,7 @@ Compile without a connected board:
 
 ```sh
 arduino-cli core install arduino:avr
-arduino-cli compile --fqbn arduino:avr:uno firmware/microscope-axes
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/microscope-motion-v1
 ```
 
 The sketch needs no external Arduino library. The protocol tests use `g++`, fake GPIO, a virtual clock and fake serial input:

@@ -1,8 +1,10 @@
 [中文](README.md)
 
-# Three A4988 motor demo
+# Stage controller v1 (legacy)
 
-Open `three-motor-demo.ino` in Arduino IDE. Keep `MotorControl.h`,
+This folder preserves an older controller. The active firmware is [stage-controller-v3](../../stage-controller-v3/README.en.md).
+
+Open `stage-controller-v1.ino` in Arduino IDE. Keep `MotorControl.h`,
 `MotorControl.cpp`, and `MotorPins.h` in the same sketch directory; Arduino compiles the `.cpp`
 automatically. Install **AccelStepper by Mike McCauley** through Library Manager,
 select your board and port, then upload.
@@ -17,8 +19,8 @@ These commands run from the repository root. They compile without a board or ser
 ```sh
 arduino-cli core install arduino:avr
 arduino-cli lib install AccelStepper
-arduino-cli compile --fqbn arduino:avr:uno firmware/three-motor-demo
-python firmware/three-motor-demo/tests/run.py --library /path/to/AccelStepper
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/stage-controller-v1
+python firmware/legacy-firmware/stage-controller-v1/tests/run.py --library /path/to/AccelStepper
 ```
 
 The native checks require Python and `g++`. They link the installed AccelStepper source with fake GPIO, clock, and serial interfaces.
@@ -29,7 +31,7 @@ They also reject conflicting pins and check that a disabled minimum input refuse
 The stage service (`stage_controller`) drives this sketch. Operators use the stage
 card in the Motion workspace of the Lab Console: Connect, Stepping, Step − / Step +,
 Hold − / Hold +, Home, Set zero, Check reference, named positions and Stop stage. See the
-[stage guide](../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
+[stage guide](../../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
 
 If the host has more than one serial device, set `MG400_STAGE_SERIAL` to the
 `/dev/serial/by-id/` path of the Arduino. The port list then shows only that port.
@@ -88,7 +90,7 @@ D0/D1 are reserved for serial communication. Compilation rejects overlapping ass
 D0/D1, and out-of-range numbers on boards that define `NUM_DIGITAL_PINS`. Check
 your board's pinout for any additional pin restrictions.
 
-Upload the revised sketch as the [stage guide](../../docs/stage-panel.en.md#before-use) specifies.
+Upload the revised sketch as the [stage guide](../../../docs/stage-panel.en.md#before-use) specifies.
 After upload, the **Bottom**, **Top**, and **Insert** controls and serial
 commands use the new pairs. The assignments remain in the firmware across
 restarts. The stage service needs no pin configuration. Uploading resets

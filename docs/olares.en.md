@@ -2,7 +2,7 @@
 
 # Olares configuration and maintenance
 
-[Project home](../README.en.md) · [Network](#network) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
+[Project home](../README.md) · [Network](#network) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
 
 This page covers settings and troubleshooting specific to Olares.
 See [Host deployment](deploy.en.md) for installation, updates, configuration, and daily commands.

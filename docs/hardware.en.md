@@ -2,7 +2,7 @@
 
 # Hardware control interface
 
-[Return to the home page to choose an interface](../README.en.md)
+[Return to the home page to choose an interface](../README.md)
 
 This page describes the TCP protocol and feedback checks for hardware control.
 The robot service and the mode-switch tool connect directly to the controller through TCP.

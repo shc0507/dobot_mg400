@@ -2,7 +2,7 @@
 
 # Stage
 
-[Return to the project home page](../README.en.md)
+[Return to the project home page](../README.md)
 
 The `stage-panel` service controls 3 Arduino motors through USB serial at 115200 baud. The Arduino runs the encoder control loop. The Console sends targets in shaft rotations and reads measured positions. Use **Motion** in the Lab Console. The stage service has no separate web page.
 

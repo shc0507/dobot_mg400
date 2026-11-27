@@ -2,7 +2,7 @@
 
 # Host deployment
 
-[Project home](../README.en.md) · [Installation](#installation-and-updates) · [Configuration](#configuration-file) · [Routine commands](#routine-commands) · [Connection lock](#panel-connection-lock) · [Migration](#migration-to-a-new-host)
+[Project home](../README.md) · [Installation](#installation-and-updates) · [Configuration](#configuration-file) · [Routine commands](#routine-commands) · [Connection lock](#panel-connection-lock) · [Migration](#migration-to-a-new-host)
 
 This page explains how to install, update, and run the project's services on a Linux host.
 Deployment does not depend on a specific platform. For Olares networking, code access, and USB troubleshooting, see [Olares configuration and maintenance](olares.en.md).

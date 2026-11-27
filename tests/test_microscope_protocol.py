@@ -9,7 +9,7 @@ import pytest
 from microscope.sim import MicroscopeSimulator
 
 ROOT = Path(__file__).resolve().parents[1]
-SKETCH = ROOT / "firmware/microscope-axes"
+SKETCH = ROOT / "firmware/legacy-firmware/microscope-motion-v1"
 
 
 @pytest.fixture(scope="module")

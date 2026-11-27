@@ -22,7 +22,8 @@
 | `src/toupcam_camera`, `src/cameras`, `src/microscope` | 共用 Toupcam 支持、UVC 摄像头和显微镜控制 |
 | `src/orchestrator` | 配方、运行记录和实验室控制台 |
 | `apps/control_panel`, `apps/layout-studio`, `recipes`, `config`, `deploy` | 机器人服务、离线布局编辑器、TOML 配方、配置和安装 |
-| `firmware/three-motor-demo`, `firmware/microscope-axes` | 位移台和显微镜固件 |
+| `firmware/stage-controller-v3`, `firmware/microscope-motion-v2`, `firmware/pressure-sensor` | 当前位移台、显微镜和压力传感器固件 |
+| `firmware/legacy-firmware` | 旧版位移台和显微镜固件 |
 | `docs`, `docs/adr`, `docs/agents`, `tests` | 人员指南、决定、智能体流程和离线测试 |
 
 - 每个领域使用 1 个顶层软件包。将它加入 wheel 的 `packages` 列表。轻量依赖组加入 `default-groups`。`vision-gpu` 不加入默认组或 CI。

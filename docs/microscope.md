@@ -374,7 +374,7 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 `objective_move()` 等待命令接受，调用算法仍按估算时间等待物镜行程。
 停止请求可以中断完成等待。
 传输或完成状态不确定时，程序锁存故障，必须显式重连。
-命令、接线和固件限制见[固件指南](../firmware/microscope-axes/README.md)。
+命令、接线和固件限制见[固件指南](../firmware/legacy-firmware/microscope-motion-v1/README.md)。
 
 [运动固件](../firmware/microscope-motion-v2/README.md) 增加定时脉冲、加减速和 D6、D7 休眠输出。
 调焦轴空闲 30 秒后释放。每轴空闲 120 秒后休眠。服务可在操作结束后提前释放调焦轴。

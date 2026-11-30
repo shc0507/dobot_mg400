@@ -302,7 +302,7 @@ def _joint_guard(samples):
     return None
 
 
-def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM):
+def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM, obstacles=True):
     """Check the straight move from the flange pose ``start`` to ``target`` ([x, y, z, r]).
 
     joints: the joint angles at the start, when they are known. stage: model joint values.
@@ -311,8 +311,8 @@ def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM
     ``clearance_mm``, ``along_mm``, ``pose``, ``start_clearance_mm`` (a number for a near
     obstacle) and ``swept`` (the obstacle is a stage part at an unknown position).
     When a sample breaks a joint guard, return the first such sample instead: ``guard``
-    (the broken guard), ``along_mm``, ``pose`` and ``joints``. Raise Unavailable when the
-    check cannot run.
+    (the broken guard), ``along_mm``, ``pose`` and ``joints``. obstacles=False checks only
+    the joint guards. Raise Unavailable when the check cannot run.
     """
     world = World(path, stage)
     if not (isinstance(joints, (list, tuple)) and len(joints) == 4):
@@ -320,6 +320,8 @@ def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM
     elif not all(type(value) in (int, float) and math.isfinite(value) for value in joints):
         joints = None
     samples = world.line(start, target, joints)
+    if not obstacles:
+        return _joint_guard(samples)
     # Obstacles that are inside the margin at the start, each with its start clearance.
     arm, near, far = world.arm(samples[0][2]), {}, world.env
     while far:

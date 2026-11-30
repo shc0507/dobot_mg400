@@ -48,6 +48,12 @@ def test_a_move_through_the_linkage_zone_is_refused():
     assert problem["pose"][2] == pytest.approx(163.8, abs=0.1)
 
 
+def test_the_joint_guards_run_without_the_obstacles():
+    line = ([-38.3, -236.1, 163.8, -25.4], [330, -130, 164, 0])
+    assert check(*line, obstacles=False)["guard"].startswith("J2=")
+    assert check(OVER_TRAY, [-137.2, -245.1, 163.7, -31.3], obstacles=False) is None
+
+
 def test_the_target_keeps_the_joint_margin():
     # The target J2 is about -18.6: inside the raw guard, outside the 1.05 degree margin.
     problem = check([0, -236, 163.8, -31.3], [0, -221, 163.8, -31.3])

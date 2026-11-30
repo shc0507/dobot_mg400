@@ -115,7 +115,7 @@ def _parser():
             move.add_argument(
                 "--no-collision-check",
                 action="store_true",
-                help="Send the move without the bench twin check (a taught, supervised move)",
+                help="Skip the obstacle check (a taught, supervised move); the joint guards stay",
             )
             vacuum = verb(verbs, "vacuum", sends=True)
             vacuum.add_argument("operation", choices=["suck", "release", "off"])
@@ -231,14 +231,24 @@ def current_pose(agent):
     return (None, failed) if failed else (state["actual"], None)
 
 
-def _collision(agent, state, target):
-    """Return a failure dict when the bench twin does not clear the straight move to target."""
+def _collision(agent, state, target, obstacles=True):
+    """Return a failure dict when the bench twin does not clear the straight move to target.
+
+    obstacles=False checks only the joint guards, and lets the move go when that check
+    cannot run: the robot service still checks the target joints.
+    """
     skip = "For a taught, supervised move, add --no-collision-check."
     try:
         problem = collision.check(
-            state["actual"], target, joints=state.get("joints"), stage=agent.twin_joints()
+            state["actual"],
+            target,
+            joints=state.get("joints"),
+            stage=agent.twin_joints() if obstacles else None,
+            obstacles=obstacles,
         )
     except collision.Unavailable as error:
+        if not obstacles:
+            return None
         message = f"The collision check cannot run: {error} No command was sent. {skip}"
         return failure("collision", message, device="robot")
     if problem is None:
@@ -254,10 +264,8 @@ def _collision(agent, state, target):
                 " J2 must stay at -19 degrees or more while J3 is 0 or less."
                 " In this zone the controller can raise alarm -2 with no contact."
             )
-        text += " Plan a path at a larger reach or a different height."
-        return failure(
-            "collision", f"{text} No command was sent. {skip}", device="robot", collision=problem
-        )
+        text += " Plan a path at a larger reach or a different height. No command was sent."
+        return failure("collision", text, device="robot", collision=problem)
     place = "{along_mm:g} mm along the line, at flange ({pose[0]:g}, {pose[1]:g}, {pose[2]:g})"
     where = f"'{problem['obstacle']}' ({problem['group']}) " + place.format(**problem)
     if problem["clearance_mm"] == 0:
@@ -293,17 +301,15 @@ def _shortcut(agent, args):
             return "vacuum", {"operation": args.operation}
         if verb == "move":
             target = [args.x, args.y, args.z, args.r]
-            if args.relative or not args.no_collision_check:
-                state, failed = robot_state(agent)
-                if failed:
-                    return failed
-                actual = state["actual"]
+            state, failed = robot_state(agent)
+            if failed:
+                return failed
             if args.relative:
-                target = [a + b for a, b in zip(actual, target, strict=True)]
-            if not args.no_collision_check:
-                blocked = _collision(agent, state, target)
-                if blocked:
-                    return blocked
+                target = [a + b for a, b in zip(state["actual"], target, strict=True)]
+            # --no-collision-check skips the obstacles, not the joint guards.
+            blocked = _collision(agent, state, target, obstacles=not args.no_collision_check)
+            if blocked:
+                return blocked
             params = {"targets": dict(zip("xyzr", target, strict=True))}
             if args.speed is not None:
                 params["speed"] = args.speed

@@ -56,7 +56,7 @@ Command-line options override environment settings. Empty environment values use
 | `MG400_VISION_CALIBRATION_RMS_MM` | None | `1`. Calibration acceptance limit, in mm RMS. Must be greater than 0 and at most 1 |
 | `MG400_VISION_CACHE_DIR` | None | `/var/lib/mg400/vision/yolo`. Used as the Ultralytics `YOLO_CONFIG_DIR` |
 
-The wrist camera has weights of its own: `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`, with a 1280x1280 model input.
+The wrist camera has weights of its own: `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`, with a 1280x1280 model input.
 When a wrist camera is configured and this file is there, startup also loads it, and `detect` uses it for the wrist camera.
 Without the file, `detect` uses the main weights for all cameras. The `weights` field of a `detect` result shows the file that the service used.
 The file is the `vision-wrist-weights` asset. To install it, run `install.py --fetch-assets` (see [External assets](deploy.en.md#external-assets)).
@@ -598,7 +598,8 @@ The `run` and `fit` commands keep the stored value. Fit it again after a change 
 - The fit uses the Z steps of the arm as true distances.
 - The arm terms are valid near the looks and the touches of the touch fit: look poses from X -79 to 41 and from Y -316 to -236, at Z 126 to 164, and touches near Z 23. There the result of `surface_points()` is within 0.5 mm of the place where the cup has a seal.
 - On the stage plate, the result is within 0.5 mm from a pose with the lens 200 mm or more above the surface.
-- The wrist camera weights know chips only on the tray plate. On the bare stage plate, `detect` does not find a chip.
+- The wrist camera weights know chips on the tray plate and on the bare stage plate. On a surface that the training did not get, `detect` can miss a chip or find a chip that is not there.
+- `detect` can find a chip in an object that is not on the pick surface, such as a dark gap between cables. Use only the detections on the surface that the arm picks from.
 - The pad of the cup is 4 mm wide. A chip that is narrower than about 4 mm needs the cup within 0.2 mm of the middle of its width, so a pick routine must be able to touch again 0.5 mm to the side.
 
 ## Stop and shutdown
@@ -688,16 +689,33 @@ uv run python scripts/wrist_chip_shuffle.py OUT --layouts N --move K
 - To stop a run, make a file with the name `STOP` in `OUT`. The run stops before the next chip.
 - `--no-looks` takes no frames from the look poses, for a pick test. `--sim` uses a simulated bench and sends no command to the arm.
 
-### Training of the wrist camera weights
+### Pasted chips on frames of other surfaces
 
-`scripts/wrist_chip_train.py` trains the wrist camera weights further on a labeled set that `scripts/wrist_chip_dataset.py` made.
+`scripts/wrist_chip_paste.py` makes labeled frames of a surface that has no labeled frames. It cuts the labeled chips out of tray frames and pastes them onto frames that show no chip. No person marks a chip.
 
 ```bash
-python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...]
+python scripts/wrist_chip_paste.py OUT --chips DATASET [DATASET ...] --empty DIR [DIR ...]
+```
+
+- Each `DATASET` is a labeled set of the tray that `scripts/wrist_chip_dataset.py` made. Each `DIR` contains `3840x2160` wrist camera frames that show no chip.
+- `OUT` gets `images/` and `labels/`. Each label is the outline of 1 pasted chip. The script pastes each chip fully in the region that the detector gets.
+- For each frame, the script changes the brightness of the frame and pastes 10 chips or fewer. The place, turn, size and brightness of each chip are random.
+- `--scale MIN MAX` sets the size of a pasted chip against its size on the tray and defaults to `0.55 1.15`. `--bare SHARE` sets the share of frames with no chip and defaults to `0.15`.
+- `--count` sets the number of frames and defaults to `600`. `--prefix` sets the start of each file name. `--seed` makes a run repeatable.
+- Take the frames that show no chip from the look poses of a pick. Keep the lens 170 mm to 270 mm above the surface. A chip that is smaller than 0.6 of its size on the tray looks like a scratch.
+- Pasted frames alone are not sufficient. Weights that get only pasted frames of a bright surface miss many real chips on that surface. Add real frames of the surface to the training set. Measure new weights only on real frames.
+
+### Training of the wrist camera weights
+
+`scripts/wrist_chip_train.py` trains the wrist camera weights further on labeled sets.
+
+```bash
+python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...] [--add DATASET ...]
 ```
 
 - `DATASET` contains `images/` and `labels/`. `OUT/data` gets each frame as the detector gets it: the centered 4:3 region, stretched to 1280x1280. The labels move with the frame. The script does not keep a label that is not fully in that region.
 - A frame goes to the validation part if its file name starts with a `PREFIX`. The other frames go to the training part. A file name starts with the name of its layout folder, so use the names of layouts as `PREFIX`.
+- `--add` adds more labeled sets, for example pasted frames or frames of a different surface. Each set must have file names of its own. `PREFIX` applies to all sets.
 - The training starts from `WEIGHTS` and keeps the 2 classes Chip and Robotic Arm. `OUT/runs/weights/` gets the new weights. `--epochs` defaults to `60` and `--batch` to `4`. `--prepare-only` writes `OUT/data` and does not train.
 - You must run the script in an environment that has `ultralytics` and a GPU, such as the vision environment.
 - To measure the new weights, run `scripts/vision_eval.py` with `--input-size 1280` on layouts that the training did not get.

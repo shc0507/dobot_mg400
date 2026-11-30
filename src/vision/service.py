@@ -46,7 +46,7 @@ from vision.tray import TrayCheckError, cross_check_slots, locate_tray, validate
 FIXTURES = Path(__file__).resolve().parents[2] / "tests/fixtures/vision"
 DEFAULT_WEIGHTS = "/var/lib/mg400/models/chip-arm-yolo26s-seg-v1.pt"
 # The wrist camera sees small chips from above: it has weights of its own and a larger input.
-WRIST_WEIGHTS = "/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt"
+WRIST_WEIGHTS = "/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt"
 WRIST_INPUT_SIZE = 1280
 MAX_RESULT_BYTES = 256 * 1024
 MAX_REQUEST_BYTES = 16 * 1024

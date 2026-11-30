@@ -24,10 +24,14 @@ from .suction import STEPS as VACUUM_STEPS
 
 # Arrival needs fresh, unchanged feedback for this long.
 STABLE_SECONDS = 0.4
-# End load in kg: suction tool 0.053 on the J4 axis, wrist camera and its mount 0.064 beside it.
+# End load in kg: suction tool 0.053 on the J4 axis, wrist camera and its mount 0.064 on the
+# wrist bracket. The controller takes the full mass for J2 and J3 gravity.
 PAYLOAD_KG = 0.117
-# Centre of the end load from the J4 axis at J4 = 0, in mm: X away from the base, Y to the left, Z.
-PAYLOAD_CENTER_MM = (-27, 19, 0)
+# Centre of the end load from the J4 axis, in mm. The controller turns this centre with J4, but
+# the camera turns only with J1. A centre on the J4 axis is right at every J4 angle: J4 carries
+# only the suction tool, and the flange stays level, so the centre does not change J2 or J3
+# gravity torque.
+PAYLOAD_CENTER_MM = (0, 0, 0)
 ENABLE = f"EnableRobot({PAYLOAD_KG},{','.join(map(str, PAYLOAD_CENTER_MM))})"
 
 

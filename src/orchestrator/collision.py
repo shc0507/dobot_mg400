@@ -35,12 +35,12 @@ STEP_MM = 2.0
 STEP_DEG = 1.0
 ARM_JOINTS = ("J1", "J2", "J3", "J4")
 STAGE_JOINTS = ("stage_bottom", "stage_top", "insert")
-# Model joint travel in mm. Bottom and Top: the switch-to-switch range of Auto calibrate
-# through ENCODER_STAGE of the Twin workspace, plus 0.5 mm. Insert: the twin rig range.
+# Model joint travel in mm: the switch-to-switch range of Auto calibrate through
+# ENCODER_STAGE of the Twin workspace, plus 0.5 mm.
 STAGE_TRAVEL_MM = {
     "stage_bottom": (-18.6, 18.5),
     "stage_top": (-26.1, 18.0),
-    "insert": (-100.0, 150.0),
+    "insert": (-6.7, 135.3),
 }
 # Box corners in index order 4i + 2j + k (x from i, y from j, z from k) and their faces.
 BOX_FACES = [[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1]]

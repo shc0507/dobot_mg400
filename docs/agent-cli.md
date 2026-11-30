@@ -115,6 +115,7 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 - 移动是法兰从当前 `actual` 位姿到目标的直线。检查每隔 2 mm 取 1 个点。
 - 检查使用资源 `twin-collision`，位于 `/var/lib/mg400/twin/collision.json`（见[外部资源](deploy.md#外部资源)）。位移台取实时台面工作区报告的位置。位置未知时，取模型中的位移台位置。
 - 孪生显示接触或间隙小于 10 mm 时，命令行拒绝移动，`error.code` 为 `collision`。不发送任何命令。`collision` 对象给出 `obstacle`、`group`、`arm_part`、`clearance_mm`、`along_mm`（沿直线的距离）、`pose`（该点的法兰位姿）和 `start_clearance_mm`。
+- 检查还对起点之后每个点的关节解应用 `src/mg400/joint_limits.py` 中的 MG400 关节保护：厂家范围、J3-J2 在 [-60, 60] 内，以及 J3 为 0 或更小时 J2 不小于 -19 度（平行连杆区）。在目标点，各范围留 1.05 度余量。在连杆区内，控制器可能在无接触时报警 -2 "Collision detected"，且每次使能都可能再次报警。命令行在第 1 个违反保护的点拒绝移动。此时 `collision` 对象给出 `guard`（违反的保护）、`along_mm`、`pose` 和 `joints`（该点的 J1 到 J4）。应改用更大的伸展距离或其他高度规划路径。
 - 起点处距离小于 10 mm 的障碍物是近处障碍物。移动不得更靠近它。此时 `start_clearance_mm` 是数值。允许远离它的移动。
 - 起点处已与某个障碍物接触时，不对该障碍物做检查。孪生不给出重叠深度。
 - 检查无法运行时，命令行同样拒绝移动：资源缺失，或直线上有 1 个点没有关节解。

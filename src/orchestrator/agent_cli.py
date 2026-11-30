@@ -243,6 +243,21 @@ def _collision(agent, state, target):
         return failure("collision", message, device="robot")
     if problem is None:
         return None
+    if "guard" in problem:
+        text = (
+            "The arm leaves the MG400 joint guards {along_mm:g} mm along the line, at flange "
+            "({pose[0]:g}, {pose[1]:g}, {pose[2]:g}) with joints J1-J4 ({joints[0]:g}, "
+            "{joints[1]:g}, {joints[2]:g}, {joints[3]:g}): {guard}."
+        ).format(**problem)
+        if problem["guard"].startswith("J2=") and problem["joints"][2] <= 0:
+            text += (
+                " J2 must stay at -19 degrees or more while J3 is 0 or less."
+                " In this zone the controller can raise alarm -2 with no contact."
+            )
+        text += " Plan a path at a larger reach or a different height."
+        return failure(
+            "collision", f"{text} No command was sent. {skip}", device="robot", collision=problem
+        )
     place = "{along_mm:g} mm along the line, at flange ({pose[0]:g}, {pose[1]:g}, {pose[2]:g})"
     where = f"'{problem['obstacle']}' ({problem['group']}) " + place.format(**problem)
     if problem["clearance_mm"] == 0:

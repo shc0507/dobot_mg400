@@ -427,6 +427,26 @@ def test_robot_move_refusal_names_the_clearance(monkeypatch, change, text):
     assert http.sent("api/console/command/robot") == []
 
 
+def test_robot_move_refusal_names_the_joint_guard(monkeypatch):
+    problem = {
+        "guard": "J2=-19.4 degrees outside uncalibrated reference range [-19, 85]",
+        "along_mm": 63.9,
+        "pose": [23.1, -218.4, 163.8, -21.2],
+        "joints": [-84.6, -19.4, -17.4, 63.4],
+    }
+    monkeypatch.setattr(agent_cli.collision, "check", lambda *a, **k: problem)
+    agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
+    code, result = run_cli(["robot", "move", "1", "2", "3", "4"], agent)
+    assert code == 1 and result["error"]["code"] == "collision"
+    assert result["collision"] == problem
+    message = result["error"]["message"]
+    assert "63.9 mm along the line, at flange (23.1, -218.4, 163.8)" in message
+    assert "joints J1-J4 (-84.6, -19.4, -17.4, 63.4)" in message
+    assert "J2 must stay at -19 degrees or more while J3 is 0 or less" in message
+    assert "No command was sent." in message and "--no-collision-check" in message
+    assert http.sent("api/console/command/robot") == []
+
+
 def test_robot_move_is_refused_when_the_check_cannot_run(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_cli.collision, "WORLD", tmp_path / "missing.json")
     agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
@@ -465,6 +485,8 @@ def test_robot_stop_never_runs_the_collision_check(monkeypatch):
         # 2026-11-24: this move touched a screw on the pole of the tray camera.
         ([-69.3, -237.9, 163.7, -31.3], [-137.2, -245.1, 163.7, -31.3], "pole tube 1"),
         ([-39.0, -236.0, 163.8, -31.3], [41.0, -236.0, 163.8, -31.3], None),
+        # 2026-11-30: this move entered the linkage zone and raised alarm -2.
+        ([-38.3, -236.1, 163.8, -25.4], [330.0, -130.0, 164.0, 0.0], "guard"),
     ],
 )
 def test_robot_move_checks_the_line_in_the_bench_twin(start, target, obstacle):
@@ -476,6 +498,11 @@ def test_robot_move_checks_the_line_in_the_bench_twin(start, target, obstacle):
         assert sent == [
             {"action": "execute", "params": {"targets": dict(zip("xyzr", target, strict=True))}}
         ]
+    elif obstacle == "guard":
+        assert code == 1 and result["error"]["code"] == "collision"
+        assert result["collision"]["guard"].startswith("J2=")
+        assert "J2 must stay at -19 degrees" in result["error"]["message"]
+        assert sent == []
     else:
         assert code == 1 and result["error"]["code"] == "collision"
         assert result["collision"]["obstacle"] == obstacle

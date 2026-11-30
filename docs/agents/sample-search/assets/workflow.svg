@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1286" height="1084" viewBox="0 0 1286 1084" role="img" aria-labelledby="title desc">
+<title id="title">Proposed Sample Search workflow</title>
+<desc id="desc">Search the whole chip at 5x and save a candidate image and physical footprint. Try direct alignment at 20x. A usable image with no match permits a search only within the saved 5x footprint. After 20x confirmation, save its footprint and try direct alignment at 50x. A usable image with no match permits the 50x fallback only within the confirmed 20x footprint. Success requires final verification. A rejected 20x candidate returns to the remaining 5x candidates. An unresolved 50x result stops for review and preserves the confirmed 20x result. Only complete usable coverage without a match supports a not-found result. Unresolved or incomplete results do not permit a whole-chip high-magnification search.</desc>
+<style>
+:root { color-scheme: light dark; }
+.ink { fill: #173044; }
+.muted { fill: #526675; }
+.paper { fill: #ffffff; stroke: #d6e0e6; }
+.blue { fill: #eef3fb; stroke: #b9cae4; }
+.teal { fill: #eaf6f3; stroke: #a6cfc6; }
+.amber { fill: #fff6e9; stroke: #e5caa2; }
+.blue-ink { fill: #315b9d; }
+.teal-ink { fill: #13786f; }
+.amber-ink { fill: #9b611c; }
+.line { fill: none; stroke: #526675; stroke-width: 2; }
+.blue-line { fill: none; stroke: #315b9d; stroke-width: 2.5; }
+.teal-line { fill: none; stroke: #13786f; stroke-width: 2.5; }
+.amber-line { fill: none; stroke: #9b611c; stroke-width: 2.5; }
+.arrow { fill: #526675; }
+.dashed { stroke-dasharray: 7 7; }
+@media (prefers-color-scheme: dark) {
+  .ink { fill: #e6edf3; }
+  .muted { fill: #a6b5c2; }
+  .paper { fill: #151e28; stroke: #3d4c5c; }
+  .blue { fill: #182941; stroke: #476287; }
+  .teal { fill: #142d28; stroke: #3d675e; }
+  .amber { fill: #30271a; stroke: #745b34; }
+  .blue-ink { fill: #99baff; }
+  .teal-ink { fill: #66d8c6; }
+  .amber-ink { fill: #f0c27a; }
+  .line { stroke: #a6b5c2; }
+  .blue-line { stroke: #99baff; }
+  .teal-line { stroke: #66d8c6; }
+  .amber-line { stroke: #f0c27a; }
+  .arrow { fill: #a6b5c2; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" class="arrow"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="36" y="43" font-size="29" class="ink" font-weight="700" text-anchor="start">Find the feature at 5x. Verify it at 20x and 50x.</text>
+<text x="36" y="80" font-size="20" class="muted" font-weight="400" text-anchor="start">Proposed workflow · Direct alignment comes before a bounded local search.</text>
+<rect x="36" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
+<text x="60" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">5x · WHOLE CHIP</text>
+<text x="60" y="204" font-size="24" class="ink" font-weight="700" text-anchor="start">Search for a rough match</text>
+<text x="60" y="241" font-size="20" class="muted" font-weight="400" text-anchor="start">Acquire overlapping 5x views.</text>
+<text x="60" y="270" font-size="20" class="muted" font-weight="400" text-anchor="start">Select a candidate for verification.</text>
+<rect x="490" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
+<text x="514" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">SAVE THE 5x VIEW</text>
+<text x="514" y="207" font-size="21" class="muted" font-weight="400" text-anchor="start">Save the image, stage position,</text>
+<text x="514" y="236" font-size="21" class="muted" font-weight="400" text-anchor="start">and physical footprint.</text>
+<text x="514" y="265" font-size="21" class="muted" font-weight="400" text-anchor="start">Keep the candidate identity.</text>
+<path d="M401 209 H490" class="line" marker-end="url(#arrow)"/>
+<text x="445" y="194" font-size="17" class="muted" font-weight="400" text-anchor="middle">Found</text>
+<path d="M672 288 V349" class="line" marker-end="url(#arrow)"/>
+<rect x="490" y="350" width="365" height="142" rx="16" class="paper" stroke-width="1.5"/>
+<text x="514" y="386" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">20x · DIRECT ALIGNMENT</text>
+<text x="514" y="425" font-size="21" class="muted" font-weight="400" text-anchor="start">Match the candidate and center it.</text>
+<text x="514" y="454" font-size="21" class="muted" font-weight="400" text-anchor="start">Verify identity and focus.</text>
+<rect x="940" y="350" width="310" height="142" rx="16" class="amber" stroke-width="1.5"/>
+<text x="964" y="386" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">20x · LOCAL FALLBACK</text>
+<text x="964" y="425" font-size="21" class="muted" font-weight="400" text-anchor="start">Search only inside the</text>
+<text x="964" y="454" font-size="21" class="muted" font-weight="400" text-anchor="start">saved 5x footprint.</text>
+<path d="M855 421 H940" class="line" marker-end="url(#arrow)"/>
+<text x="897" y="368" font-size="17" class="muted" font-weight="400" text-anchor="middle">Usable</text>
+<text x="897" y="389" font-size="17" class="muted" font-weight="400" text-anchor="middle">image,</text>
+<text x="897" y="410" font-size="17" class="muted" font-weight="400" text-anchor="middle">no match</text>
+<path d="M672 492 V551" class="line" marker-end="url(#arrow)"/>
+<text x="689" y="528" font-size="18" class="teal-ink" font-weight="400" text-anchor="start">Verified</text>
+<path d="M1095 492 V592 H855" class="line" marker-end="url(#arrow)"/>
+<text x="972" y="575" font-size="18" class="teal-ink" font-weight="400" text-anchor="start">Verified</text>
+<rect x="490" y="552" width="365" height="94" rx="16" class="teal" stroke-width="1.5"/>
+<text x="514" y="589" font-size="24" class="teal-ink" font-weight="700" text-anchor="start">20x candidate confirmed</text>
+<text x="514" y="622" font-size="21" class="muted" font-weight="400" text-anchor="start">Save its image and footprint.</text>
+<path d="M672 646 V707" class="line" marker-end="url(#arrow)"/>
+<rect x="490" y="708" width="365" height="142" rx="16" class="paper" stroke-width="1.5"/>
+<text x="514" y="744" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">50x · DIRECT ALIGNMENT</text>
+<text x="514" y="783" font-size="21" class="muted" font-weight="400" text-anchor="start">Match the candidate and center it.</text>
+<text x="514" y="812" font-size="21" class="muted" font-weight="400" text-anchor="start">Verify identity and focus.</text>
+<rect x="940" y="708" width="310" height="142" rx="16" class="amber" stroke-width="1.5"/>
+<text x="964" y="744" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">50x · LOCAL FALLBACK</text>
+<text x="964" y="783" font-size="21" class="muted" font-weight="400" text-anchor="start">Search only inside the</text>
+<text x="964" y="812" font-size="21" class="muted" font-weight="400" text-anchor="start">confirmed 20x footprint.</text>
+<path d="M855 779 H940" class="line" marker-end="url(#arrow)"/>
+<text x="897" y="726" font-size="17" class="muted" font-weight="400" text-anchor="middle">Usable</text>
+<text x="897" y="747" font-size="17" class="muted" font-weight="400" text-anchor="middle">image,</text>
+<text x="897" y="768" font-size="17" class="muted" font-weight="400" text-anchor="middle">no match</text>
+<path d="M672 850 V909" class="line" marker-end="url(#arrow)"/>
+<text x="689" y="886" font-size="18" class="teal-ink" font-weight="400" text-anchor="start">Verified</text>
+<path d="M1095 850 V950 H855" class="line" marker-end="url(#arrow)"/>
+<text x="972" y="933" font-size="18" class="teal-ink" font-weight="400" text-anchor="start">Verified</text>
+<rect x="490" y="910" width="365" height="94" rx="16" class="teal" stroke-width="1.5"/>
+<text x="514" y="947" font-size="24" class="teal-ink" font-weight="700" text-anchor="start">Final target verified at 50x</text>
+<text x="514" y="980" font-size="21" class="muted" font-weight="400" text-anchor="start">Save the final image and result.</text>
+<rect x="36" y="350" width="365" height="468" rx="16" class="amber" stroke-width="1.5"/>
+<text x="60" y="388" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">IF VERIFICATION STILL FAILS</text>
+<text x="60" y="429" font-size="24" class="ink" font-weight="700" text-anchor="start">Keep the result explicit</text>
+<text x="60" y="470" font-size="20" class="muted" font-weight="400" text-anchor="start">Usable coverage complete:</text>
+<text x="60" y="502" font-size="20" class="muted" font-weight="400" text-anchor="start">No match: not found.</text>
+<text x="60" y="534" font-size="20" class="muted" font-weight="400" text-anchor="start">Multiple matches: ambiguous.</text>
+<text x="60" y="566" font-size="20" class="muted" font-weight="400" text-anchor="start">Missing evidence: incomplete.</text>
+<path d="M60 592 H377" class="amber-line"/>
+<text x="60" y="632" font-size="20" class="muted" font-weight="400" text-anchor="start">20x rejection: next 5x candidate.</text>
+<text x="60" y="663" font-size="20" class="muted" font-weight="400" text-anchor="start">50x unresolved: stop for review.</text>
+<text x="60" y="694" font-size="20" class="muted" font-weight="400" text-anchor="start">Keep the confirmed 20x result.</text>
+<text x="60" y="725" font-size="20" class="muted" font-weight="400" text-anchor="start">Keep partial images and coverage.</text>
+<text x="60" y="756" font-size="20" class="muted" font-weight="400" text-anchor="start">Do not expand the search beyond</text>
+<text x="60" y="787" font-size="20" class="muted" font-weight="400" text-anchor="start">the allowed physical footprint.</text>
+<text x="36" y="1051" font-size="21" class="muted" font-weight="400" text-anchor="start">No whole-chip scan at 20x or 50x. An accepted motion command does not verify a feature.</text>
+</g>
+</svg>

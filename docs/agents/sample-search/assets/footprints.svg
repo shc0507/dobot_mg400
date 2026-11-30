@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1254" height="918" viewBox="0 0 1254 918" role="img" aria-labelledby="title desc">
+<title id="title">Nested physical footprints for Sample Search</title>
+<desc id="desc">A chip contains a saved 5x footprint. That footprint contains a confirmed 20x footprint, which contains the final 50x target view. A 20x fallback is restricted to the saved 5x footprint. A 50x fallback is restricted to the confirmed 20x footprint. Only 5x searches the whole chip. Sizes and positions are illustrative rather than exact magnification ratios.</desc>
+<style>
+:root { color-scheme: light dark; }
+.ink { fill: #173044; }
+.muted { fill: #526675; }
+.paper { fill: #ffffff; stroke: #d6e0e6; }
+.blue { fill: #eef3fb; stroke: #b9cae4; }
+.teal { fill: #eaf6f3; stroke: #a6cfc6; }
+.amber { fill: #fff6e9; stroke: #e5caa2; }
+.blue-ink { fill: #315b9d; }
+.teal-ink { fill: #13786f; }
+.amber-ink { fill: #9b611c; }
+.line { fill: none; stroke: #526675; stroke-width: 2; }
+.blue-line { fill: none; stroke: #315b9d; stroke-width: 2.5; }
+.teal-line { fill: none; stroke: #13786f; stroke-width: 2.5; }
+.amber-line { fill: none; stroke: #9b611c; stroke-width: 2.5; }
+.arrow { fill: #526675; }
+.dashed { stroke-dasharray: 7 7; }
+@media (prefers-color-scheme: dark) {
+  .ink { fill: #e6edf3; }
+  .muted { fill: #a6b5c2; }
+  .paper { fill: #151e28; stroke: #3d4c5c; }
+  .blue { fill: #182941; stroke: #476287; }
+  .teal { fill: #142d28; stroke: #3d675e; }
+  .amber { fill: #30271a; stroke: #745b34; }
+  .blue-ink { fill: #99baff; }
+  .teal-ink { fill: #66d8c6; }
+  .amber-ink { fill: #f0c27a; }
+  .line { stroke: #a6b5c2; }
+  .blue-line { stroke: #99baff; }
+  .teal-line { stroke: #66d8c6; }
+  .amber-line { stroke: #f0c27a; }
+  .arrow { fill: #a6b5c2; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" class="arrow"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="36" y="43" font-size="29" class="ink" font-weight="700" text-anchor="start">Each higher objective searches a smaller saved area.</text>
+<text x="36" y="80" font-size="21" class="muted" font-weight="400" text-anchor="start">A footprint is the physical chip area captured by an image.</text>
+<path d="M90 140 H699 L749 190 V748 L699 798 H90 L40 748 V190 Z" class="paper" stroke-width="2"/>
+<text x="73" y="190" font-size="18" class="muted" font-weight="700" text-anchor="start">CHIP OUTLINE</text>
+<text x="73" y="225" font-size="21" class="muted" font-weight="400" text-anchor="start">Whole-chip search uses 5x only.</text>
+<rect x="125" y="277" width="548" height="441" rx="10" class="blue" stroke-width="1.5"/>
+<text x="151" y="316" font-size="25" class="blue-ink" font-weight="700" text-anchor="start">Saved 5x footprint</text>
+<text x="151" y="350" font-size="20" class="blue-ink" font-weight="400" text-anchor="start">Boundary for the 20x fallback</text>
+<rect x="328" y="422" width="292" height="238" rx="8" class="teal" stroke-width="1.5"/>
+<text x="350" y="458" font-size="23" class="teal-ink" font-weight="700" text-anchor="start">Confirmed 20x</text>
+<text x="350" y="488" font-size="23" class="teal-ink" font-weight="700" text-anchor="start">footprint</text>
+<rect x="444" y="527" width="121" height="97" rx="6" class="amber" stroke-width="1.5"/>
+<text x="463" y="554" font-size="21" class="amber-ink" font-weight="700" text-anchor="start">50x</text>
+<circle cx="505" cy="586" r="10" class="amber-line"/>
+<path d="M505 569 V603 M488 586 H522" class="amber-line"/>
+<rect x="820" y="148" width="398" height="161" rx="16" class="blue" stroke-width="1.5"/>
+<text x="844" y="184" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">5x · SAVE CONTEXT</text>
+<text x="844" y="225" font-size="21" class="muted" font-weight="400" text-anchor="start">Keep the candidate image and</text>
+<text x="844" y="254" font-size="21" class="muted" font-weight="400" text-anchor="start">its measured position context.</text>
+<text x="844" y="283" font-size="21" class="muted" font-weight="400" text-anchor="start">Preserve the physical boundary.</text>
+<rect x="820" y="354" width="398" height="161" rx="16" class="teal" stroke-width="1.5"/>
+<text x="844" y="390" font-size="18" class="teal-ink" font-weight="700" text-anchor="start">20x · CONFIRM THE CANDIDATE</text>
+<text x="844" y="431" font-size="21" class="muted" font-weight="400" text-anchor="start">Try direct alignment first.</text>
+<text x="844" y="460" font-size="21" class="muted" font-weight="400" text-anchor="start">If needed, search the saved</text>
+<text x="844" y="489" font-size="21" class="muted" font-weight="400" text-anchor="start">5x footprint only.</text>
+<rect x="820" y="560" width="398" height="192" rx="16" class="amber" stroke-width="1.5"/>
+<text x="844" y="596" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">50x · VERIFY THE FINAL TARGET</text>
+<text x="844" y="637" font-size="21" class="muted" font-weight="400" text-anchor="start">Try direct alignment first.</text>
+<text x="844" y="666" font-size="21" class="muted" font-weight="400" text-anchor="start">If needed, search the confirmed</text>
+<text x="844" y="695" font-size="21" class="muted" font-weight="400" text-anchor="start">20x footprint only.</text>
+<text x="844" y="724" font-size="21" class="muted" font-weight="400" text-anchor="start">Verify identity, center, and focus.</text>
+<path d="M673 296 H777 V229 H820" class="blue-line"/>
+<path d="M620 440 H820" class="teal-line"/>
+<path d="M565 586 H777 V655 H820" class="amber-line"/>
+<text x="36" y="848" font-size="21" class="muted" font-weight="400" text-anchor="start">Illustrative sizes and positions. The drawing does not represent exact magnification ratios.</text>
+<text x="36" y="883" font-size="21" class="muted" font-weight="400" text-anchor="start">Measure the image-to-stage mapping before using these boundaries for motion.</text>
+</g>
+</svg>

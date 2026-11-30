@@ -47,9 +47,12 @@ STAGE = {  # model joint: (motor, sign, pulses per mm, offset mm)
     "insert": ("insert", -1, 80.0, 55.94),
 }
 MM_PER_ROTATION = 5.0  # 5 mm ball screw lead on every stage axis
-ENCODER_STAGE = {  # model joint: (motor, sign, offset mm at the lower switch); None = not measured
-    "stage_bottom": ("bottom", None, None),
-    "stage_top": ("top", None, None),
+# Model joint: (motor, sign, offset mm at the lower switch); None = not measured. The wrist
+# camera saw upper plate markers 18 and 20 at 2 calibrated positions; marker surface at
+# cup touch Z -68.75. Switch-to-switch: Bottom 7.227 rot, Top 8.635 rot.
+ENCODER_STAGE = {
+    "stage_bottom": ("bottom", 1, -18.11),
+    "stage_top": ("top", 1, -25.64),
     "insert": ("insert", None, None),
 }
 # The model shows objective 1 (10x) at work; 1 turret step = 72 deg (direction not checked).

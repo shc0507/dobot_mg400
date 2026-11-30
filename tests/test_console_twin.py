@@ -262,3 +262,27 @@ def test_encoder_stage_maps_calibrated_rotations_to_model_joints(monkeypatch):
     rows = {"stage": dict(twin._stage(raw), available=True)}
     assert twin.joints(rows)["stage_top"] is None and twin.joints(rows)["stage_bottom"] == -10.0
     assert twin.signals(rows)["stage_calibrated"] is False
+
+
+def test_the_stored_encoder_mapping_places_the_calibrated_stage():
+    """Bottom and Top have measured offsets; Insert has none, so it stays unknown."""
+    raw = {
+        "connected": True,
+        "closed_loop": True,
+        "motors": [
+            {
+                "id": name,
+                "mode": "idle",
+                "position_rotations": value,
+                "telemetry_fresh": True,
+                "encoder": "ok",
+                "calibration": "done",
+            }
+            for name, value in (("bottom", 3.6147), ("top", 4.3188), ("insert", 1.0))
+        ],
+    }
+    rows = {"stage": dict(twin._stage(raw), available=True)}
+    joints = twin.joints(rows)
+    assert joints["stage_bottom"] == pytest.approx(-0.04, abs=0.01)
+    assert joints["stage_top"] == pytest.approx(-4.05, abs=0.01)
+    assert joints["insert"] is None and twin.signals(rows)["stage_calibrated"] is False

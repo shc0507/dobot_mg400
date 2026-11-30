@@ -67,8 +67,12 @@ def test_a_move_that_starts_in_contact_is_checked_against_the_other_obstacles():
     assert check(touching, [-137.2, -245.1, 21.5, -31.3])["group"] == "fixtures"
 
 
-def stage_world(tmp_path):
-    """The fixture world with a block on a stage_top carriage, 89 mm beyond the move end."""
+def stage_world(tmp_path, monkeypatch):
+    """The fixture world with a block on a stage_top carriage, 89 mm beyond the move end.
+
+    The carriage moves along arm X, and stage_top has a travel of -70 to 45 mm.
+    """
+    monkeypatch.setitem(collision.STAGE_TRAVEL_MM, "stage_top", (-70.0, 45.0))
     world = json.loads(WORLD.read_text())
     world["nodes"].append(
         {
@@ -106,17 +110,17 @@ def stage_world(tmp_path):
 STAGE_MOVE = ([-39, -236, 163.8, -31.3], [41, -236, 163.8, -31.3])
 
 
-def test_a_stage_joint_moves_its_obstacles(tmp_path):
-    path = stage_world(tmp_path)
+def test_a_stage_joint_moves_its_obstacles(tmp_path, monkeypatch):
+    path = stage_world(tmp_path, monkeypatch)
     for value in (0.0, 45.0):
         assert collision.check(*STAGE_MOVE, path=path, stage={"stage_top": value}) is None
     problem = collision.check(*STAGE_MOVE, path=path, stage={"stage_top": -70.0, "insert": None})
     assert problem["obstacle"] == "block" and problem["group"] == "stage"
 
 
-def test_an_unknown_stage_joint_sweeps_its_obstacles_over_the_travel(tmp_path):
+def test_an_unknown_stage_joint_sweeps_its_obstacles_over_the_travel(tmp_path, monkeypatch):
     """The block reaches x 60 at the travel end -70 mm, so the move is refused."""
-    path = stage_world(tmp_path)
+    path = stage_world(tmp_path, monkeypatch)
     for stage in (None, {}, {"stage_top": None}, {"stage_top": "x"}, {"stage_top": float("nan")}):
         problem = collision.check(*STAGE_MOVE, path=path, stage=stage)
         assert problem["obstacle"] == "block" and problem["clearance_mm"] == 0
@@ -138,8 +142,8 @@ def test_the_check_says_when_it_cannot_run(tmp_path):
         check(OVER_TRAY, [float("nan"), 0.0, 163.7, 0.0])
 
 
-def test_a_move_that_starts_inside_a_swept_box_is_refused(tmp_path):
-    path = stage_world(tmp_path)
+def test_a_move_that_starts_inside_a_swept_box_is_refused(tmp_path, monkeypatch):
+    path = stage_world(tmp_path, monkeypatch)
     start = [60.0, -236.0, 163.8, -31.3]  # inside the box of the block over the travel
     for target in ([60.0, -236.0, 200.0, -31.3], [-39.0, -236.0, 163.8, -31.3]):
         problem = collision.check(start, target, path=path, stage={})
@@ -149,3 +153,14 @@ def test_a_move_that_starts_inside_a_swept_box_is_refused(tmp_path):
         collision.check(start, [60.0, -236.0, 200.0, -31.3], path=path, stage={"stage_top": 45.0})
         is None
     )
+
+
+def test_the_stage_travel_is_the_calibrated_switch_range():
+    """Auto calibrate: Bottom 0 to 7.227 rot, Top 0 to 8.635 rot, through ENCODER_STAGE."""
+    from orchestrator.web.workspaces import twin
+
+    for joint, top in (("stage_bottom", 7.227), ("stage_top", 8.635)):
+        _, sign, offset = twin.ENCODER_STAGE[joint]
+        ends = sorted(sign * twin.MM_PER_ROTATION * rotations + offset for rotations in (0, top))
+        low, high = collision.STAGE_TRAVEL_MM[joint]
+        assert low <= ends[0] - 0.4 and ends[1] + 0.4 <= high and high - low < ends[1] - ends[0] + 2

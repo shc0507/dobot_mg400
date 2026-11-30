@@ -35,11 +35,11 @@ STEP_MM = 2.0
 STEP_DEG = 1.0
 ARM_JOINTS = ("J1", "J2", "J3", "J4")
 STAGE_JOINTS = ("stage_bottom", "stage_top", "insert")
-# Model joint travel in mm: the joint ranges of the bench twin rig. Bottom stops at -34 mm,
-# where the lower plate meets the robot base column (a 25 mm gap at the measured -8.45 mm).
+# Model joint travel in mm. Bottom and Top: the switch-to-switch range of Auto calibrate
+# through ENCODER_STAGE of the Twin workspace, plus 0.5 mm. Insert: the twin rig range.
 STAGE_TRAVEL_MM = {
-    "stage_bottom": (-34.0, 40.0),
-    "stage_top": (-70.0, 45.0),
+    "stage_bottom": (-18.6, 18.5),
+    "stage_top": (-26.1, 18.0),
     "insert": (-100.0, 150.0),
 }
 # Box corners in index order 4i + 2j + k (x from i, y from j, z from k) and their faces.

@@ -424,6 +424,10 @@ class OrchestratorService:
             self.store = RunStore(self.runs_dir)
             self.started = True
             if background:
+                stream = getattr(self, "agent_stream", None)
+                if stream is not None:
+                    stream.start()
+                    self.agent_observations.start()
                 self.poller = threading.Thread(
                     target=self._poll, name="orch-service-poll", daemon=True
                 )
@@ -985,7 +989,14 @@ class OrchestratorService:
             return self._record("recovery-abort", client)
 
     def close(self):
+        control = getattr(self, "agent_control", None)
+        if control is not None:
+            control.close()
         self.dashboard.begin_close()
+        stream = getattr(self, "agent_stream", None)
+        if stream is not None:
+            stream.close()
+            self.agent_observations.close()
         self.devices.close()
         with self.lock:
             self.closing = True
@@ -1035,13 +1046,26 @@ def create_app(service, *, base_path="/"):
     app.register_blueprint(dashboard_blueprint(service, prefix))
     for blueprint in console_blueprints(service, prefix):
         app.register_blueprint(blueprint)
+    from .agent_connect.routes import register_routes
+    from .agent_connect.runtime import create_hub
+
+    if hasattr(service, "devices"):
+        if not getattr(service, "agent_stream", None):
+            service.agent_stream = create_hub(service)
+        register_routes(app, service.agent_stream, prefix=prefix + "/api/agent")
+        from .agent_connect.access import install_access
+        from .agent_connect.control import install_control
+
+        install_control(app, service, prefix=prefix, allow_physical=not service.demo)
+        install_access(app, prefix)
 
     @app.before_request
     def access():
         if request.method == "POST":
             if request.mimetype != "application/json":
                 raise ServiceError(415, "Expected Content-Type: application/json.")
-            validate_client(request.headers.get("X-MG400-Client"))
+            if not request.path.startswith(prefix + "/api/agent/control/"):
+                validate_client(request.headers.get("X-MG400-Client"))
             if not isinstance(request.get_json(), dict):
                 raise ValueError("Expected a JSON object.")
 

@@ -117,6 +117,16 @@ def test_stage_firmware_change_runs_no_host_tests():
     ]
 
 
+def test_legacy_firmware_paths_keep_their_test_selection():
+    for version in (1, 2):
+        assert select(
+            [f"firmware/legacy-firmware/stage-controller-v{version}/MotorControl.cpp"]
+        ) == ["tests"]
+    selected = select(["firmware/legacy-firmware/microscope-motion-v1/microscope-motion-v1.ino"])
+    assert "tests/test_microscope_protocol.py" in selected
+    assert "tests" not in selected
+
+
 def test_pressure_sensor_firmware_change_runs_no_host_tests():
     assert select(["firmware/pressure-sensor/pressure-sensor.ino"]) == [
         "tests/test_doc_pairs.py",

@@ -1,9 +1,11 @@
 """Check the structure and technical content of Chinese and English document pairs."""
 
 import argparse
+import posixpath
 import re
 from collections import Counter
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = "docs/agents/doc-pairs-pending.txt"
@@ -122,28 +124,34 @@ def link_target(text, start):
     return text[start:index], index
 
 
-def links_and_prose(text):
+def links_and_prose(text, source):
     targets, spans = set(), []
     starts = [match.end() for match in re.finditer(r"(?<!\\)\]\(", text)]
     starts.extend(match.end() for match in REFERENCE.finditer(text))
     for start in starts:
         target, end = link_target(text, start)
-        targets.add(normalize_target(target))
+        targets.add(normalize_target(target, source))
         spans.append((start, end))
     for match in AUTOLINK.finditer(text):
-        targets.add(normalize_target(match[1]))
+        targets.add(normalize_target(match[1], source))
         spans.append(match.span())
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + blank(text[start:end]) + text[end:]
     return targets, text
 
 
-def normalize_target(target):
+def normalize_target(target, source):
     target = re.sub(r"\\([\\()<>])", r"\1", target).split("#", 1)[0]
+    parts = urlsplit(target)
+    if not parts.scheme and not parts.netloc:
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(source), parts.path))
+        if path in {"README.md", "README.ch.md", "/README.md", "/README.ch.md"}:
+            path = posixpath.relpath("README.md", posixpath.dirname(source) or ".")
+            return path + ("?" + parts.query if parts.query else "")
     return re.sub(r"\.en\.md(?=$|\?)", ".md", target)
 
 
-def features(text):
+def features(text, source):
     prose, blocks, errors = split_fences(text)
     prose = re.sub(r"<!--.*?-->", lambda match: blank(match[0]), prose, flags=re.DOTALL)
     spans = set()
@@ -156,7 +164,7 @@ def features(text):
         return blank(match[0])
 
     prose = INLINE_CODE.sub(remove_code, prose)
-    targets, prose = links_and_prose(prose)
+    targets, prose = links_and_prose(prose, source)
     headings = Counter()
     lines = prose.splitlines()
     for index, line in enumerate(lines):
@@ -177,23 +185,24 @@ def features(text):
 def document_pairs(root):
     paths = set()
     for pattern in (
-        "README.md",
-        "README.en.md",
         "docs/*.md",
         "docs/adr/*.md",
-        "firmware/*/README.md",
-        "firmware/*/README.en.md",
+        "firmware/**/README.md",
+        "firmware/**/README.en.md",
     ):
         for path in root.glob(pattern):
             if path.is_file():
                 relative = path.relative_to(root).as_posix()
                 paths.add(re.sub(r"\.en\.md$", ".md", relative))
-    return [(name, name[:-3] + ".en.md") for name in sorted(paths)]
+    pairs = [(name, name[:-3] + ".en.md") for name in sorted(paths)]
+    if (root / "README.md").is_file() or (root / "README.ch.md").is_file():
+        pairs.insert(0, ("README.ch.md", "README.md"))
+    return pairs
 
 
-def differences(chinese, english):
-    left, left_errors = features(chinese)
-    right, right_errors = features(english)
+def differences(chinese, english, chinese_path, english_path):
+    left, left_errors = features(chinese, chinese_path)
+    right, right_errors = features(english, english_path)
     errors = [f"Chinese document: {error}" for error in left_errors]
     errors.extend(f"English document: {error}" for error in right_errors)
     for field in left:
@@ -226,6 +235,8 @@ def check_repository(root):
         messages = differences(
             (root / chinese).read_text(encoding="utf-8"),
             (root / english).read_text(encoding="utf-8"),
+            chinese,
+            english,
         )
         errors.extend(f"{chinese} <-> {english}: {message}" for message in messages)
     return errors

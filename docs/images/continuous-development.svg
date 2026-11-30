@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="804" viewBox="0 0 1200 804" role="img" aria-labelledby="title desc">
+<title id="title">Two development cycles. One communication contract.</title><desc id="desc">Console tools and the agent operator evolve separately. Each side develops, tests, and releases its own implementation. Contract checks and supervised trials connect the two cycles. Automatic deployment is not implied.</desc>
+<style>
+:root { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  [fill="#173044"] { fill: #e6edf3; }
+  [stroke="#173044"] { stroke: #e6edf3; }
+  [fill="#526675"] { fill: #a6b5c2; }
+  [stroke="#526675"] { stroke: #a6b5c2; }
+  [fill="#13786f"] { fill: #66d8c6; }
+  [stroke="#13786f"] { stroke: #66d8c6; }
+  [fill="#9b611c"] { fill: #f0c27a; }
+  [stroke="#9b611c"] { stroke: #f0c27a; }
+  [fill="#315b9d"] { fill: #99baff; }
+  [stroke="#315b9d"] { stroke: #99baff; }
+  [fill="#ffffff"] { fill: #151e28; }
+  [stroke="#ffffff"] { stroke: #151e28; }
+  [fill="#d6e0e6"] { fill: #3d4c5c; }
+  [stroke="#d6e0e6"] { stroke: #3d4c5c; }
+  [fill="#eef3fb"] { fill: #182941; }
+  [stroke="#eef3fb"] { stroke: #182941; }
+  [fill="#b9cae4"] { fill: #476287; }
+  [stroke="#b9cae4"] { stroke: #476287; }
+  [fill="#fff6e9"] { fill: #30271a; }
+  [stroke="#fff6e9"] { stroke: #30271a; }
+  [fill="#e5caa2"] { fill: #745b34; }
+  [stroke="#e5caa2"] { stroke: #745b34; }
+  [fill="#eaf6f3"] { fill: #142d28; }
+  [stroke="#eaf6f3"] { stroke: #142d28; }
+  [fill="#a6cfc6"] { fill: #3d675e; }
+  [stroke="#a6cfc6"] { stroke: #3d675e; }
+  [fill="#edf1f4"] { fill: #1b2530; }
+  [stroke="#edf1f4"] { stroke: #1b2530; }
+  [fill="#c4d0d8"] { fill: #516474; }
+  [stroke="#c4d0d8"] { stroke: #516474; }
+  [fill="#eaf0f6"] { fill: #1b2a3c; }
+  [stroke="#eaf0f6"] { stroke: #1b2a3c; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#526675"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif" fill="#173044">
+<text x="36" y="40" font-size="25" fill="#173044" font-weight="700" text-anchor="start">Two development cycles. One communication contract.</text>
+<text x="36" y="70" font-size="18" fill="#526675" font-weight="400" text-anchor="start">Improve each side independently. Verify that they still work together.</text>
+<rect x="36" y="102" width="510" height="392" rx="14" fill="#eaf6f3" stroke="#a6cfc6" stroke-width="1.5"/>
+<rect x="654" y="102" width="510" height="392" rx="14" fill="#fff6e9" stroke="#e5caa2" stroke-width="1.5"/>
+<text x="60" y="138" font-size="16" fill="#13786f" font-weight="700" text-anchor="start">CONSOLE  /  BETTER TOOLS</text>
+<text x="678" y="138" font-size="16" fill="#9b611c" font-weight="700" text-anchor="start">AGENT  /  BETTER OPERATOR</text>
+<rect x="60" y="162" width="462" height="93" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="80" y="194" font-size="22" fill="#173044" font-weight="700" text-anchor="start">Build</text>
+<text x="80" y="221" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Fix drivers and read sensors correctly.</text>
+<text x="80" y="244" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Combine operations into reusable tools.</text>
+<rect x="678" y="162" width="462" height="93" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="698" y="194" font-size="22" fill="#173044" font-weight="700" text-anchor="start">Develop</text>
+<text x="698" y="221" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Improve reasoning and planning.</text>
+<text x="698" y="244" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Improve interpretation and action selection.</text>
+<path d="M291,255 L291,282" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="60" y="282" width="462" height="93" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="80" y="314" font-size="22" fill="#173044" font-weight="700" text-anchor="start">Check</text>
+<text x="80" y="341" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Test services, simulations, and regressions.</text>
+<text x="80" y="364" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Review command and state definitions.</text>
+<path d="M909,255 L909,282" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="678" y="282" width="462" height="93" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="698" y="314" font-size="22" fill="#173044" font-weight="700" text-anchor="start">Evaluate</text>
+<text x="698" y="341" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Test decisions with mock and recorded state.</text>
+<text x="698" y="364" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Test the connector against the contract.</text>
+<path d="M291,375 L291,402" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="60" y="402" width="462" height="72" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="80" y="431" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Release drivers and Console operations.</text>
+<text x="80" y="454" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Preserve calibration and experiment records.</text>
+<path d="M909,375 L909,402" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="678" y="402" width="462" height="72" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="698" y="431" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Release agent code and model configuration.</text>
+<text x="698" y="454" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Preserve operating context and compatibility.</text>
+<path d="M291,494 L291,534" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M909,494 L909,534" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="36" y="534" width="1128" height="99" rx="14" fill="#ffffff" stroke="#c4d0d8" stroke-width="1.5"/>
+<text x="600" y="567" font-size="16" fill="#315b9d" font-weight="700" text-anchor="middle">SHARED CHECK: THE CONSOLE CONTRACT</text>
+<text x="600" y="595" font-size="21" fill="#173044" font-weight="400" text-anchor="middle">State + units · Actions + limits · Results + identity · Compatibility</text>
+<text x="600" y="618" font-size="17" fill="#526675" font-weight="400" text-anchor="middle">Console publishes the interface. The agent adapts before operation.</text>
+<path d="M600,633 L600,670" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="236" y="670" width="728" height="65" rx="14" fill="#eaf0f6" stroke="#b9cae4" stroke-width="1.5"/>
+<text x="600" y="699" font-size="22" fill="#173044" font-weight="700" text-anchor="middle">Supervised experiments and observed results</text>
+<text x="600" y="722" font-size="17" fill="#526675" font-weight="400" text-anchor="middle">Use evidence to improve both tools and operator.</text>
+<path d="M236,702 L17,702 L17,180 L36,180" fill="none" stroke="#526675" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M964,702 L1183,702 L1183,180 L1164,180" fill="none" stroke="#526675" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="600" y="774" font-size="17" fill="#526675" font-weight="400" text-anchor="middle">Design workflow: CI checks exist; deployment is a separate action.</text>
+</g></svg>

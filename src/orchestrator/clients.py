@@ -86,14 +86,22 @@ class ServiceAdapter:
 
     def request(self, path, data=None):
         """Send one request with this identity (a read without data). Never retried."""
-        if path in {"api/turret-calibration/begin", "api/turret-calibration/record"}:
-            # Fresh-frame capture can outlast a normal state read.
-            return self._slow(15)._call(path, data)
+        calibration_timeouts = {
+            "api/turret-calibration/begin": 15,
+            "api/turret-calibration/record": 15,
+            "api/turret-calibration/focus_move": 15,
+            "api/turret-calibration/measure_response": 55,
+            "api/turret-calibration/return_clearance": 55,
+        }
+        if path in calibration_timeouts:
+            # Camera feedback can outlast a normal state read. Give this request
+            # its own transport so Stop and lease renewal keep their deadlines.
+            return self._slow(calibration_timeouts[path])._call(path, data)
         return self._http._call(path, data)
 
-    def events(self, since=0):
+    def events(self, since=0, *, instance=None):
         """Read the contract event replay once; the robot service serves the same route."""
-        return self._http.events(since)
+        return self._http.events(since, instance=instance)
 
     def stop(self, **params):
         """Stop the device, or 1 part of it with service stop params (furnace gas_channel)."""

@@ -2,7 +2,7 @@
 
 # Olares configuration and maintenance
 
-[Project home](../README.en.md) · [Network](#network) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
+[Project home](../README.md) · [Network](#network) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
 
 This page covers settings and troubleshooting specific to Olares.
 See [Host deployment](deploy.en.md) for installation, updates, configuration, and daily commands.
@@ -11,8 +11,10 @@ Run the commands on this page as root in the Olares host terminal (Control Hub �
 ## Network
 
 Clients access Olares through the LarePass VPN. The Olares VPN address is `100.64.0.1`.
-The VPN is the access boundary. The services do not check tokens, Host headers, or origins.
-All services listen on `127.0.0.1`. The [single-port proxy](#single-port-proxy) is the only entry from the VPN.
+The VPN is the access boundary. Device services listen on `127.0.0.1` and do not check tokens, Host headers, or origins.
+The browser control socket checks origin. Agent Connect uses its own session credentials and write rules. See the [communication contract](agent-connect/communication-contract.md#origins-routes-and-authentication).
+The main [single-port proxy](#single-port-proxy) uses port `8080`. The test proxy uses `8082`, with separate Console and emergency processes on `127.0.0.2`.
+See the [deployment map](deploy.en.md#main-test-and-shared-services) for units, ports, shared services, and startup scope.
 The Olares network interface connected directly to the robot uses `192.168.1.10/24`. The robot address is `192.168.1.6`.
 
 | Service | Loopback port |
@@ -23,8 +25,8 @@ The Olares network interface connected directly to the robot uses `192.168.1.10/
 | Furnace | `8769` |
 | Microscope | `8770` |
 | Vision | `8771` |
-| Lab Console and recipe service | `8772` |
-| Lab Console control socket | `8774` |
+| AI Chemistry Console and recipe service | `8772` |
+| AI Chemistry Console control socket and Agent Connect stream | `8774` |
 | Camera streams | `1985` |
 
 Add optional services such as `thermal` and `vision` to `MG400_OPTIONAL_SERVICES` before installation.
@@ -33,7 +35,7 @@ The owner installs and starts vision, then runs `labctl gpu` to read GPU memory 
 
 ## Single-port proxy
 
-The `proxy` service provides 1 VPN port for the Lab Console and the camera streams.
+The `proxy` service provides 1 VPN port for the AI Chemistry Console and the camera streams.
 It uses a Caddy 2 binary supplied through `--caddy PATH`.
 The installer writes `/etc/mg400/Caddyfile` and installs `/usr/local/lib/mg400/caddy`.
 It never downloads Caddy or starts the proxy.
@@ -48,19 +50,23 @@ MG400_PROXY_PORT=8080
 The proxy address must be 1 numeric loopback or VPN address, without a wildcard.
 The proxy port must be from `1024` to `65535` and differ from every upstream port.
 
-The proxy has only these routes:
+The main proxy template has these routes:
 
 | VPN path | Loopback upstream |
 | --- | --- |
 | `/lab/api/console/socket` | `127.0.0.1:8774`, the console control socket (WebSocket) |
+| `/lab/api/agent/v1/stream` | `127.0.0.1:8774`, the Agent Connect read stream (WebSocket) |
 | `/lab/` | `127.0.0.1:8772`, with the fixed base path `/lab/` |
 | `/camera/<view>.mp4`, `/camera/<view>.mjpeg`, `/camera/<view>.jpg`, `/camera/<view>.full.jpg`, `/camera/microscope.png`, `/camera/fps.json` | `127.0.0.1:1985`, after removing only `/camera` |
 
 `<view>` is `camera1` to `camera5`. For `/camera/<view>.mp4` and `/camera/<view>.mjpeg`, `<view>` can also be `microscope`.
-The proxy redirects the root path `/` to the Lab Console at `/lab/` with `302`. It redirects `/camera` and `/lab` to the same path with a trailing slash with `308`. Other paths return `404`. See the [Lab Console](dashboard.en.md#lab-console).
+The proxy redirects the root path `/` to the AI Chemistry Console at `/lab/` with `302`. It redirects `/camera` and `/lab` to the same path with a trailing slash with `308`. Other paths return `404`. See the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console).
 The camera routes forward only video streams and single frames. The Cameras workspace of the console uses them.
 The proxy does not forward the robot, stage, thermal, furnace, microscope, or vision services.
 The console, the command-line tools, and the recipe runner call them directly on `127.0.0.1`.
+
+The test proxy adds `/lab/api/agent/emergency/*` for its independent Stop gateway. This route is not in the main proxy template.
+Follow the [gateway guide](agent-connect.en.md#independent-stop-gateway) for its separate upstream and deployment. Do not send this route to the general Console HTTP server.
 
 After configuration, install the supplied binary and check the generated configuration:
 
@@ -72,7 +78,7 @@ After configuration, install the supplied binary and check the generated configu
 
 Start the proxy explicitly with `labctl start proxy`.
 Permit TCP `8080` through the VPN, or the configured proxy port.
-Open `http://100.64.0.1:8080/`. The proxy redirects it to the Lab Console.
+Open `http://100.64.0.1:8080/`. The proxy redirects it to the AI Chemistry Console.
 After an update, the installer can reuse the installed binary without `--caddy`.
 
 The proxy preserves the browser `Host`, including its port, and sets `X-Forwarded-Host` from that value.
@@ -194,7 +200,7 @@ Do this migration only once. Before migration, close all panel pages and interac
 
    If `is-enabled` shows `static` for all 3 services, they will not start at boot.
 
-8. Enable the [Lab Console](dashboard.en.md#lab-console), then check the following:
+8. Enable the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console), then check the following:
    - The Cameras workspace shows all configured camera views.
    - The Motion workspace shows the robot state.
    - The stage card in the Motion workspace can connect to the Arduino.
@@ -299,7 +305,7 @@ MG400_MICROSCOPE_SIDE_STREAM=camera3
 Only streams with width at most 1280 and height at most 720 are preloaded. The stream of the wrist camera is preloaded at each mode.
 Preloaded capture continues when the browser is closed.
 Larger streams start when a video stream, microscope, or still consumer requests them.
-The microscope service reads its side stream only during `select_objective`.
+The microscope service reads its side stream during `select_objective`, other camera-guided operations, and calibration captures.
 The preview relay does not serve a side stream above `1280x720`.
 A demand-started stream can send a truncated first frame. The microscope reader drops incomplete frames.
 After the last viewer leaves a demand-started stream, the preview service releases its upstream reader between body reads.
@@ -341,7 +347,7 @@ Start the camera services:
 labctl start camera
 ```
 
-Use the Cameras workspace of the Lab Console to see the views.
+Use the Cameras workspace of the AI Chemistry Console to see the views.
 The stream links use the proxy address: `http://<MG400_PROXY_BIND>:<MG400_PROXY_PORT>/camera/<view>.mjpeg`. `labctl camera-url` prints them.
 Closing the terminal does not stop the preview service.
 Stopping the preview service also stops the camera capture service.

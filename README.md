@@ -1,33 +1,89 @@
-[English](README.en.md)
+[简体中文](README.ch.md)
 
-# MG400 控制
+# AI Chemistry Console
 
-Dobot MG400 + 真空吸盘的真机控制项目。
-真机可用交互终端或实验室控制台控制。
-实验室控制台是唯一的操作网页，也控制 3 电机位移台、摄像头、炉子和显微镜。
+A lab control system hosted on Olares. It connects a Dobot MG400 robot, motorized stages, cameras, microscope, furnace, and gas controllers.
+Humans use the web dashboard to operate and debug equipment. External agents use Agent Connect to read structured state and request supported operations.
 
-## 选择入口
+**Develop better tools in the Console. Develop a better operator in the agent.**
 
-按任务选择一篇操作指南：
+The Console contains explicitly programmed drivers, checks, and operations. An agent is a separate entity that combines code, language models, and human direction.
+Both evolve through a defined communication contract. Better tools and better operators support better experiments.
 
-| 我想做什么 | 入口与说明 |
+![System overview: human and agent interfaces connect to the Console on Olares, which owns the hardware services.](docs/images/system-overview.svg)
+
+Read the [system design](docs/system-design.en.md) for responsibilities, communication channels, and the independent development cycles.
+
+## Start here
+
+| I want to… | Start with |
 | --- | --- |
-| 在网页控制机械臂、吸盘和位移台，查看摄像头，操作炉子和显微镜 | [实验室控制台](docs/dashboard.md#实验室控制台)，打开 `http://100.64.0.1:8080/` |
-| 了解机械臂和吸盘的控制、停止与恢复，配置机器人服务 | [机器人服务](docs/control-panel.md) |
-| 了解位移台的控制和停止，配置位移台服务 | [位移台](docs/stage-panel.md) |
+| Understand the architecture and design goals | [System design](docs/system-design.en.md) |
+| Operate the lab from a browser | [Console guide](docs/dashboard.en.md) |
+| Connect my own agent | [External agent integration](docs/agent-connect/README.md) and the [adaptation prompt below](#connect-an-external-agent) |
+| Use the existing local agent portal | [Agent Connect guide](docs/agent-connect.en.md) |
+| Develop or test changes without equipment | [Development reference](docs/development.en.md) and [recipe rehearsal](docs/orchestrator.en.md) |
+| Install, update, or troubleshoot Olares | [Deployment](docs/deploy.en.md) and [host maintenance](docs/olares.en.md) |
 
-真机操作前，先阅读所选指南的前提条件和停止说明。
+For remote lab access, enable the LarePass VPN. The main Console is at `http://100.64.0.1:8080/`.
+The development Console is at `http://100.64.0.1:8082/`. Both use the same physical equipment, so coordinate control between them.
+Before hardware operation, read the prerequisites and Stop instructions in the relevant guide.
 
-## 部署、排查与开发
+## Equipment and workflows
 
-| 任务 | 文档 |
+| Area | Detailed guide |
 | --- | --- |
-| 安装、启动或更新服务，迁移到新主机 | [主机部署](docs/deploy.md) |
-| 配置 Olares 网络、获取代码、查看 USB 设备布局，处理摄像头故障 | [Olares 配置与维护](docs/olares.md) |
-| 查询机械臂当前报警或历史日志 | [报警与历史日志](docs/hardware.md#报警与历史日志) |
-| 修改代码、运行检查、查阅实现细节 | [开发参考](docs/development.md) |
-| 查阅真机 TCP 协议与动作完成判定 | [真机控制接口](docs/hardware.md) |
+| Robot, suction, pressure, alarms, and recovery | [Robot service](docs/control-panel.en.md) · [Hardware](docs/hardware.en.md) |
+| 3-axis stage motion, encoder rotations, and limits | [Stage controller](docs/stage-panel.en.md) |
+| Sample Transfer, named positions, cameras, and the Twin view | [Console workspaces](docs/dashboard.en.md) |
+| Objective selection, focus, calibration, and recordings | [Microscope](docs/microscope.en.md) |
+| Temperature, gas flow, sequences, and recovery | [Furnace](docs/furnace.en.md) |
+| Thermal measurements and regions | [Thermal camera](docs/thermal.en.md) |
+| Chip detection, tray geometry, and camera calibration | [Vision](docs/vision.en.md) |
+| Recipes, runs, chip records, and simulated execution | [Orchestrator](docs/orchestrator.en.md) |
+| Terminal operation and diagnostics | [Agent CLI](docs/agent-cli.en.md) |
 
-## 许可证
+## Connect an external agent
 
-本仓库采用 [GNU Affero 通用公共许可证 v3.0](LICENSE)（AGPL-3.0），与视觉模型和 `ultralytics` 的许可证相同。随仓库提供的第三方文件保留各自的条款：`src/thermal_cam/_vendor/` 采用 Apache-2.0，`src/toupcam_camera/toupcam.py` 来自 ToupTek SDK。
+A human starts adaptation before the agent operates equipment. Read [project knowledge](docs/agent-connect/project-knowledge.md), then the [communication contract](docs/agent-connect/communication-contract.md).
+The first explains the lab. The second defines messages, units, control, results, and compatibility.
+
+<details>
+<summary>Copy this prompt into your coding agent</summary>
+
+Give the coding agent access to this repository and the external agent's repository.
+
+```text
+Adapt my external agent to this AI Chemistry Console in the external agent's own repository.
+Read docs/agent-connect/project-knowledge.md first, then docs/agent-connect/communication-contract.md in the Console repository.
+Use the first file for operating context and the second for the required communication behavior.
+Include the relevant project rules in my agent's runtime instructions.
+Read linked source files only when an implementation detail is unclear. Ask me for missing experimental goals or physical context.
+Implement state reads, compatibility checks, pairing, operator control, commands, result tracking and independent Stop as documented.
+Keep the Console authoritative. Do not change its code to fit my agent.
+Complete adaptation and simulated checks before operation. This task does not authorize equipment commands or live Stop tests.
+At runtime, check definitions and read current values. If the interface is unsupported, report it for human-directed adaptation instead of rewriting code during operation.
+Report the changed files, supported interfaces, checks and remaining gaps. Never put credentials in source files or model prompts.
+```
+
+</details>
+
+## Develop the system
+
+Keep device behavior and reusable operations in the Console. Keep experimental reasoning and planning in the agent.
+Review interface changes together, then test and release each side separately. See [development](docs/development.en.md), [deployment](docs/deploy.en.md), and the [design guide](docs/system-design.en.md#develop-both-sides).
+
+For developer and coding-agent context, read [product scope](PRODUCT.md), [UI conventions](DESIGN.md), [shared terms](GLOSSARY.md), and [working instructions](AGENTS.md).
+
+| Location | Purpose |
+| --- | --- |
+| [src/](src/) | Device services, shared service interfaces, orchestration, and the Console |
+| [scripts/](scripts/) | Local agent portal, previews, calibration utilities, and checks |
+| [firmware/](firmware/) | Microcontroller programs and wiring guides |
+| [config/](config/) · [deploy/](deploy/) | Service configuration and Olares installation tools |
+| [recipes/](recipes/) · [tests/](tests/) | Defined workflows, simulators, and automated checks |
+| [docs/](docs/) · [Architecture decisions](docs/adr/) · [Glossary](GLOSSARY.md) | Operating guides, interface decisions, and shared terms |
+
+## License
+
+This repository is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0), the same license as the vision model and `ultralytics`. Vendored third-party files keep their own terms: `src/thermal_cam/_vendor/` is Apache-2.0, and `src/toupcam_camera/toupcam.py` comes from the ToupTek SDK.

@@ -641,6 +641,13 @@ def test_interrupt_during_labctl_wait_sends_one_device_stop():
     assert len(http.sent("api/console/stop/stage")) == 1
 
 
+def test_relative_focus_does_not_hide_lease_recovery_hint():
+    state = {"focus_zero_known": False, "focus_reference": "relative_command"}
+    assert hint("microscope", "not_controlled", state) == "labctl microscope take"
+    assert hint("microscope", "busy", state) == "labctl microscope wait"
+    assert hint("microscope", "unknown", state) == "labctl microscope state"
+
+
 def test_unconfirmed_robot_stop_hints_clear_alarm():
     assert hint("robot", "locked", {"stop_unconfirmed": True}) == "labctl robot clear-alarm"
 

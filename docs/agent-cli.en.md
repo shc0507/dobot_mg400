@@ -8,13 +8,13 @@ Agents on Olares operate the lab devices with `labctl` device groups. Each call 
 - Checkout: `uv run labctl <group> ...` against the same loopback services.
 - Demo: start `uv run python -m orchestrator serve --demo --port 18772 --base-path /lab/`, then add `--url http://127.0.0.1:18772/lab/` to each call.
 
-The CLI adds no limits and no checks. The services keep the test-stage protections: stops, 1 controller per device, the furnace caps, the robot speed cap and alarm block, the microscope focus limits and turret clearance, and the stage soft limits.
+Services retain Stop, 1 controller per device, furnace caps, robot speed and alarm checks, microscope relative focus bounds, and stage soft limits. The operator must provide physical clearance for objective selection. `robot move` also checks the bench twin. See [Collision check](#collision-check).
 
 ## Sessions and control
 
 - `--session NAME` selects the agent session. The default is `main`. The console page is `agent-NAME`, and the holder on the Overview **Control** card is `agent-NAME-<12 hex>`.
 - Use 1 session for each agent. Calls with the same session share control.
-- `labctl <device> take` takes control through the Lab Console. The console holds the lease between calls and renews it every 1 second.
+- `labctl <device> take` takes control through the AI Chemistry Console. The console holds the lease between calls and renews it every 1 second.
 - The console releases the session's devices after 10 minutes without a call from the session. A release of the robot disables the arm first. A release of the stage stops the stage first.
 - `labctl <device> release` releases 1 device. `labctl all release` releases every device of the session.
 - The owner takes control back with **Release all** on the Overview, or with `sudo labctl all release --session NAME`. Both skip devices lent to a run. Stop or abort the run first.
@@ -57,13 +57,20 @@ Shortcuts:
 | `furnace gas CHANNEL PERCENT`, `furnace valve CHANNEL open\|close` | `set_gas_flow`, `set_gas_valve`. `CHANNEL` is 0, 1 or 2 for Gas 1 to 3 |
 | `furnace acknowledge` | Acknowledge the furnace alarm |
 | `microscope objective ID`, `microscope nudge STEPS`, `microscope focus STEPS` | `select_objective`, `objective_nudge`, `focus_move` |
-| `microscope autofocus full\|local`, `microscope zero`, `microscope home` | `autofocus`, `set_focus_zero`, `home_focus` |
+| `microscope autofocus full\|local` | `autofocus` |
+| `labctl microscope call rough_focus_5x` | Move the seated 5x lens approximately to its initial height, without autofocus |
+| `labctl microscope call autofocus_sequence` | Start at 5x; autofocus 5x, 10x, 20x and 50x in order; stop on failure |
 | `microscope record start [--mode time_lapse\|live] [--name RUN_NAME]` | `start_recording` with a new `recording_id` |
 | `microscope record stop ID` | `stop_recording` |
 | `vision detect\|markers\|labels CAMERA` | `detect`, `read_markers`, `read_labels`. The result is in `state.last_command.output` |
 | `vision locate markers\|chips CAMERA TOUCH_Z` | `read_markers` or `detect` for the wrist camera, with the current flange pose and `touch_z_mm`. Each marker or detection gets `robot_mm`. `TOUCH_Z` is the flange Z at which the tool tip touches the surface below them. For chips, add the chip thickness. A move to `robot_mm` with the tool rotation of the look puts the cup over the point. Keep the arm still |
 
-Run `microscope zero` only after an operator puts the 50x objective in focus at the clearance position. Do not use it to recover from a failed command: zero at another height moves the focus limits.
+Before microscope motion, a human must create and select a complete profile in the Console. See [microscope calibration](microscope.en.md#guided-turret-calibration).
+With both motors released, the human records each lens's X alignment and 1 separate focused 5x initial image. Only 5x Y controls coarse positioning.
+After the human releases control, use `labctl microscope take` before CLI motion. The service reads fresh images for each operation.
+Objective selection permits any lens in any order, without prior autofocus or a fresh sharpness check. It aligns saved X at the current focus height, without focus movement or automatic autofocus. The operator is responsible for physical clearance and selection order. Run `labctl microscope autofocus local` or `labctl microscope autofocus full` separately when needed.
+The human sets each lens's search half-range in Operate. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
+The legacy `microscope zero` and `microscope home` shortcuts remain in the CLI parser, but the current profile-based service does not support them.
 
 Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.
 
@@ -76,10 +83,12 @@ Each command waits for its result. The default `--timeout` is 300 seconds. `--no
 | `labctl do RECIPE [NAME=VALUE ...] [--timeout S]` | Run 1 catalog recipe with the devices that the session holds |
 | `labctl chip locate SLOT` | Run `slot-state` for 1 slot. Print `state`, `center_xy_mm` and `angle_deg` |
 
+Agent Connect does not expose recipe dispatch.
+
 - Take every device of the recipe first. Otherwise the call fails, and `hint` names the `take` commands.
-- The run borrows the session's devices. The console keeps the leases, so the arm stays enabled and the microscope keeps focus zero. During the run, the session cannot command these devices. Stops still work.
+- The run borrows the session's devices. The console keeps the leases, so the arm stays enabled. The microscope refreshes its camera reference for each motion operation and releases focus after that operation. During the run, the session cannot command these devices. Stops still work.
 - The CLI holds the orchestrator lease during the run. A run that holds after a failed step is aborted. When the run ends, the devices return to the session.
-- A completed run sends no stop. The devices return to the session in the state that the last step left: the arm stays enabled and the microscope keeps focus zero. A failed, held or aborted run stops each device that it used. A microscope stop disables the motors and clears the focus zero. After such a run, set the focus zero again before a focus move.
+- A completed run sends no stop. Devices return to the session in the state that the last step left, including the arm's enabled state. A failed, held or aborted run stops each device that it used. A microscope stop disables the motors and clears the temporary focus reference. Before the next microscope motion, check the selected complete profile and physical clearance. The service uses fresh images and relative pulse bounds for that operation.
 - Run 1 `do` at a time in a session. During a run, `do` and `chip locate` of the same session fail with `busy`. The run continues.
 - If the CLI stops during the run, the orchestrator lease expires. The run holds and motion stops. Abort it with `POST /lab/api/runs/<run_id>/abort`. See the HTTP routes in [Recipe orchestrator](orchestrator.en.md).
 - The default `--timeout` is 1800 seconds. At the timeout, the CLI aborts the run.
@@ -134,7 +143,7 @@ The twin does not show all of the bench:
 - The tray table is in the collision world as an empty flat plate. Its legs, its plate thickness and its corner tiles are estimates.
 - Each shape is a convex hull. A hull fills the hollows of its part, so the check can refuse a move that is free on the bench.
 - The focus and the turret of the microscope stay at their model positions.
-- The Twin workspace gives no stage position for an encoder stage. The check then keeps the stage at its model position.
+- The Twin workspace gives no stage position for an encoder stage. The check then keeps the stage at its model position. This fallback stage geometry is uncalibrated.
 
 To plan a move, use the collision tool of the twin authoring folder, outside the repository: `tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`, `descend X Y R --top Z` (the flange Z of the first contact) and `pose X Y Z R`.
 

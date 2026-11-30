@@ -1,188 +1,164 @@
-# Lab Console contract (DSH-03)
+# AI Chemistry Console workspace integration
 
-This is the contract for the workspace tasks DSH-04 (Cameras), DSH-05 (Motion) and DSH-06 (Furnace + microscope). The shell, the relay and the Overview belong to DSH-03. Work in your own files. Do not edit the shell files. If the shell needs a change, say so in your PR body and keep the change small.
+This guide describes the human dashboard's workspace interfaces. Use [DESIGN.md](../../../DESIGN.md) for visual conventions and [AGENTS.md](../../../AGENTS.md) for development rules.
+External agents use the separate [communication contract](../../agent-connect/communication-contract.md).
 
-## 1. Entry and access
+## Scope and sources
 
-- The orchestrator service serves the console at `<base>/`. On Olares, `<base>` is `/lab`, and the proxy redirects `/` to `/lab/`.
-- The passport pages stay at `<base>/chip/…`.
-- The page, `<base>/console-static/<name>.js|css`, the passport pages and every API route are public. The console checks no token or Host. The control socket refuses a WebSocket whose `Origin` differs from `Host`. The VPN is the access boundary.
-- The console sends no CORS headers.
-- Every POST needs `Content-Type: application/json`, a JSON object body and `X-MG400-Client: <page id>`. The shell makes a random page id per page load (`console-page-<hex>`). Console control is bound to this page id.
+| Concern | Implementation |
+| --- | --- |
+| Routes and workspace mounting | [console_routes.py](../../../src/orchestrator/web/console_routes.py) |
+| Relay, leases, and retained events | [console.py](../../../src/orchestrator/web/console.py) |
+| Browser requests, state, and Stop | [shell.js](../../../src/orchestrator/web/static/console/shell.js) |
+| Socket transport | [control_socket.py](../../../src/orchestrator/web/control_socket.py) |
+| Workspace discovery | [workspaces](../../../src/orchestrator/web/workspaces/) |
+| Agent authority | [access.py](../../../src/orchestrator/agent_connect/access.py) |
 
-## 2. Devices
+Change shared shell code when the feature requires it. Preserve other workspaces and check affected callers.
+Use existing Console handlers and service clients. Do not create another hardware connection or lease path inside a workspace.
 
-The devices are the service names in `orchestrator.clients.SERVICES`: `robot`, `stage`, `thermal`, `vision`, `furnace`, `microscope`. The status strip also shows `cameras` (camera1 to camera4 from the proxy) and `runs` (the orchestrator).
+## Entry and access
 
-## 3. HTTP API
+- The Console is at `<base>/`. On Olares, `<base>` is `/lab`. Assets use `<base>/console-static/` and passports use `<base>/chip/…`.
+- Human dashboard access trusts the lab network. Agent Connect session credentials apply to its separate control routes.
+- Ordinary Console POST requests need `Content-Type: application/json`, an object body, and `X-MG400-Client` with the page identity.
+- The shell creates `console-page-<hex>` per page load. Keep normal writes on the shell request path.
+- The shell reads Console authority and supplies `X-MG400-Control-Epoch` when available. Preserve authority admission and foreign-origin checks.
+- `/api/agent/control/*` validates its own credentials and bodies. It is exempt from the common page-header rule.
+- Agent clients must use catalog actions. An agent token does not authorize bypass through human dashboard routes.
+- Stop bypasses normal authority and lease admission. Preserve its request validation and independent delivery paths.
+- The control socket checks origin. The Console does not enable cross-origin access with CORS headers.
 
-All paths start with `<base>/api/console/`. Errors are `{"error": "<text>"}` with a 4xx or 5xx status.
+## Console HTTP interface
 
-| Method and path | Body | Response |
+Paths below are relative to `<base>/api/console/`. Read the implementation for complete response fields and validation.
+
+| Method and path | Body or query | Purpose |
 | --- | --- | --- |
-| `GET state` | none | Frame state, see 3.1. Send `X-MG400-Client` to get `mine` flags. |
-| `GET events` | none | `{"events": [Event…], "errors": {"<device>": "<text>"}}`, newest first, at most 500. |
-| `GET describe/<device>` | none | `{"device", "commands": {"<action>": {"params": <JSON Schema>, "any_client": bool}}}` from the service `api/describe`, without lease actions. |
-| `POST control/<device>/take` | `{}` | `200 {"control": Control}`. `409` if any other client holds the lease. `502` if the outcome is unknown. |
-| `POST control/<device>/release` | `{}` | `{"device", "result": "released" \| "unconfirmed" \| "not-held"}`. `409` if another page holds it. |
-| `POST heartbeat` | `{}` | `{"control": [Control…]}`. Renews this page's leases once each. |
-| `POST release-page` | `{}` | `{"results": {"<device>": "released" \| "unconfirmed"}}` for this page. |
-| `POST release-all` | `{}` | The same for every console lease. Other holders are not touched. |
-| `POST command/<device>` | `{"action": "<name>", "params": {…}}` | `202 {"outcome": "accepted", "command_id"}`, `409 {"outcome": "refused", "error"}` or `502 {"outcome": "unknown", "error"}`. |
-| `POST stop/<device>` | `{}` | `{"device", "outcome": "confirmed" \| "pending" \| "unconfirmed" \| "unknown"}` |
+| `GET state` | Optional `X-MG400-Client` | Snapshot, `console`, `control`, `control_ended`, and `workspaces` |
+| `GET state/<device>` | Optional `fresh=1` | Device `state` and `control`. Fresh mode requests a read started after this call |
+| `GET describe/<device>` | None | Supported commands without lease-management actions |
+| `GET events` | `device`, `from`, `to`, `limit`, `since` | Retained event rows and current errors |
+| `GET history` | `device`, `from`, `to`, `limit` | Retained device states |
+| `POST control/<device>/take` | `{}` | Acquire a lease without taking another holder's lease |
+| `POST control/<device>/release` | `{}` | Release this page's control |
+| `POST heartbeat` | `{}` | Renew page leases and return `control` and `control_ended` |
+| `POST release-page` | `{}` | Release this page's Console leases |
+| `POST release-all` | `{}` | Release Console-held leases. Other holders remain untouched |
+| `POST command/<device>` | `action` and optional `params` | Submit a described native command |
+| `POST stop/<device>` | `{}` | Device Stop without taking control |
 
-The DSH-01 routes stay: `GET <base>/api/dashboard/state`, `POST <base>/api/dashboard/motion` (`{}`), `heat` and `gas` (`{"confirmed": true}`), and the run routes in [orchestrator.md](../../orchestrator.md).
+### State and events
 
-### 3.1 State
+Devices are `robot`, `stage`, `thermal`, `vision`, `furnace`, and `microscope`. Cameras and runs also appear in dashboard state.
+Service phases are `unconfigured`, `loading`, `ready`, `stale`, or `unavailable`. A ready card becomes stale when its cached reading is more than 3 seconds old.
+Frame freshness does not prove sensor freshness. Preserve source timestamps, faults, and unknown values.
 
-`GET state` returns the DSH-01 dashboard snapshot (`services`, `cameras`, `orchestrator`, `run`, `operations`) and these keys:
+Events retain `id`, `service`, `instance`, `seq`, `ts_unix`, `level`, `message`, and `fields`. Legacy rows can have a null `instance`.
+The default event limit is 500, with allowed values from 1 to 1000. `since` refers to stored event `id`, not device sequence.
+Console rows are not the upstream service replay wrapper. See the [service contract](../../adr/0001-instrument-service-contract.en.md) for process identity, restart, and gap behavior.
 
-```json
-{
-  "console": {"commit": "c6d5f14", "demo": false},
-  "control": [{"device": "stage", "holder": "console-control-…", "mine": true, "state": "held", "message": null, "held_s": 12.5}],
-  "workspaces": [{"id": "overview", "title": {"en": "Overview", "zh": "总览"}}]
-}
-```
+### Command results
 
-- A service card has `id`, `phase` (`unconfigured`, `loading`, `ready`, `stale`, `unavailable`), `connected`, `busy`, `locked`, `fault`, `lease_holder` and `demo`. A card is `stale` 3 s after its last read.
-- An unconfigured service keeps `phase` `unconfigured` between reads. Only a configured service shows `loading` before its first read.
-- An Event is `{"service", "seq", "ts_unix", "level", "message"}`. `service` is a device name or `runs`.
+The relay accepts described actions. It does not expose lease actions or connection heartbeats as ordinary device commands.
+`params` must be an object without an `action` key. The service validates its parameter schema.
+A command requires this page's device control unless the description sets `any_client: true`.
+An `any_client` action uses a fresh identity only when the page does not already hold control.
 
-### 3.2 Relay rules
+- Acceptance returns HTTP 202 with `command_id`, `instance`, and `client`. Missing identity fields remain null.
+- Explicit refusal preserves the service's applicable 4xx status. Not every refusal is HTTP 409.
+- Transport failures and unverified outcomes remain `unknown`. Do not automatically retry physical commands.
+- Keep acceptance, reported completion, and physical outcome separate. Preserve returned command and process identities.
 
-- The relay forwards only an action that the service lists in `api/describe`. It never forwards `start_sync`, `stop_sync`, `heartbeat`, `renew` or `release`.
-- A command needs this page's control, unless the service marks it `any_client`. Then the relay uses a fresh identity and no lease.
-- The service validates `params` against its schema. The relay checks only that `params` is an object.
-- The relay sends a command once. A transport failure, a timeout or a 5xx is `unknown`. Show it to the operator. Do not retry it.
-- Stop needs no control, never waits for a lease and is sent once.
+## Leases and Stop
 
-### 3.3 Lease rules
+The browser sends heartbeats every 500 ms while it holds control. Ordinary browser sessions expire after a 3-second heartbeat gap.
+An owned microscope recording has a 120-second gap allowance. The Console stops recording, retains control during finalization, then releases it.
+Use `control_ended` to show why control ended. Preserve release on `pagehide` and keyboard cancellation on focus or visibility changes.
+If renewal fails, control ends as `lost`. Do not automatically release or reacquire the lost lease.
+Legacy `labctl` sessions have different renewal and idle rules. They are also distinct from Agent Connect sessions. See the [CLI guide](../../agent-cli.en.md).
 
-- Take control creates a fresh service identity and calls the service `api/heartbeat` once. The service refuses it if another client holds the lease. The console never takes a lease over.
-- If the take outcome is unknown, the console releases that fresh identity once.
-- Each page heartbeat renews each of the page's leases once (`api/renew`). The shell sends a heartbeat every 500 ms while the page holds control.
-- If no heartbeat arrives for 3 s, the console releases the lease. On `pagehide` the shell sends `release-page` with `keepalive`.
-- If a renewal fails, the session ends as `lost`. The console does not release or reacquire it.
-- The robot client keeps its own WebSocket heartbeat while it is connected. The console ends that connection after 3 s without a browser heartbeat.
+Use shell Stop helpers. A deliberate Stop can use HTTP and the available socket with the same request identity.
+Do not wait for normal command handling, acquire control, or add a confirmation before Stop.
+The socket dispatches the corresponding POST routes and rechecks their rules. It does not bypass normal write permissions.
+Display each target's result. **STOP ALL MOTION** directly targets robot, stage, and microscope, and also holds active runs and cancels recovery.
+Heat and gas have separate controls. Run-hold side effects still follow native device policy.
 
-## 4. Browser API for workspaces
+## Browser workspace API
 
-The shell loads `shell.js` first and then one script per workspace, all with `defer`. Register on load:
+The shell loads before workspace scripts. Register on load. `mount` runs once on first visit. `show` and `hide` follow tab changes.
 
 ```js
 window.LabConsole.register({
   id: "motion",
   i18n: { en: { "jog.title": "Jog" }, zh: { "jog.title": "点动" } },
-  mount(root, api) { /* Build the workspace in root once, on the first visit. */ },
-  show() {}, hide() {},  // Optional: called when the tab is shown or hidden.
+  mount(root, api) { /* Build the view. */ },
+  show() {},
+  hide() {},
 });
 ```
 
-The `api` object:
-
 | Member | Use |
 | --- | --- |
-| `api.relay(device, action, params)` | Promise of `{outcome, command_id?, error?}`. Shows a notice for `unknown`. |
-| `api.stop(device)` | Promise of the stop result. Needs no control. |
-| `api.stopAll()` | The DSH-01 stop fan-out (robot, stage, microscope). Same as `api.safetyStop("motion")`. |
-| `api.safetyStop(action)` | Send `motion`, `heat` or `gas` once over the socket and HTTP. The shell's stop result band shows the phases and target results. Never disable the button. |
-| `api.take(device)`, `api.release(device)`, `api.releaseAll()` | Control. `take` rejects with the service message on refusal. |
-| `api.owns(device)`, `api.controls()` | Whether this page holds a device; the control list. |
-| `api.describe(device)` | Promise of the described commands. |
-| `api.state()`, `api.fresh()`, `api.onState(fn)` | The latest state, whether it is less than 3 s old, and a listener (returns an unsubscribe function). The shell polls every 1 s. |
-| `api.t(key, vars)`, `api.lang()`, `api.onLanguage(fn)` | Strings from your `i18n`, then the shell. `{name}` fills `vars`. The language is `en` or `zh`. Re-render in `onLanguage`. |
-| `api.notify(text, level)` | The page notice. `level` is `info`, `warn` or `error`. |
-| `api.request(path, data, options)` | A call to your own routes at `<base>/api/console/ws/<id>/<path>`. With `data` it is a POST. |
-| `api.consoleRequest(path, data)` | A call to any console API path that starts with `/api/`. |
-| `api.el(tag, props, ...children)` | Make an element. `text` sets text content; `on<event>` adds a listener. Never use `innerHTML` with data. |
-| `api.deviceName(id)` | The localized device name. |
+| `api.base` | Console base path |
+| `api.relay(device, action, params)` | Submit through the shared relay |
+| `api.stop(device)`, `api.stopAll()` | Device Stop or global motion Stop |
+| `api.safetyStop(action)` | Shared `motion`, `heat`, or `gas` Stop and result feedback |
+| `api.take(device)`, `api.release(device)`, `api.releaseAll()` | Existing control management |
+| `api.owns(device)`, `api.controls()` | Current page ownership and control records |
+| `api.describe(device)` | Service command descriptions |
+| `api.state()`, `api.fresh()`, `api.onState(fn)` | Cached state, freshness, and a listener with an unsubscribe function |
+| `api.t(key, vars)`, `api.lang()`, `api.onLanguage(fn)` | Translation and language changes |
+| `api.notify(text, level)` | Notice with `info`, `warn`, or `error` level |
+| `api.request(path, data, options)` | Route under `<base>/api/console/ws/<id>/`. Supplying data makes a POST |
+| `api.consoleRequest(path, data, options)` | Route beginning with `/api/`, using shared request options |
+| `api.el(tag, props, ...children)` | Safe elements. Use `text` and event properties, not `innerHTML` with data |
+| `api.deviceName(id)` | Localized device label |
 
-## 5. Files
+Stop unneeded polling and previews when hidden. Use `--lc-*` tokens and scope workspace CSS under `#ws-<id>`.
+Keep shared component styles in their component files.
 
-| Path | Owner |
+## Server workspace structure
+
+Modules under `src/orchestrator/web/workspaces/` export `WORKSPACE` with an ID, order, translated title, and optional route registration.
+Discovery requires unique IDs and `overview`. It sorts by `(order, id)`. Script and style flags control asset inclusion.
+Routes mount under `<base>/api/console/ws/<id>`. Use `service.console` and existing handlers for device access and page identity validation.
+
+| Displayed workspace | Stable ID |
 | --- | --- |
-| `src/orchestrator/web/console.py`, `console_routes.py` | DSH-03 (relay, leases, events) |
-| `src/orchestrator/web/templates/console.html`, `static/console/shell.*`, `overview.*` | DSH-03 |
-| `src/orchestrator/web/workspaces/__init__.py`, `overview.py` | DSH-03 |
-| `src/orchestrator/web/workspaces/<id>.py`, `static/console/<id>.js`, `<id>.css` | The workspace task. `motion`: DSH-05, `cameras`: DSH-04, `process`: DSH-06. |
-| `tests/test_console_<id>.py`, `tests/test_console_<id>.mjs` | The workspace task. |
+| Overview | `overview` |
+| Motion | `motion` |
+| Cameras | `cameras` |
+| Furnace | `process` |
+| Sample Transfer | `sample-transfer` |
+| Twin | `twin` |
+| Agent Connect | `agent-connect` |
+| Optional | `position-finder` |
 
-Replace the placeholder files for your workspace. Prefix every CSS rule with `#ws-<id>`. Use the shell classes (`lc-card`, `lc-button`, `lc-danger`, `lc-row`, `lc-muted`, `lc-layout`, `lc-col-main`, `lc-col-side`) and the tokens in `DESIGN.md` at the repository root. Match the shipped pages; this folder has no design boards.
+Keep IDs stable when changing titles. Put workspace assets in `static/console/` and tests in the corresponding Console test files.
 
-## 6. Server routes for a workspace
+## Shared camera tiles
 
-`workspaces/<id>.py` defines `WORKSPACE`. The console finds it without a shared list.
-
-```python
-from flask import jsonify
-
-from . import Workspace
-
-
-def register(blueprint, service):
-    # Mounted at <base>/api/console/ws/motion.
-    @blueprint.get("/stations")
-    def stations():
-        return jsonify(stations=[])
-
-
-WORKSPACE = Workspace(
-    id="motion", order=20, title={"en": "Motion", "zh": "运动"}, register=register
-)
-```
-
-- Use `service.console` for device access: `service.console.command(device, page, action, params)`, `service.console.stop(device)`, `service.console.describe(device)`. Read the page id from the `X-MG400-Client` header.
-- Do not add a device command or a second lease path.
-- A relay for streams (DSH-04) adds its own routes here and bounds its streams.
-
-## 7. Tests
-
-- Python: copy the `rig` fixture and the `Device` fake from `tests/test_console.py`. They use `client_factory`, a fake clock and no bound ports. `rig.client` is a Flask test client with `/lab` as the base.
-- Node: `tests/test_console.mjs` loads `shell.js` with `require` and a small fake DOM. Load your workspace script after it with `globalThis.window = globalThis` and a stub `LabConsole`, or test your pure functions.
-- Run `uv run pytest -q tests/test_console*.py` and `node --test tests/test_console*.mjs`.
-
-## 8. Run offline
-
-```sh
-uv run python -m orchestrator serve --demo --recipes-dir ./recipes --port 8790 --base-path /lab/
-```
-
-Open `http://127.0.0.1:8790/lab/`. In demo mode, Take control starts that device's owned demo service (robot, stage, thermal, furnace or vision) on the first use. The microscope has no owned demo here.
-
-## 9. Camera tiles and the stream relay (DSH-04)
-
-### 9.1 Browser: `window.LabCameras.tile(view, options)`
-
-`static/console/cameras.js` loads on every console page. It defines `window.LabCameras` when it runs, before `DOMContentLoaded`. Call it in `mount` or later, not at script load: `motion.js` loads before `cameras.js`.
+Create tiles in `mount` or later, after `cameras.js` has loaded:
 
 ```js
 const node = window.LabCameras
   ? window.LabCameras.tile("camera2", { api, large: true, onSelect(view) {}, onExpand(view) {} })
-  : placeholderTile();  // Your own OFFLINE tile.
+  : placeholderTile(); // Supply an unavailable-view placeholder.
 root.append(node);
 ```
 
-- `view` is `camera1` to `camera4`, `thermal` or `microscope`. Another value throws.
-- `options.api` is your workspace `api`. Pass it. `large` makes the image area 16:10. `onSelect` runs on a click or Enter on the image. `onExpand` replaces the default Expand action (full screen).
-- The tile is a `<figure class="lcam-tile">` with the name and role, the LIVE, STALE, OFFLINE or FROZEN badge with the frame age, the mode, and Snapshot and Expand buttons. Camera 4 shows the chip detections and the thermal tile shows the minimum, maximum and center markers and the colour bar when the overlays are on.
-- The tile streams only while it is visible: connected, not in a hidden workspace, and the browser tab is visible. It checks once a second. It stops the stream when it is hidden or removed, so the relay ends. Remove the node to drop the tile.
-- Tile styles are in `cameras.css` with the `lcam-` prefix and no `#ws-cameras` prefix, so tiles work in every workspace. Size the tile with your own container.
+Views are `camera1` to `camera5`, `thermal`, and `microscope`. Pass the workspace `api`.
+Use `onSelect` for selection and `onExpand` only when replacing default Expand behavior. Size the tile through its container.
+Shared `lcam-*` styles work outside Cameras. Tiles manage visibility, reconnection, status, and snapshots. Remove the node when no longer needed.
+Do not create a second capture owner or hard-code capture rates in another workspace.
+Use the camera relay for thermal data and vision results. Thermal writes retain existing leases and described commands.
+See [cameras.js](../../../src/orchestrator/web/static/console/cameras.js), [camera routes](../../../src/orchestrator/web/workspaces/cameras.py), and the [camera guide](../../dashboard.en.md#cameras-workspace) for current options and fields.
 
-### 9.2 Server routes
+## Preview and validation
 
-camera1 to camera4 and the microscope play `/camera/<view>.mp4` from the proxy. camera1 to camera4 fall back to `/camera/<view>.mjpeg?fps=3` (`fps=6` when large) and take snapshots from `/camera/<view>.full.jpg`. The microscope falls back to `/camera/microscope.mjpeg?fps=10` (`fps=30` when large) and takes snapshots from `/camera/microscope.png`. The camera preview sends each viewer only the newest frame.
-
-The console routes start with `<base>/api/console/ws/cameras/`.
-
-| Method and path | Response |
-| --- | --- |
-| `GET status` | `{"views": [{"id", "configured", "url"?, "fps"?, "state"?, "age_s"?, "error"?, "mode"}]}`. camera1 to camera4 and the microscope carry `url` and `fps`; the thermal view carries the relay state. |
-| `GET thermal/frame` | The thermal frame: `sequence`, `timestamp`, `stats`, `temperatures_c` ([y][x] in °C) and `age_s`. `?full=1` adds `raw`, `ir` and `raw_unit`. |
-| `GET thermal/regions` | `{"regions": {"<name>": {"x0", "y0", "x1", "y1"}}}` in sensor pixels. |
-| `GET detections/4` | `{"available", "image_size", "detections": [{"label", "confidence", "xyxy"}]}` from the vision service. |
-
-- **Frame rate per tile.** A tile restarts its MJPEG stream when it changes size. When a stream ends or fails, the tile reconnects after a back-off of 1 s to 15 s.
-- **States.** A proxied view is `live` while its tile plays. The thermal view is `live` when its last frame is at most 2 s old, `stale` when it is older, and `offline` after 5 s, when the source failed, or when no frame came. The thermal state comes from the frame timestamp.
-- **Sources.** camera1 to camera4 and the microscope come from the proxy. The thermal and vision views use the console service clients (the demo services in demo mode). Tests attach fake sources as `service.camera_sources`.
-- **Thermal commands.** The region editor sends `set_region` (`{"name": "crucible", "x0", "y0", "x1", "y1"}`) and the shutter button sends `shutter` (`{}`) through `api.relay("thermal", …)`, each after an in-page confirmation. The buttons are disabled until the thermal `api/describe` lists the command.
+Use the [local preview](../../dashboard.en.md#run-offline) for appearance work. Its physical devices remain unavailable.
+The orchestrator `--demo` mode is a separate simulated-service workflow. Do not describe it as live equipment.
+Reuse fixtures and fake devices. Tests must not open physical equipment.
+Minor changes need affected-area tests and relevant visual checks. Major structural changes require [full validation](../../development.en.md#development-checks).
+Check affected shell callers when changing requests, control, Stop, language, or lifecycle behavior.

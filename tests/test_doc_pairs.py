@@ -123,7 +123,12 @@ def test_unclosed_fence_is_reported(tmp_path):
 
 @pytest.mark.parametrize(
     "name",
-    ["README.md", "docs/new.md", "docs/adr/0001-service.md", "firmware/demo/README.md"],
+    [
+        "docs/new.md",
+        "docs/adr/0001-service.md",
+        "firmware/demo/README.md",
+        "firmware/legacy-firmware/stage-controller-v1/README.md",
+    ],
 )
 def test_scope_requires_missing_pair(tmp_path, name):
     write(tmp_path, name, "# 标题")
@@ -132,11 +137,82 @@ def test_scope_requires_missing_pair(tmp_path, name):
     ]
 
 
-def test_orphan_english_file_requires_chinese_pair(tmp_path):
-    write(tmp_path, "README.en.md", "# Title")
+@pytest.mark.parametrize(
+    "name",
+    [
+        "docs/new.md",
+        "firmware/demo/README.md",
+        "firmware/legacy-firmware/stage-controller-v1/README.md",
+    ],
+)
+def test_orphan_english_file_requires_chinese_pair(tmp_path, name):
+    write(tmp_path, name[:-3] + ".en.md", "# Title")
     assert CHECK["check_repository"](tmp_path) == [
-        "README.md <-> README.en.md: missing pair file README.md"
+        f"{name} <-> {name[:-3]}.en.md: missing pair file {name}"
     ]
+
+
+@pytest.mark.parametrize("missing", ["README.md", "README.ch.md"])
+def test_root_readme_requires_both_languages(tmp_path, missing):
+    present = "README.ch.md" if missing == "README.md" else "README.md"
+    write(tmp_path, present, "# Title")
+    assert CHECK["check_repository"](tmp_path) == [
+        f"README.ch.md <-> README.md: missing pair file {missing}"
+    ]
+
+
+def test_root_readme_language_switch_links_match(tmp_path):
+    write(tmp_path, "README.ch.md", "[English](README.md)\n\n# 标题\n上限 10。")
+    write(tmp_path, "README.md", "[中文](README.ch.md)\n\n# Title\nMaximum 10.")
+    assert CHECK["check_repository"](tmp_path) == []
+
+
+def test_root_readme_reports_technical_drift_in_the_correct_language(tmp_path):
+    write(tmp_path, "README.ch.md", "# 标题\n`port` 10\n```sh\nrun --slow\n```")
+    write(tmp_path, "README.md", "## Title\n`host` 20\n```sh\nrun --fast\n```")
+    messages = CHECK["check_repository"](tmp_path)
+    assert len(messages) == 4
+    assert all(message.startswith("README.ch.md <-> README.md:") for message in messages)
+    assert any("Chinese only ['port']; English only ['host']" in message for message in messages)
+    assert any("Chinese only ['10']; English only ['20']" in message for message in messages)
+    assert any("fenced code blocks" in message for message in messages)
+    assert any("headings by level" in message for message in messages)
+
+
+@pytest.mark.parametrize(
+    "name,prefix",
+    [
+        ("docs/example.md", "../"),
+        ("docs/adr/example.md", "../../"),
+        ("firmware/demo/README.md", "../../"),
+        ("firmware/legacy-firmware/stage-controller-v1/README.md", "../../../"),
+    ],
+)
+def test_nested_documents_link_to_root_readme_pair(tmp_path, name, prefix):
+    pair(
+        tmp_path,
+        f"[介绍]({prefix}README.ch.md?view=1#介绍)",
+        f"[Overview]({prefix}README.md?view=1#overview)",
+        name=name,
+    )
+    assert CHECK["check_repository"](tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "chinese,english",
+    [
+        ("README.ch.md", "README.md"),
+        ("../README.ch.md", "README.md"),
+        ("../firmware/demo/README.ch.md", "../firmware/demo/README.md"),
+        ("https://example.org/README.ch.md", "https://example.org/README.md"),
+        ("../README.ch.md?view=1", "../README.md?view=2"),
+    ],
+)
+def test_root_readme_exception_does_not_hide_different_links(tmp_path, chinese, english):
+    pair(tmp_path, f"[介绍]({chinese})", f"[Overview]({english})")
+    messages = CHECK["check_repository"](tmp_path)
+    assert len(messages) == 1
+    assert "link targets" in messages[0]
 
 
 def test_pending_list_only_exempts_missing_pairs(tmp_path):

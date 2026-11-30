@@ -215,7 +215,12 @@ def test_stage_operator_uses_the_described_relay_and_keeps_control(contract_rig,
     assert post(contract_rig, "command/stage", body, page="other-page").status_code == 409
     response = post(contract_rig, "command/stage", body)
     assert response.status_code == 202
-    assert response.json == {"outcome": "accepted", "command_id": "c-1"}
+    assert response.json == {
+        "outcome": "accepted",
+        "command_id": "c-1",
+        "instance": None,
+        "client": stage.holder,
+    }
     writes = [call for call in stage.calls if call[0] in {"command", "request"}]
     assert writes == [("command", stage.holder, action, params)]
 

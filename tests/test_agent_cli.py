@@ -417,6 +417,7 @@ def test_robot_move_is_refused_when_the_twin_shows_a_collision(monkeypatch):
         ({"clearance_mm": 6.2}, "The margin is 10 mm."),
         ({"clearance_mm": 1.0, "start_clearance_mm": 3.0}, "At the start it is 3 mm away."),
         ({"clearance_mm": 1.0, "start_clearance_mm": 3.0}, "a move must not go closer"),
+        ({"swept": True}, "The stage position is unknown (no Auto calibrate)"),
     ],
 )
 def test_robot_move_refusal_names_the_clearance(monkeypatch, change, text):
@@ -665,6 +666,13 @@ def test_interrupt_during_labctl_wait_sends_one_device_stop():
     assert code == 130 and result["outcome"] == "interrupted"
     assert result["command_id"] == "9"
     assert len(http.sent("api/console/stop/stage")) == 1
+
+
+def test_relative_focus_does_not_hide_lease_recovery_hint():
+    state = {"focus_zero_known": False, "focus_reference": "relative_command"}
+    assert hint("microscope", "not_controlled", state) == "labctl microscope take"
+    assert hint("microscope", "busy", state) == "labctl microscope wait"
+    assert hint("microscope", "unknown", state) == "labctl microscope state"
 
 
 def test_unconfirmed_robot_stop_hints_clear_alarm():

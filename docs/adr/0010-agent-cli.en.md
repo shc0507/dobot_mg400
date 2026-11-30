@@ -13,7 +13,7 @@ The lab is a test stage. The owner needs agents to run and test every device. AD
 ## Decision
 
 - Shell agents on Olares may operate devices with the `labctl` device groups. See the [agent CLI](../agent-cli.en.md).
-- The Lab Console holds the agent leases. An agent session is a console page `agent-<session>`, with a 10 minute idle timeout.
+- The AI Chemistry Console holds the agent leases. An agent session is a console page `agent-<session>`, with a 10 minute idle timeout.
 - The services keep the AGENTS.md test-stage protections. The CLI adds no checks, settings or tokens.
 - There is no MCP gateway and no proposal flow.
 

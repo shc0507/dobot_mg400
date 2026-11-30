@@ -32,6 +32,7 @@ def full_steps_to_pulses(full_steps):
 @dataclass(frozen=True)
 class SwitchSettings:
     speed: int = 200
+    correction_speed: int = 50
     switch_steps: int = 185
     enable_settle_seconds: float = 0.2
     release_settle_seconds: float = 0.4
@@ -53,6 +54,7 @@ class SwitchSettings:
                 raise ValueError(f"{field.name} must be finite")
         for name in (
             "speed",
+            "correction_speed",
             "switch_steps",
             "verify_frames",
             "max_correction_moves",
@@ -63,7 +65,7 @@ class SwitchSettings:
             value = getattr(self, name)
             if isinstance(value, bool) or int(value) != value or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
-        if self.speed * MOTION_MICROSTEP > 10000:
+        if max(self.speed, self.correction_speed) * MOTION_MICROSTEP > 10000:
             raise ValueError(
                 "Objective base speed must be at most 2500 full steps/s (10000 pulses/s at MICRO 4)"
             )
@@ -438,10 +440,11 @@ class ArucoObjectiveSwitcher:
         self.correction_moves += 1
         self.correction_travel += distance
         self.commanded_steps += pulses / MOTION_MICROSTEP
+        self._command(f"OBJ SPEED {s.correction_speed * MOTION_MICROSTEP}", "OK OBJ SPEED")
         self._command(
             f"OBJ MOVE {pulses}",
             "DONE OBJ POS ",
-            timeout=max(5.0, abs(pulses) / (s.speed * MOTION_MICROSTEP) + 3.0),
+            timeout=max(5.0, abs(pulses) / (s.correction_speed * MOTION_MICROSTEP) + 3.0),
         )
         self._settle(s.move_settle_seconds)
 

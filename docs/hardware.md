@@ -2,14 +2,14 @@
 
 # 真机控制接口
 
-[返回首页，选择操作入口](../README.md)
+[返回首页，选择操作入口](../README.ch.md)
 
 本页说明真机控制的 TCP 协议和反馈判定。
 机器人服务和模式切换工具直接通过 TCP 接入控制器。
 抓放步骤由 [配方编排](orchestrator.md) 的 `robot.pick`、`robot.transfer` 和 `vision.tray_transfer` 提供。
 日常操作请使用对应指南：
 
-- [机器人服务](control-panel.md)：Lab Console 运动工作区使用的真机控制服务。
+- [机器人服务](control-panel.md)：AI Chemistry Console 运动工作区使用的真机控制服务。
 
 机器人服务的机器人地址配置，见 [配置文件](deploy.md#配置文件) 的 `MG400_ROBOT_HOST`。
 
@@ -130,7 +130,7 @@ TCP 响应 `ErrorID,{values},Command(...);` 中的成功码只表示命令成功
 
 控制器地址见 `config/robot.toml`，当前为 `192.168.1.6`。
 SMB 使用 TCP `445`，共享为 `project`，日志目录为 `/logs`。
-此路径独立于机器人服务的查询，不必在 Lab Console 释放机械臂。
+此路径独立于机器人服务的查询，不必在 AI Chemistry Console 释放机械臂。
 只读排查期间，不清除报警、不使能、不发送运动命令。
 
 | 控制器共享内的路径 | 用途 |
@@ -193,7 +193,7 @@ grep -rn -A 14 'func = geterrorid' "$MG400_LOG_DIR"
   保留原始时间，先比较同一控制器内的顺序和间隔。
   跨日志对齐前，核对时区和时钟偏差。
 
-查询当前报警码时，先在 Lab Console 下使能并释放机械臂，再独立连接 `29999` 调用 `GetErrorID()`。
+查询当前报警码时，先在 AI Chemistry Console 下使能并释放机械臂，再独立连接 `29999` 调用 `GetErrorID()`。
 服务轮询与外部查询可能互相断开连接。
 
 路径参考：[MG400 日志导出说明](https://techshare.co.jp/faq/dobot/mg400/support.html)。

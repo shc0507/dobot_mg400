@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
+<title id="title">A defined contract, then live operation.</title><desc id="desc">Sequence from human-directed connector adaptation to pairing, operator grant, state streaming, command admission and native execution. Acceptance and completion are distinct. Stop has an independent path.</desc>
+<style>
+:root { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  [fill="#173044"] { fill: #e6edf3; }
+  [stroke="#173044"] { stroke: #e6edf3; }
+  [fill="#526675"] { fill: #a6b5c2; }
+  [stroke="#526675"] { stroke: #a6b5c2; }
+  [fill="#13786f"] { fill: #66d8c6; }
+  [stroke="#13786f"] { stroke: #66d8c6; }
+  [fill="#9b611c"] { fill: #f0c27a; }
+  [stroke="#9b611c"] { stroke: #f0c27a; }
+  [fill="#315b9d"] { fill: #99baff; }
+  [stroke="#315b9d"] { stroke: #99baff; }
+  [fill="#ffffff"] { fill: #151e28; }
+  [stroke="#ffffff"] { stroke: #151e28; }
+  [fill="#d6e0e6"] { fill: #3d4c5c; }
+  [stroke="#d6e0e6"] { stroke: #3d4c5c; }
+  [fill="#eef3fb"] { fill: #182941; }
+  [stroke="#eef3fb"] { stroke: #182941; }
+  [fill="#b9cae4"] { fill: #476287; }
+  [stroke="#b9cae4"] { stroke: #476287; }
+  [fill="#fff6e9"] { fill: #30271a; }
+  [stroke="#fff6e9"] { stroke: #30271a; }
+  [fill="#e5caa2"] { fill: #745b34; }
+  [stroke="#e5caa2"] { stroke: #745b34; }
+  [fill="#eaf6f3"] { fill: #142d28; }
+  [stroke="#eaf6f3"] { stroke: #142d28; }
+  [fill="#a6cfc6"] { fill: #3d675e; }
+  [stroke="#a6cfc6"] { stroke: #3d675e; }
+  [fill="#edf1f4"] { fill: #1b2530; }
+  [stroke="#edf1f4"] { stroke: #1b2530; }
+  [fill="#c4d0d8"] { fill: #516474; }
+  [stroke="#c4d0d8"] { stroke: #516474; }
+  [fill="#eaf0f6"] { fill: #1b2a3c; }
+  [stroke="#eaf0f6"] { stroke: #1b2a3c; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#526675"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif" fill="#173044">
+<text x="36" y="40" font-size="25" fill="#173044" font-weight="700" text-anchor="start">A defined contract, then live operation.</text>
+<text x="36" y="70" font-size="18" fill="#526675" font-weight="400" text-anchor="start">The agent sends structured requests. The Console owns command admission and hardware execution.</text>
+<rect x="24" y="98" width="252" height="54" rx="14" fill="#eef3fb" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="150" y="132" font-size="21" fill="#315b9d" font-weight="700" text-anchor="middle">Human</text>
+<path d="M150 152V786" stroke="#c4d0d8" stroke-width="1.5" stroke-dasharray="4 6"/>
+<rect x="318" y="98" width="252" height="54" rx="14" fill="#fff6e9" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="444" y="132" font-size="21" fill="#9b611c" font-weight="700" text-anchor="middle">Agent + connector</text>
+<path d="M444 152V786" stroke="#c4d0d8" stroke-width="1.5" stroke-dasharray="4 6"/>
+<rect x="612" y="98" width="252" height="54" rx="14" fill="#eaf6f3" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="738" y="132" font-size="21" fill="#13786f" font-weight="700" text-anchor="middle">Console</text>
+<path d="M738 152V786" stroke="#c4d0d8" stroke-width="1.5" stroke-dasharray="4 6"/>
+<rect x="906" y="98" width="252" height="54" rx="14" fill="#edf1f4" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="1032" y="132" font-size="21" fill="#526675" font-weight="700" text-anchor="middle">Device services</text>
+<path d="M1032 152V786" stroke="#c4d0d8" stroke-width="1.5" stroke-dasharray="4 6"/>
+<rect x="30" y="173" width="1140" height="81" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="50" y="202" font-size="13" fill="#526675" font-weight="700" text-anchor="start">BEFORE OPERATION</text>
+<text x="50" y="231" font-size="18" fill="#173044" font-weight="400" text-anchor="start">Read project knowledge + communication contract → adapt connector → test with simulated devices</text>
+<path d="M444,301 L738,301" fill="none" stroke="#9b611c" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="591.0" y="289" font-size="17" fill="#9b611c" font-weight="400" text-anchor="middle">Discover definitions</text>
+<path d="M444,346 L738,346" fill="none" stroke="#9b611c" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="591.0" y="334" font-size="17" fill="#9b611c" font-weight="400" text-anchor="middle">Redeem invitation; connect</text>
+<path d="M738,391 L444,391" fill="none" stroke="#13786f" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="591.0" y="379" font-size="17" fill="#13786f" font-weight="400" text-anchor="middle">Live state + events</text>
+<path d="M150,449 L738,449" fill="none" stroke="#315b9d" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="444.0" y="437" font-size="17" fill="#315b9d" font-weight="400" text-anchor="middle">Grant operator control explicitly</text>
+<path d="M444,510 L738,510" fill="none" stroke="#9b611c" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="591.0" y="498" font-size="17" fill="#9b611c" font-weight="400" text-anchor="middle">Command + parameters</text>
+<path d="M738,555 L444,555" fill="none" stroke="#13786f" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="591.0" y="543" font-size="17" fill="#13786f" font-weight="400" text-anchor="middle">Accepted / rejected + ID</text>
+<path d="M738,600 L1032,600" fill="none" stroke="#13786f" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="885.0" y="588" font-size="17" fill="#13786f" font-weight="400" text-anchor="middle">Native handler + lease</text>
+<path d="M1032,645 L738,645" fill="none" stroke="#526675" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="885.0" y="633" font-size="17" fill="#526675" font-weight="400" text-anchor="middle">State + command result</text>
+<path d="M738,690 L444,690" fill="none" stroke="#13786f" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="591.0" y="678" font-size="17" fill="#13786f" font-weight="400" text-anchor="middle">Track status and observations</text>
+<rect x="303" y="721" width="861" height="60" rx="14" fill="#fff6e9" stroke="#e5caa2" stroke-width="1.5"/>
+<text x="323" y="747" font-size="20" fill="#9b611c" font-weight="700" text-anchor="start">Acceptance ≠ command completion ≠ experimental success</text>
+<text x="323" y="769" font-size="17" fill="#9b611c" font-weight="400" text-anchor="start">The agent must interpret the returned evidence.</text>
+<rect x="36" y="805" width="1128" height="64" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="58" y="831" font-size="14" fill="#315b9d" font-weight="700" text-anchor="start">INDEPENDENT STOP</text>
+<text x="58" y="855" font-size="18" fill="#173044" font-weight="400" text-anchor="start">Human or agent → fixed Stop path → device services. No operator grant required.</text>
+</g></svg>

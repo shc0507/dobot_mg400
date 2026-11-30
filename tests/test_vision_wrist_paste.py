@@ -112,3 +112,19 @@ def test_build_writes_frames_with_exact_labels_inside_the_detector_region(tmp_pa
     assert again == counts
     with pytest.raises(ValueError):
         script.build(tmp_path / "none", [dataset], [tmp_path / "out" / "labels"], 2)
+
+
+def test_paste_makes_the_chip_lighter_and_puts_a_bright_line_around_it():
+    script = load()
+    chip = ((400.0, 300.0), (30.0, 90.0), 0.0)
+    cut = script.cutout(tray_frame([chip]), corners(*chip))
+    plain = np.full((SIZE[1], SIZE[0], 3), 200, np.uint8)
+    frames = []
+    for veil, edge in ((0.0, 0.0), (0.3, 0.0), (0.0, 1.5)):
+        frame, taken = plain.copy(), np.zeros(plain.shape[:2], np.uint8)
+        script.paste(frame, taken, cut, (700.0, 400.0), 0.0, 1.0, 1.0, (1, 1, 1), None, veil, edge)
+        frames.append(frame.astype(int))
+    bare, veiled, sharp = frames
+    assert veiled[400, 700].mean() > bare[400, 700].mean() + 30  # the face of the chip
+    assert sharp[400, 716].mean() > bare[400, 716].mean() + 15  # the surface beside the long edge
+    assert (sharp[400, 780] == bare[400, 780]).all()  # far from the chip nothing changes

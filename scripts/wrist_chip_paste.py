@@ -63,7 +63,9 @@ def cutout(image, polygon):
     contours = cv2.findContours((mask > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, 2)[0]
     solid = cv2.fillPoly(np.zeros_like(label), contours, 1)
     mask = np.maximum(mask, cv2.erode(solid, np.ones((3, 3), np.uint8)).astype(np.float32))
-    return patch.copy(), cv2.GaussianBlur(mask, (0, 0), 0.7)
+    # The colour test gives a ragged edge. A chip has straight edges: smooth the edge.
+    mask = cv2.GaussianBlur((mask > 0.5).astype(np.float32), (0, 0), 1.5)
+    return patch.copy(), np.clip((mask - 0.5) * 2.5 + 0.5, 0, 1)
 
 
 def read_chips(dataset):
@@ -98,11 +100,14 @@ def outline(mask):
     return points.reshape(-1, 2).astype(float) if len(points) >= 3 else None
 
 
-def paste(frame, taken, chip, centre, degrees, scale, gain, tint, span=None):
+def paste(frame, taken, chip, centre, degrees, scale, gain, tint, span=None, veil=0.0, edge=0.0):
     """Paste 1 chip into `frame` at `centre`. Return its outline, or None if the place is taken.
 
     `taken` is the mask of the chips that the frame has; the function adds the new chip to it.
-    `span` is the x range that the outline must stay in.
+    `span` is the x range that the outline must stay in. `veil` mixes this share of the surface
+    brightness into the chip: a bright surface makes a dark chip lighter in the camera. `edge`
+    is the strength of the sharpening that the camera does: it makes a bright line around a
+    dark chip on a bright surface.
     """
     pixels, mask = chip
     height, width = mask.shape
@@ -132,8 +137,16 @@ def paste(frame, taken, chip, centre, degrees, scale, gain, tint, span=None):
         return None
     space |= solid
     region = frame[y0 : y0 + side, x0 : x0 + side]
-    colour = np.clip(pixels.astype(np.float32) * gain * np.asarray(tint, np.float32), 0, 255)
-    region[:] = np.round(mask[..., None] * colour + (1 - mask[..., None]) * region)
+    colour = pixels.astype(np.float32) * gain * np.asarray(tint, np.float32)
+    surface = region[solid == 0].reshape(-1, 3).mean(0) if (solid == 0).any() else 0.0
+    colour = (1 - veil) * colour + veil * surface
+    mixed = mask[..., None] * colour + (1 - mask[..., None]) * region
+    if edge > 0:
+        sharp = mixed + edge * (mixed - cv2.GaussianBlur(mixed, (0, 0), 2.0))
+        near = cv2.dilate(solid, np.ones((9, 9), np.uint8)).astype(np.float32)
+        near = cv2.GaussianBlur(near, (0, 0), 2.0)[..., None]
+        mixed = near * sharp + (1 - near) * mixed
+    region[:] = np.round(np.clip(mixed, 0, 255))
     return points
 
 
@@ -155,7 +168,7 @@ def compose(frame, chips, rng, scale=(0.55, 1.15), most=10):
     size = rng.uniform(*scale)  # 1 surface height for the frame
     for _ in range(int(rng.integers(1, most + 1))):
         chip = chips[int(rng.integers(len(chips)))]
-        if rng.uniform() < 0.5:  # the lens is soft when the surface is near
+        if size > 1.0 and rng.uniform() < 0.5:  # the lens is soft when the surface is near
             soft = rng.uniform(0.3, 1.2)
             chip = tuple(cv2.GaussianBlur(part, (0, 0), soft) for part in chip)
         for _ in range(20):
@@ -172,6 +185,8 @@ def compose(frame, chips, rng, scale=(0.55, 1.15), most=10):
                 rng.uniform(0.6, 1.5),
                 rng.uniform(0.9, 1.1, 3),
                 (left, left + crop),
+                rng.uniform(0.0, 0.3),
+                rng.uniform(0.0, 1.5),
             )
             if points is not None:
                 outlines.append(points)

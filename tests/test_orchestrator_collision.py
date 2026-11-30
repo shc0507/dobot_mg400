@@ -39,6 +39,29 @@ def test_the_move_over_the_tray_is_clear():
     assert check([-39, -236, 163.8, -31.3], [41, -236, 163.8, -31.3]) is None
 
 
+def test_a_move_through_the_linkage_zone_is_refused():
+    # 2026-11-30: this MovL took the arm to J2 -19.4, J3 -17.4 and alarm -2 with no contact.
+    problem = check([-38.3, -236.1, 163.8, -25.4], [330, -130, 164, 0])
+    assert problem["guard"].startswith("J2=") and "[-19, 85]" in problem["guard"]
+    assert 40 < problem["along_mm"] < 80
+    assert problem["joints"][1] < -19 and problem["joints"][2] <= 0
+    assert problem["pose"][2] == pytest.approx(163.8, abs=0.1)
+
+
+def test_the_joint_guards_run_without_the_obstacles():
+    line = ([-38.3, -236.1, 163.8, -25.4], [330, -130, 164, 0])
+    assert check(*line, obstacles=False)["guard"].startswith("J2=")
+    assert check(OVER_TRAY, [-137.2, -245.1, 163.7, -31.3], obstacles=False) is None
+
+
+def test_the_target_keeps_the_joint_margin():
+    # The target J2 is about -18.6: inside the raw guard, outside the 1.05 degree margin.
+    problem = check([0, -236, 163.8, -31.3], [0, -221, 163.8, -31.3])
+    assert "[-17.95, 83.95]" in problem["guard"]
+    assert problem["along_mm"] == pytest.approx(15.0)
+    assert check([0, -236, 163.8, -31.3], [0, -226, 163.8, -31.3]) is None
+
+
 def test_a_move_must_keep_the_margin():
     assert check(OVER_TRAY, at(22.0 + 40)) is None
     problem = check(OVER_TRAY, at(22.0 + 5))
@@ -145,12 +168,12 @@ def test_the_check_says_when_it_cannot_run(tmp_path):
 def test_a_move_that_starts_inside_a_swept_box_is_refused(tmp_path, monkeypatch):
     path = stage_world(tmp_path, monkeypatch)
     start = [60.0, -236.0, 163.8, -31.3]  # inside the box of the block over the travel
-    for target in ([60.0, -236.0, 200.0, -31.3], [-39.0, -236.0, 163.8, -31.3]):
+    for target in ([60.0, -236.0, 180.0, -31.3], [-39.0, -236.0, 163.8, -31.3]):
         problem = collision.check(start, target, path=path, stage={})
         assert problem["obstacle"] == "block" and problem["swept"] is True
         assert problem["along_mm"] == 0 and problem["start_clearance_mm"] == 0
     assert (
-        collision.check(start, [60.0, -236.0, 200.0, -31.3], path=path, stage={"stage_top": 45.0})
+        collision.check(start, [60.0, -236.0, 180.0, -31.3], path=path, stage={"stage_top": 45.0})
         is None
     )
 

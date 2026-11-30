@@ -20,6 +20,11 @@ must keep the margin to all other obstacles. A clearance of 0 means contact or o
 The depth of an overlap is not known, so a move that starts in contact with an obstacle
 is not checked against that obstacle. A move that starts in contact with the box of a
 stage part at an unknown position is refused.
+
+``check`` also applies the MG400 joint guards of ``mg400.joint_limits`` to the joint
+solution of each sample after the start: the raw ranges along the line and the ranges with
+the target margin at the target. The guard "J2 >= -19 when J3 <= 0" is the parallel-linkage
+zone. In this zone the controller can report alarm -2 (collision) with no contact.
 """
 
 import json
@@ -27,6 +32,8 @@ import math
 from pathlib import Path
 
 import numpy as np
+
+from mg400.joint_limits import validate_joints, validate_measured_joints
 
 WORLD = Path("/var/lib/mg400/twin/collision.json")  # config/assets.toml: twin-collision
 MARGIN_MM = 10.0
@@ -279,7 +286,23 @@ def _problem(clearance, arm, obstacle, along, pose, start_clearance=None):
     }
 
 
-def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM):
+def _joint_guard(samples):
+    """Return the first sample after the start that breaks a joint guard, or None."""
+    for index, (along, pose, angles) in enumerate(samples[1:], 1):
+        validate = validate_joints if index == len(samples) - 1 else validate_measured_joints
+        try:
+            validate(angles)
+        except ValueError as error:
+            return {
+                "guard": str(error),
+                "along_mm": round(along, 1),
+                "pose": [round(float(value), 1) for value in pose],
+                "joints": [round(float(value), 1) for value in angles],
+            }
+    return None
+
+
+def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM, obstacles=True):
     """Check the straight move from the flange pose ``start`` to ``target`` ([x, y, z, r]).
 
     joints: the joint angles at the start, when they are known. stage: model joint values.
@@ -287,7 +310,9 @@ def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM
     clearance when there is no contact: ``obstacle``, ``group``, ``arm_part``,
     ``clearance_mm``, ``along_mm``, ``pose``, ``start_clearance_mm`` (a number for a near
     obstacle) and ``swept`` (the obstacle is a stage part at an unknown position).
-    Raise Unavailable when the check cannot run.
+    When a sample breaks a joint guard, return the first such sample instead: ``guard``
+    (the broken guard), ``along_mm``, ``pose`` and ``joints``. obstacles=False checks only
+    the joint guards. Raise Unavailable when the check cannot run.
     """
     world = World(path, stage)
     if not (isinstance(joints, (list, tuple)) and len(joints) == 4):
@@ -295,6 +320,8 @@ def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM
     elif not all(type(value) in (int, float) and math.isfinite(value) for value in joints):
         joints = None
     samples = world.line(start, target, joints)
+    if not obstacles:
+        return _joint_guard(samples)
     # Obstacles that are inside the margin at the start, each with its start clearance.
     arm, near, far = world.arm(samples[0][2]), {}, world.env
     while far:
@@ -307,6 +334,9 @@ def check(start, target, *, joints=None, stage=None, path=None, margin=MARGIN_MM
         name = obstacle["object"]
         near[name] = (clearance, world.manager([item for item in far if item[0]["object"] == name]))
         far = [item for item in far if item[0]["object"] != name]
+    guard = _joint_guard(samples)
+    if guard is not None:
+        return guard
     far = world.manager(far) if far else None
     worst = None
     for along, pose, angles in samples[1:]:

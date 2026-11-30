@@ -156,10 +156,10 @@ def test_a_move_that_starts_inside_a_swept_box_is_refused(tmp_path, monkeypatch)
 
 
 def test_the_stage_travel_is_the_calibrated_switch_range():
-    """Auto calibrate: Bottom 0 to 7.227 rot, Top 0 to 8.635 rot, through ENCODER_STAGE."""
+    """Auto calibrate: Bottom 0 to 7.227, Top 0 to 8.635, Insert 0 to 28.2 rot."""
     from orchestrator.web.workspaces import twin
 
-    for joint, top in (("stage_bottom", 7.227), ("stage_top", 8.635)):
+    for joint, top in (("stage_bottom", 7.227), ("stage_top", 8.635), ("insert", 28.2)):
         _, sign, offset = twin.ENCODER_STAGE[joint]
         ends = sorted(sign * twin.MM_PER_ROTATION * rotations + offset for rotations in (0, top))
         low, high = collision.STAGE_TRAVEL_MM[joint]

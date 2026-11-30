@@ -265,7 +265,7 @@ def test_encoder_stage_maps_calibrated_rotations_to_model_joints(monkeypatch):
 
 
 def test_the_stored_encoder_mapping_places_the_calibrated_stage():
-    """Bottom and Top have measured offsets; Insert has none, so it stays unknown."""
+    """All 3 axes have measured offsets, so a calibrated stage is placed and shown."""
     raw = {
         "connected": True,
         "closed_loop": True,
@@ -285,4 +285,5 @@ def test_the_stored_encoder_mapping_places_the_calibrated_stage():
     joints = twin.joints(rows)
     assert joints["stage_bottom"] == pytest.approx(-0.04, abs=0.01)
     assert joints["stage_top"] == pytest.approx(-4.05, abs=0.01)
-    assert joints["insert"] is None and twin.signals(rows)["stage_calibrated"] is False
+    assert joints["insert"] == pytest.approx(-1.2, abs=0.01)
+    assert twin.signals(rows)["stage_calibrated"] is True

@@ -417,7 +417,9 @@ def test_hung_stop_does_not_block_another_services_final_stop(tmp_path):
         registry,
         ["blocked"],
         {"a": a, "b": b},
-        timeout=0.04,
+        # The step deadline starts before the skill thread runs. It must outlast
+        # thread startup on a loaded runner so that the skill reaches the write.
+        timeout=0.5,
         gates=(finish_stop, finish_write),
     ) as (runner, store):
         assert entered.wait(1)

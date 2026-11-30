@@ -74,10 +74,16 @@ function liveFixture(bundle = definition) {
   const frame={type:"state",mode:"live",boot_id:"process-1",contract_id:id,event_seq:3,seq:1,generated_at:100,devices:{stage:{quality:"valid",age_s:0,values:{position_rotations:0}}},samples:{items:[],count:0,complete:true},operations:{items:[],count:0}};
   return {reader,channels,reads,frame,discovery};
 }
+// Discovery hashes the agreement with webcrypto on the libuv thread pool, so
+// wait by wall time, not by event-loop turns.
+async function channelsOpen(fixture,count) {
+  const deadline=Date.now()+5000;
+  while(fixture.channels.length<count && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,1));
+  assert.equal(fixture.channels.length,count);
+}
 async function opened(fixture) {
   fixture.reader.start();
-  for(let i=0;i<30 && !fixture.channels.length;i++) await nextTurn();
-  assert.equal(fixture.channels.length,1);
+  await channelsOpen(fixture,1);
 }
 test("live values preserve null, false, zero and every nested field",()=>{
   assert.deepEqual(live.rows({a:null,b:false,c:0,d:{items:[]}}),[["a",null],["b",false],["c",0],["d.items",[]]]);
@@ -124,7 +130,7 @@ test("live replay keeps event history bounded and uses its saved cursor",async()
     assert.equal(f.reader.events.length,100);assert.equal(f.reader.cursor.event_seq,108);
     await f.reader.consume({type:"event",boot_id:"process-1",contract_id:f.frame.contract_id,event_seq:108,kind:"test",data:{}},f.reader.generation);
     assert.equal(f.reader.events.length,100);
-    f.reader.stop();f.reader.start();for(let i=0;i<30 && f.channels.length<2;i++)await nextTurn();
+    f.reader.stop();f.reader.start();await channelsOpen(f,2);
     assert.match(f.channels[1].url,/boot_id=process-1&event_seq=108/);
   }finally{f.reader.stop();}
 });

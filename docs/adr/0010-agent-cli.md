@@ -13,7 +13,7 @@
 ## 决定
 
 - Olares 上的 Shell 智能体可以用 `labctl` 设备命令组操作设备。见[智能体命令行](../agent-cli.md)。
-- Lab Console 持有智能体租约。智能体会话是控制台页面 `agent-<session>`，空闲超时为 10 分钟。
+- AI Chemistry Console 持有智能体租约。智能体会话是控制台页面 `agent-<session>`，空闲超时为 10 分钟。
 - 各服务保留 AGENTS.md 中的测试台保护。命令行不增加检查、配置或令牌。
 - 没有 MCP 网关，也没有提案流程。
 

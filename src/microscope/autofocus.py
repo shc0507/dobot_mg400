@@ -275,6 +275,15 @@ class AutoFocuser:
         results.append(self._measure(stage))
         return results
 
+    def _coarse_scan(self, half_range: int, coarse_step: int, stage: str):
+        """Use measured stationary positions when firmware ramps its pulse rate."""
+        if getattr(self.motor, "ramped_motion", False) is True:
+            # Elapsed time is not a position measurement during acceleration.
+            # Keep at least 17 samples across an ordinary full scan window.
+            spacing = max(1, min(coarse_step, (2 * half_range + 15) // 16))
+            return self._scan(-half_range, half_range, spacing, stage)
+        return self._continuous_scan(-half_range, half_range, stage)
+
     @staticmethod
     def _coarse_candidate(samples: list[FocusMeasurement]) -> FocusMeasurement:
         """Choose a supported coarse peak rather than one isolated high frame."""
@@ -429,17 +438,43 @@ class AutoFocuser:
         min_step: int,
         stage_prefix: str = "",
     ) -> FocusMeasurement:
-        """Return to the measured maximum; final score is diagnostic only.
-
-        Keep the existing private-call signature for callers. A changed final
-        score does not trigger a correction scan or a score-matching error.
-        Camera acquisition and motion failures still propagate normally.
-        """
+        """Verify landing and allow 1 bounded refinement if sharpness drops."""
         self._return_to_best(best.position, upper_limit)
-        return self._measure(stage_prefix + "final", precision=True)
+        final = self._measure(stage_prefix + "final", precision=True)
+
+        def reproduced(reference, actual):
+            tolerance = max(
+                abs(reference.score) * 0.10,
+                3.0 * max(reference.score_noise, actual.score_noise),
+                1e-9,
+            )
+            return actual.score >= reference.score - tolerance
+
+        if reproduced(best, final):
+            return final
+        low = max(lower_limit, best.position - correction_radius)
+        high = min(upper_limit, best.position + correction_radius)
+        refined = self._adaptive_fine_scan(
+            start=high,
+            stop=low,
+            predicted_peak=best.position,
+            max_step=max(min_step, correction_radius // 2),
+            min_step=min_step,
+            lower_limit=low,
+            stage=stage_prefix + "landing_refine",
+        )
+        best = self._fine_candidate(refined)
+        self._return_to_best(best.position, upper_limit)
+        final = self._measure(stage_prefix + "verified_final", precision=True)
+        if not reproduced(best, final):
+            raise NoFocusPeak(
+                "Autofocus could not reproduce the measured sharpness after 1 refinement. "
+                "Check focus backlash, vibration and the sample image."
+            )
+        return final
 
     def _return_to_best(self, target: int, upper_limit: int) -> None:
-        """Approach the final position downward, like the fine scan, to repeat its backlash."""
+        """Use the fine scan's negative approach direction within travel limits."""
         approach = min(upper_limit, target + self.backlash_steps)
         if approach > target and self.position < approach:
             self._move_to(approach, precision=True)
@@ -478,7 +513,7 @@ class AutoFocuser:
         ultrafine_step: int = 10,
         lock_exposure: bool = True,
     ) -> FocusMeasurement:
-        """Run one continuous coarse pass and one adaptive fine pass."""
+        """Run one firmware-compatible coarse pass and one adaptive fine pass."""
         if fine_step >= coarse_step:
             raise ValueError("fine_step must be smaller than the fine search radius")
         if ultrafine_step >= fine_step:
@@ -531,7 +566,7 @@ class AutoFocuser:
                 self.camera.set_stabilization(False)
             if lock_exposure:
                 # Let automatic exposure settle before freezing it for the scan.
-                time.sleep(0.7)
+                self._wait(0.7)
                 try:
                     auto_exposure_before = bool(self.camera.sdk_camera.get_AutoExpoEnable())
                 except Exception:
@@ -547,7 +582,7 @@ class AutoFocuser:
             self.motor.focus_speed(self.speed)
             self.motor.focus_enable()
 
-            coarse = self._continuous_scan(-half_range, half_range, stage_prefix + "coarse")
+            coarse = self._coarse_scan(half_range, coarse_step, stage_prefix + "coarse")
             coarse_best = self._coarse_candidate(coarse)
 
             fine_start = max(-half_range, coarse_best.position - coarse_step)
@@ -596,7 +631,7 @@ class AutoFocuser:
 
         ``step`` is the maximum settled fine stride, not a fixed stop interval
         across the whole range. By default refine +/-2*step around the supported
-        continuous-scan peak and reduce to min(10, step) near that peak.
+        coarse-scan peak and reduce to min(10, step) near that peak.
         Existing callers, including Light calibration, use this shared path.
         """
         if half_range <= 0:

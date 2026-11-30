@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="774" viewBox="0 0 1200 774" role="img" aria-labelledby="title desc">
+<title id="title">One lab. Two ways to operate it.</title><desc id="desc">Humans use the dashboard. A separate agent uses the communication contract. Olares hosts the Console and device services that connect to laboratory hardware.</desc>
+<style>
+:root { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  [fill="#173044"] { fill: #e6edf3; }
+  [stroke="#173044"] { stroke: #e6edf3; }
+  [fill="#526675"] { fill: #a6b5c2; }
+  [stroke="#526675"] { stroke: #a6b5c2; }
+  [fill="#13786f"] { fill: #66d8c6; }
+  [stroke="#13786f"] { stroke: #66d8c6; }
+  [fill="#9b611c"] { fill: #f0c27a; }
+  [stroke="#9b611c"] { stroke: #f0c27a; }
+  [fill="#315b9d"] { fill: #99baff; }
+  [stroke="#315b9d"] { stroke: #99baff; }
+  [fill="#ffffff"] { fill: #151e28; }
+  [stroke="#ffffff"] { stroke: #151e28; }
+  [fill="#d6e0e6"] { fill: #3d4c5c; }
+  [stroke="#d6e0e6"] { stroke: #3d4c5c; }
+  [fill="#eef3fb"] { fill: #182941; }
+  [stroke="#eef3fb"] { stroke: #182941; }
+  [fill="#b9cae4"] { fill: #476287; }
+  [stroke="#b9cae4"] { stroke: #476287; }
+  [fill="#fff6e9"] { fill: #30271a; }
+  [stroke="#fff6e9"] { stroke: #30271a; }
+  [fill="#e5caa2"] { fill: #745b34; }
+  [stroke="#e5caa2"] { stroke: #745b34; }
+  [fill="#eaf6f3"] { fill: #142d28; }
+  [stroke="#eaf6f3"] { stroke: #142d28; }
+  [fill="#a6cfc6"] { fill: #3d675e; }
+  [stroke="#a6cfc6"] { stroke: #3d675e; }
+  [fill="#edf1f4"] { fill: #1b2530; }
+  [stroke="#edf1f4"] { stroke: #1b2530; }
+  [fill="#c4d0d8"] { fill: #516474; }
+  [stroke="#c4d0d8"] { stroke: #516474; }
+  [fill="#eaf0f6"] { fill: #1b2a3c; }
+  [stroke="#eaf0f6"] { stroke: #1b2a3c; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#526675"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif" fill="#173044">
+<text x="36" y="40" font-size="25" fill="#173044" font-weight="700" text-anchor="start">One lab. Two ways to operate it.</text>
+<text x="36" y="70" font-size="18" fill="#526675" font-weight="400" text-anchor="start">The Console provides tools. The agent decides how to use them.</text>
+<rect x="36" y="98" width="342" height="140" rx="14" fill="#eef3fb" stroke="#b9cae4" stroke-width="1.5"/>
+<text x="60" y="132" font-size="14" fill="#315b9d" font-weight="700" text-anchor="start">HUMAN OPERATOR</text>
+<text x="60" y="164" font-size="23" fill="#173044" font-weight="700" text-anchor="start">Operate, inspect, debug</text>
+<text x="60" y="194" font-size="18" fill="#526675" font-weight="400" text-anchor="start">Set goals and calibrate the lab.</text>
+<text x="60" y="221" font-size="18" fill="#526675" font-weight="400" text-anchor="start">Grant control and intervene.</text>
+<rect x="558" y="98" width="606" height="140" rx="14" fill="#fff6e9" stroke="#e5caa2" stroke-width="1.5"/>
+<text x="582" y="132" font-size="14" fill="#9b611c" font-weight="700" text-anchor="start">SEPARATE AGENT  /  PC OR OLARES</text>
+<text x="582" y="164" font-size="23" fill="#173044" font-weight="700" text-anchor="start">Code + language models + human direction</text>
+<text x="582" y="194" font-size="18" fill="#526675" font-weight="400" text-anchor="start">Interpret goals, plan work, and evaluate observations.</text>
+<text x="582" y="221" font-size="18" fill="#526675" font-weight="400" text-anchor="start">Its connector implements the Console contract.</text>
+<path d="M378,166 L558,166" fill="none" stroke="#526675" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="468" y="150" font-size="16" fill="#526675" font-weight="400" text-anchor="middle">goals</text>
+<text x="222" y="279" font-size="18" fill="#315b9d" font-weight="400" text-anchor="start">Web dashboard</text>
+<text x="725" y="273" font-size="18" fill="#9b611c" font-weight="400" text-anchor="start">HTTP commands</text>
+<text x="725" y="300" font-size="18" fill="#9b611c" font-weight="400" text-anchor="start">JSON state / WebSocket events</text>
+<rect x="36" y="325" width="1128" height="282" rx="14" fill="#eaf6f3" stroke="#a6cfc6" stroke-width="1.5"/>
+<text x="60" y="362" font-size="15" fill="#13786f" font-weight="700" text-anchor="start">OLARES  /  CONSOLE AND DEVICE SERVICES</text>
+<rect x="60" y="395" width="294" height="86" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="82" y="426" font-size="21" fill="#173044" font-weight="700" text-anchor="start">Human dashboard</text>
+<text x="82" y="455" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Views, controls, calibration</text>
+<rect x="410" y="395" width="380" height="86" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="432" y="426" font-size="21" fill="#173044" font-weight="700" text-anchor="start">Programmed operations</text>
+<text x="432" y="455" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Checks, workflows, state, records</text>
+<rect x="846" y="395" width="294" height="86" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="868" y="426" font-size="21" fill="#173044" font-weight="700" text-anchor="start">Agent Connect</text>
+<text x="868" y="455" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Contract, grants, results</text>
+<path d="M354,438 L410,438" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<path d="M846,438 L790,438" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<path d="M600,481 L600,530" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<rect x="60" y="530" width="1080" height="56" rx="14" fill="#ffffff" stroke="#d6e0e6" stroke-width="1.5"/>
+<text x="600" y="565" font-size="20" fill="#173044" font-weight="400" text-anchor="middle">Device services: robot · stage · microscope · furnace / gas · vision · thermal</text>
+<path d="M207,238 L207,325" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<path d="M997,238 L997,325" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<path d="M600,607 L600,667" fill="none" stroke="#526675" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+<text x="620" y="644" font-size="17" fill="#526675" font-weight="400" text-anchor="start">Device commands and sensor readings · TCP / serial / USB</text>
+<rect x="36" y="667" width="1128" height="78" rx="14" fill="#edf1f4" stroke="#c4d0d8" stroke-width="1.5"/>
+<text x="60" y="697" font-size="14" fill="#526675" font-weight="700" text-anchor="start">PHYSICAL LAB</text>
+<text x="60" y="725" font-size="20" fill="#173044" font-weight="400" text-anchor="start">Robot and suction   ·   Motorized stages   ·   Cameras and microscope   ·   Furnace and gas</text>
+</g></svg>

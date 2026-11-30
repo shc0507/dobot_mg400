@@ -3,7 +3,7 @@
 # 开发参考
 
 本页说明开发环境、代码分工和控制接口。
-运行现有功能时，从 [README](../README.md) 选择操作指南。
+运行现有功能时，从 [README](../README.ch.md) 选择操作指南。
 服务的安装与配置见 [主机部署](deploy.md)，Olares 特有的设置见 [Olares 配置与维护](olares.md)。
 
 
@@ -20,14 +20,10 @@
 ## 开发检查
 
 安装 Python 3.12+、uv 和 Node.js 22+。
-在项目根目录运行：
+在项目根目录安装依赖：
 
 ```bash
 uv sync
-uv run pytest
-node --test tests/*.mjs
-uv run ruff check .
-uv run ruff format --check .
 ```
 
 `uv sync` 默认安装 `pyproject.toml` 中 `default-groups` 列出的依赖组：`dev`、`stage`、`vision`、`thermal`、`furnace`、`camera`、`orchestrator` 和 `microscope`。
@@ -35,10 +31,48 @@ uv run ruff format --check .
 `stage` 组含位移台服务使用的 Flask、waitress、pySerial、NumPy 和 OpenCV。
 机器人服务只用标准库，不依赖 `stage` 组。
 
+### 小范围修改
+
+界面、文档和独立维护修改只运行受影响区域的检查。前提是修改不影响底层结构或设备行为。
+按[区域索引](../AGENTS.md#reading-the-codebase)选择测试，例如：
+
+```bash
+uv run pytest -q tests/test_doc_pairs.py
+node --test tests/test_console_turret.mjs
+```
+
+以上分别是文档和转盘界面修改的示例。只运行对应示例及其他受影响的测试。
+检查文档链接和双语配对。纯外观修改检查变化的界面，不重跑无关功能测试。
+使用现有的[本地 Console 预览](dashboard.md#离线运行)。[本地智能体门户](agent-connect.md#本地连接页)是独立程序，可以连接真机。
+修改 Python 代码时，运行 Ruff 和格式检查。
+
+### 重大修改
+
+重大结构、共用接口、底层设备机制或固件代码修改继续执行完整验证流程：
+
+```bash
+uv run pytest
+node --test tests/*.mjs
+uv run ruff check .
+uv run ruff format --check .
+```
+
+固件代码修改还须运行原生测试，并为目标开发板编译。只修改固件指南仍属于文档修改。
+按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v2/README.md#编译与手动上传)。
+其他固件按各自的指南检查。编译检查不授权刷写固件或执行真机运动。
+PC 缺少所需平台或编译器时，在兼容的隔离环境中检查相同版本的源码。
+明确记录未完成的检查。跳过的硬件或平台检查不能算通过。
+
+### 验证时机与 CI
+
+实现期间运行检查。单独的提交请求不触发重跑测试，提交时复用开发期间仍有效的结果。
+推送和发布 PR 需要单独请求。提交或检查通过都不会将代码部署到 Olares。
+
 测试不连接机械臂或 Arduino。
-拉取请求和推送到 `main` 时，GitHub Actions（`.github/workflows/ci.yml`）在 Python 3.12 上运行以上检查。
+拉取请求和推送到 `main` 时，GitHub Actions（`.github/workflows/ci.yml`）使用 Python 3.12。
 拉取请求只运行 `scripts/select_tests.py` 按改动文件选出的 pytest 文件。推送到 `main` 时运行全部测试。
-`pytest` 运行 Python 测试，`node --test` 运行实验室控制台的 JavaScript 测试。
+CI 还运行 Ruff、JavaScript 测试和位移台固件原生检查。CI 选出的测试不能替代重大修改所需的完整开发验证。
+`pytest` 运行 Python 测试，`node --test` 运行 AI Chemistry Console 的 JavaScript 测试。
 离线检查不能替代真机验证。
 
 测试共用的 fixture 位于 `tests/conftest.py`。
@@ -101,7 +135,7 @@ wait "$sim_pid"
 | 后端 | 设备服务（`apps/control_panel/`、`src/stage_controller/`、`src/thermal_cam/`、`src/furnace/`、`src/microscope/`、`src/vision/`）和 `firmware/` | 每台设备 1 个进程，只监听 `127.0.0.1`。用户和代理不直接调用后端 |
 | 编排器 | `src/orchestrator/` | 设备缓存 `devices.py` 为每台设备运行 1 个读取线程：每 250 ms 读 1 次 `api/state`，每 1 s 读 1 次事件，实例变化时读 `describe`。控制台和 `labctl` 只从这个缓存读设备状态。命令、租约和配方运行也经过编排器 |
 | 工具 | `labctl`（`deploy/labctl`，设备命令组在 `src/orchestrator/agent_cli.py`） | 代理用设备命令组操作设备。管理员用服务命令启停服务、查看日志、备份和检查硬件 |
-| 前端 | 实验室控制台（`src/orchestrator/web/`） | 浏览器页面，经代理访问编排器 |
+| 前端 | AI Chemistry Console（`src/orchestrator/web/`） | 浏览器页面，经代理访问编排器 |
 
 例外：`labctl` 的停止命令同时发给编排器和设备服务。
 
@@ -123,11 +157,12 @@ wait "$sim_pid"
 | `src/thermal_cam/` | [热像仪服务](thermal.md) |
 | `src/furnace/` | [炉温与气体服务](furnace.md) |
 | `src/microscope/`、`src/toupcam_camera/` | [显微镜服务](microscope.md)和 Toupcam 摄像头 |
-| `src/orchestrator/` | [配方服务](orchestrator.md)和 `labctl`。`web/` 是[实验室控制台](dashboard.md) |
+| `src/orchestrator/` | [配方服务](orchestrator.md)和 `labctl`。`web/` 是[AI Chemistry Console](dashboard.md) |
 | `recipes/` | TOML 配方 |
 | `config/trays/`、`config/proxy/`、`config/udev/` | 托盘几何、代理模板和 USB 访问规则模板 |
-| `firmware/three-motor-demo/` | 位移台的 Arduino 固件和接线说明（英文） |
-| `firmware/microscope-axes/` | 显微镜转盘与调焦的固件，见[固件说明](../firmware/microscope-axes/README.md) |
+| `firmware/stage-controller-v3/` | 当前位移台固件和[接线指南](../firmware/stage-controller-v3/README.md) |
+| `firmware/microscope-motion-v2/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v2/README.md) |
+| `firmware/legacy-firmware/` | [旧版位移台和显微镜控制器](../firmware/legacy-firmware/README.md) |
 | `scripts/` | 摄像头预览、控制模式切换、控制台截图（`console_shots.py`）、测试选择（`select_tests.py`）、文档对检查（`check_doc_pairs.py`）、代理信号（`agent_signal.py`）、检测模型评估（`vision_eval.py`）和控制台字体（`console_font.py`） |
 | `examples/` | 单文件教学和 notebook |
 | `tests/` | Python 和 JavaScript 离线测试 |
@@ -137,7 +172,7 @@ wait "$sim_pid"
 用浏览器打开 [布局编辑器](../apps/layout-studio/index.html)，可编辑并导出界面布局。
 
 `apps/control_panel/server.py` 是机器人服务，提供 HTTP 接口，不提供网页。
-实验室控制台的 Motion 工作区通过该服务控制机械臂和吸盘。
+AI Chemistry Console 的 Motion 工作区通过该服务控制机械臂和吸盘。
 `websocket.py` 用标准库实现 WebSocket 帧编解码，供控制台控制套接字使用。
 接口说明见 [机器人服务接口](#机器人服务接口)。
 
@@ -163,7 +198,7 @@ TCP 协议参考与完成判定见 [真机控制接口](hardware.md)。
 ## 机器人服务接口
 
 机器人服务取得控制租约后连接机械臂，并持有连接锁。
-实验室控制台和自写客户端通过服务读取状态和发送命令。
+AI Chemistry Console 和自写客户端通过服务读取状态和发送命令。
 `labctl mode` 直接连接机械臂。
 它与服务共用连接锁，不能与服务同时连接。
 服务只使用 Python 标准库。
@@ -317,11 +352,19 @@ POST 请求遵循 [仪器服务契约](adr/0001-instrument-service-contract.md)�
 其他客户端的拒绝请求不会隐藏正在执行的命令的最终结果。
 已取消的旧工作线程不能覆盖较新的已完成停止。
 
-`api/events` 返回 `{"events": [...], "next": 0}`。
-每个事件含 `seq`、`ts_unix`、`level`、`message` 和 `fields`。
+`api/events` 返回 `events`、`next`、`instance`、`oldest`、`gap`、`gap_reason` 和 `restarted`。
+每个事件含 `instance`、`seq`、`ts_unix`、`level`、`message` 和 `fields`。
 `since` 默认为 0，必须是非负整数。
-响应只包含序号大于 `since` 的事件，下一次查询使用 `next`。
+保存 `instance` 和 `next`，下次查询分别传为 `instance` 和 `since`。
+请求的实例相同时，响应只包含序号大于 `since` 的事件。
+请求的实例不同时，响应包含新进程保留的全部事件。即使新进程序号超过旧游标，也按此规则返回。
+未提供实例时，仅按 `since` 选择事件。
 服务保留最近 1000 个事件，重启后序号重新开始。
+`oldest` 是保留的首个序号。没有事件时，它等于 `next + 1`。
+`gap_reason` 为 `instance_changed`、`cursor_ahead`、`history_evicted` 或 `null`。原因非空时，`gap` 为真。
+仅当请求的实例不同，`restarted` 才为真。设备重连保留 `instance`。
+控制台按服务、实例和序号存储带实例的事件。旧服务沿用基于时间戳的事件标识。
+现有历史视图保留重启和回放缺口提示。
 事件记录状态消息、锁定和解锁、停止未确认及其清除。
 事件还记录反馈模式和报警标志的变化、报警和键盘关闭原因。每个事件的 `message` 即对应的服务日志行。
 
@@ -330,7 +373,7 @@ POST 请求遵循 [仪器服务契约](adr/0001-instrument-service-contract.md)�
 `keys` 命令的正文为 `{"action":"keys","seq":<seq>,"held":[<key>]}`。
 `seq` 与键盘开关命令共用一个递增序号，服务忽略不大于上次值的消息。
 `held` 列出当前按住的键，取值为 W、A、S、D、Q、E、R、F、Z、X。
-按住按键时，客户端必须在 0.4 秒内重发。实验室控制台每 150 ms 重发一次。
+按住按键时，客户端必须在 0.4 秒内重发。AI Chemistry Console 每 150 ms 重发一次。
 服务 0.4 秒内未收到更新时，停止点动并关闭键盘控制。
 服务日志不记录 `keys` 请求。
 
@@ -504,7 +547,7 @@ A/D 启动和运行中只用实测关节反馈，不查询 `GetPose`。
 - 服务每条命令只发送一次，然后等待 30004 反馈中的 DO 实测位改变，时限 1 秒。
 - 停止和下使能在运动停止命令后发送 1 次 `DOExecute(1,0)`，条件是吹气正在进行或反馈显示 DO1 为高电平。它们不等待吹气结束，也不发送 DO2 命令。该命令失败时，`JointControl.stop()` 的结果包含 `blow_error`，停止本身不因此失败。机器人服务不报告 `blow_error`，下使能不记录该错误。
 - 状态对象的 `vacuum` 含 `suck`、`blow` 和 `held`。`suck` 和 `blow` 是 DO2 和 DO1 的实测电平，无反馈时为 `null`。`held` 是 DI8（`GRIP_DI`）的实测电平；`GRIP_DI` 为 `None` 或无反馈时为 `null`。
-- 状态对象的 `payload_kg` 是控制器反馈的负载，单位 kg。服务每次使能时用 `EnableRobot` 命令发送 `PAYLOAD_KG` 和 `PAYLOAD_CENTER_MM`。两个常量在 `src/mg400/joint_control.py` 中。`PAYLOAD_KG` 是末端工具、腕部相机和相机支架的总质量。`PAYLOAD_CENTER_MM` 是 J4 为 0° 时该质量的重心相对 J4 轴的位置。
+- 状态对象的 `payload_kg` 是控制器反馈的负载，单位 kg。服务每次使能时用 `EnableRobot` 命令发送 `PAYLOAD_KG` 和 `PAYLOAD_CENTER_MM`。两个常量在 `src/mg400/joint_control.py` 中。`PAYLOAD_KG` 是末端工具、腕部相机和相机支架的总质量。`PAYLOAD_CENTER_MM` 是该质量的重心相对 J4 轴的位置。控制器让这个重心随 J4 转动。腕部相机随 J1 转动，不随 J4 转动。因此重心设为 `(0, 0, 0)`，即在 J4 轴上，J4 为任何角度时都正确。J4 只带动吸盘工具。法兰始终水平，所以重心位置不改变 J2 和 J3 的重力力矩。机器人使能后，控制器没有修改负载的命令。
 - 状态对象的 `pressure` 为压力传感器板给出的 `{"abs_hpa": ..., "gauge_hpa": ...}`；最近 1 s 内没有读数时为 `null`。`gauge_hpa` 相对于服务打开串口时板子测得的零点。打开串口会复位板子，因此启动服务时吸盘必须通向室内空气。`src/mg400/pressure.py` 在后台线程中读取串口 `PORT`，5 s 内没有采样时重新打开串口。
 - 常量在 `src/mg400/suction.py` 中：`PRESSURE_DO`、`VACUUM_DO`、`BLOW_SECONDS` 和 `GRIP_DI`。
 - 离线模拟器响应 `DOExecute`，并在反馈帧中报告 DO 位。DO2 为高电平时，模拟器同时置高 DI8。

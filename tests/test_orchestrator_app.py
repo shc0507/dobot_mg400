@@ -222,7 +222,13 @@ def test_all_routes_use_uniform_request_rules(rig, path, method):
     if method == "POST":
         headers = {"X-MG400-Client": "test"}
         assert_error(client.post(path, data="{}", content_type="text/plain", headers=headers), 415)
-        assert_error(client.post(path, json={}), 400)
+        if path == "/api/stop":
+            # Emergency Stop remains available without a caller identity or control grant.
+            stopped = client.post(path, json={})
+            assert stopped.status_code == 200
+            assert stopped.get_json()["stop"] in {"confirmed", "pending", "unconfirmed"}
+        else:
+            assert_error(client.post(path, json={}), 400)
 
 
 @pytest.mark.parametrize(

@@ -183,3 +183,27 @@ def test_the_training_folder_has_the_frames_as_the_detector_gets_them(tmp_path):
         [0.5, 0.2, 5 / 6, 0.2, 5 / 6, 0.6], abs=1e-5
     )
     assert "0: Chip\n  1: Robotic Arm" in (tmp_path / "data/data.yaml").read_text()
+
+
+def test_the_training_folder_takes_more_than_1_set(tmp_path, capsys):
+    train = load("wrist_chip_train")
+    image = np.full((90, 160, 3), 160, np.uint8)
+    for folder, names in (("tray", ("L000_v00", "L001_v00")), ("paste", ("pt_0", "pv_0", "pv_1"))):
+        (tmp_path / folder / "images").mkdir(parents=True)
+        (tmp_path / folder / "labels").mkdir()
+        for name in names:
+            cv2.imwrite(str(tmp_path / folder / "images" / f"{name}.png"), image)
+            (tmp_path / folder / "labels" / f"{name}.txt").write_text(
+                "0 0.5 0.2 0.75 0.2 0.75 0.6\n"
+            )
+
+    arguments = [str(tmp_path / "tray"), str(tmp_path / "out"), "--weights", "none.pt"]
+    train.main(
+        [*arguments, "--add", str(tmp_path / "paste"), "--val", "L001", "pv_", "--prepare-only"]
+    )
+
+    assert (
+        "'train': {'images': 2, 'labels': 2}, 'val': {'images': 3, 'labels': 3}"
+        in capsys.readouterr().out
+    )
+    assert len(list((tmp_path / "out/data/images/val").iterdir())) == 3

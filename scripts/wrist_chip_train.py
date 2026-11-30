@@ -1,9 +1,10 @@
 """Train the chip weights of the wrist camera further on a labeled set.
 
     python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...]
-        [--epochs N] [--batch N] [--prepare-only]
+        [--add DATASET ...] [--epochs N] [--batch N] [--prepare-only]
 
-DATASET has `images/` and `labels/`, as `scripts/wrist_chip_dataset.py` writes them. OUT gets
+DATASET has `images/` and `labels/`, as `scripts/wrist_chip_dataset.py` writes them. `--add`
+gives more sets of the same form, such as the sets of `scripts/wrist_chip_paste.py`. OUT gets
 `data/`, the frames as the detector gets them, and `runs/`, the result of the training. The
 new weights are `OUT/runs/weights/best.pt`. Datasets and weights do not go into Git.
 
@@ -99,12 +100,16 @@ def main(argv=None):
         "--weights", required=True, help="the weights that the training starts from"
     )
     parser.add_argument("--val", nargs="+", required=True, metavar="PREFIX")
+    parser.add_argument("--add", nargs="+", default=[], metavar="DATASET", help="more sets")
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--prepare-only", action="store_true")
     arguments = parser.parse_args(argv)
     out = Path(arguments.out)
-    counts = prepare(arguments.dataset, out / "data", arguments.val)
+    counts = {"train": [0, 0], "val": [0, 0]}
+    for dataset in (arguments.dataset, *arguments.add):
+        for part, added in prepare(dataset, out / "data", arguments.val).items():
+            counts[part] = [counts[part][0] + added[0], counts[part][1] + added[1]]
     print({part: {"images": n, "labels": m} for part, (n, m) in counts.items()})
     if min(count[0] for count in counts.values()) == 0:
         parser.error("The training part or the validation part has no image.")

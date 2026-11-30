@@ -56,7 +56,7 @@ GPU 内存配置在模型加载前执行。
 | `MG400_VISION_CALIBRATION_RMS_MM` | 无 | `1`，校准验收阈值，单位为 mm RMS。必须大于 0 且不大于 1 |
 | `MG400_VISION_CACHE_DIR` | 无 | `/var/lib/mg400/vision/yolo`，用作 Ultralytics 的 `YOLO_CONFIG_DIR` |
 
-腕部相机有单独的权重文件 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`，模型输入为 1280x1280。
+腕部相机有单独的权重文件 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`，模型输入为 1280x1280。
 如果配置了腕部相机，并且该文件存在，服务在启动时同时加载它，`detect` 对腕部相机使用它。
 如果文件不存在，`detect` 对所有摄像头使用主权重。`detect` 结果的 `weights` 字段给出服务所用的文件。
 该文件是资源 `vision-wrist-weights`。要安装它，运行 `install.py --fetch-assets`（见[外部资源](deploy.md#外部资源)）。
@@ -599,7 +599,8 @@ cross_check_slots(location, *, taught_stations, chips,
 - 拟合把机械臂的 Z 步长当作真实距离。
 - 机械臂的各项只在接触拟合的观察和接触附近有效：观察位姿 X -79 到 41、Y -316 到 -236、Z 126 到 164，接触在 Z 23 附近。在该范围内，`surface_points()` 的结果与吸盘密封的位置相差不超过 0.5 mm。
 - 在位移台台面上，镜头高出表面 200 mm 或更多时，结果的偏差在 0.5 mm 内。
-- 腕部相机的权重只认识托盘台面上的芯片。在裸露的位移台台面上，`detect` 找不到芯片。
+- 腕部相机的权重认识托盘台面和裸露的位移台台面上的芯片。在训练没有用到的表面上，`detect` 可能漏掉芯片，也可能找到不存在的芯片。
+- `detect` 可能把拾取表面之外的物体当成芯片，例如线缆之间的暗缝。只使用机械臂拾取的那个表面上的检测结果。
 - 吸盘的垫宽 4 mm。比约 4 mm 窄的芯片要求吸盘与其宽度中线的偏差在 0.2 mm 内，因此拾取流程必须能向侧面 0.5 mm 处再接触一次。
 
 ## 停止与退出
@@ -669,3 +670,53 @@ python scripts/wrist_chip_dataset.py OUT LAYOUT [LAYOUT ...] --shapes SHAPES --s
 - 在同一个布局 60% 或更多的画面中位于托盘同一位置的物体才算芯片。使用 3 个或更多不同方向的视角。芯片的顶面是 80% 的视角共有的区域。
 - 画面中有不是已知芯片的物体，或者视野内的芯片位置上没有物体时，脚本不写出该画面。脚本打印这些数量和每个布局中每个芯片的位置。
 - 物体必须距托盘边缘和角上的标记块 3 mm 或更远，颜色必须与托盘的灰色不同。
+
+### 用机械臂生成新的芯片布局
+
+`scripts/wrist_chip_shuffle.py` 用机械臂把托盘上的芯片移到新位置，并拍摄每个布局的画面。不需要人移动芯片。
+
+```bash
+uv run python scripts/wrist_chip_shuffle.py OUT --layouts N --move K
+```
+
+- 运行前，把芯片平放在托盘板上，不要放在角上的标记块上。把机械臂移到托盘观察位姿：X `-39`，Y `-236`，Z `163.8`，R `-25.2`。
+- 对每个布局，脚本移动 `K` 个芯片，然后在托盘观察位姿的高度，从多个观察位姿拍摄 16 张画面。`OUT` 为每个布局得到 1 个文件夹（`L000`、`L001`，依此类推），其中有画面和 `frames.json`。每个文件夹是 `scripts/wrist_chip_dataset.py` 的 1 个 `LAYOUT`。`OUT/shuffle.json` 记录每次抓取。
+- 芯片的抓取点是 `labctl vision locate chips 5 TOUCH_Z` 给出的 `robot_mm`。`--chip-mm` 设置芯片厚度，默认 `0.51`。
+- 吸盘在吸气关闭时接触芯片。然后脚本打开吸气并读取管路压力。没有完全密封时，吸盘沿芯片宽度方向每次偏移 0.5 mm 再接触芯片，每侧最多偏移 1.5 mm。
+- 脚本把芯片放到托盘上随机的空位，工具的转角不超过 60 度。每次抓取前，脚本用碰撞世界和关节范围检查整条路径。脚本使 J4 不超过 130 度。
+- `--world` 设置碰撞世界文件。默认是已安装的 `twin-collision` 资产。如果你的账户不能读取该文件，提供一份副本。
+- 托盘板上方最后 14 mm 内的移动使用 `--no-collision-check`，因为 `labctl robot move` 拒绝离托盘这么近的移动。所有者必须监视运行。
+- 出现以下情况后，脚本停止，不再发送移动：报警、移动被拒绝或失败、找不到芯片、芯片没有被抓取却移动了、连续 2 次抓取失败。如果此时吸盘吸着芯片，吸气保持打开。
+- 要停止运行，在 `OUT` 中创建名为 `STOP` 的文件。运行在下一个芯片之前停止。
+- `--no-looks` 不从观察位姿拍摄画面，用于抓取测试。`--sim` 使用模拟台面，不向机械臂发送命令。
+
+### 把芯片贴到其他表面的画面上
+
+`scripts/wrist_chip_paste.py` 为没有标注画面的表面生成带标注的画面。它从托盘画面中抠出已标注的芯片，贴到没有芯片的画面上。不需要人标注芯片。
+
+```bash
+python scripts/wrist_chip_paste.py OUT --chips DATASET [DATASET ...] --empty DIR [DIR ...]
+```
+
+- 每个 `DATASET` 是 `scripts/wrist_chip_dataset.py` 生成的托盘标注数据集。每个 `DIR` 包含没有芯片的 `3840x2160` 腕部相机画面。
+- `OUT` 得到 `images/` 和 `labels/`。每条标注是 1 个贴上的芯片的轮廓。脚本把每个芯片完整地贴在检测模型收到的区域内。
+- 对每张画面，脚本改变画面的亮度，再贴上 10 个或更少的芯片。每个芯片的位置、转角、大小和亮度都是随机的。
+- `--scale MIN MAX` 设置贴上的芯片相对它在托盘上的大小，默认 `0.55 1.15`。`--bare SHARE` 设置没有芯片的画面所占的比例，默认 `0.15`。
+- `--count` 设置画面数量，默认 `600`。`--prefix` 设置文件名的开头。`--seed` 使运行可以重复。
+- 从拾取时的观察位姿拍摄没有芯片的画面。镜头必须高出表面 170 mm 到 270 mm。比托盘上大小的 0.6 倍还小的芯片看起来像划痕。
+- 只用贴图画面不够。只见过明亮表面贴图画面的权重，会漏掉该表面上的很多真实芯片。把该表面的真实画面加入训练集。只在真实画面上评估新权重。
+
+### 训练腕部相机权重
+
+`scripts/wrist_chip_train.py` 用带标注的数据集继续训练腕部相机权重。
+
+```bash
+python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...] [--add DATASET ...]
+```
+
+- `DATASET` 包含 `images/` 和 `labels/`。`OUT/data` 得到检测模型实际收到的每张画面：居中的 4:3 区域，拉伸到 1280x1280。标注随画面一起变换。脚本不保留没有完全在该区域内的标注。
+- 文件名以某个 `PREFIX` 开头的画面进入验证部分。其他画面进入训练部分。文件名以布局文件夹的名称开头，所以用布局的名称作为 `PREFIX`。
+- `--add` 加入更多带标注的数据集，例如贴图画面或其他表面的画面。各数据集的文件名不得重复。`PREFIX` 对所有数据集有效。
+- 训练从 `WEIGHTS` 开始，保留 Chip 和 Robotic Arm 这 2 个类别。`OUT/runs/weights/` 得到新权重。`--epochs` 默认 `60`，`--batch` 默认 `4`。`--prepare-only` 只写出 `OUT/data`，不训练。
+- 必须在装有 `ultralytics` 并且有 GPU 的环境中运行脚本，例如视觉环境。
+- 要评估新权重，对训练没有用到的布局运行 `scripts/vision_eval.py`，并设置 `--input-size 1280`。

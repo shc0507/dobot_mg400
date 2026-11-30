@@ -650,3 +650,36 @@ python scripts/wrist_chip_dataset.py OUT LAYOUT [LAYOUT ...] --shapes SHAPES --s
 - A chip is an object that is at the same place on the tray in 60% of the frames of a layout or more. Use 3 views or more from different sides. The top face of a chip is the area that 80% of the views have in common.
 - The script does not write a frame that has an object which is not a known chip. It also does not write a frame that has a chip in view without an object. It prints the counts and the place of each chip in each layout.
 - An object must be 3 mm or more from the edge of the tray and from the corner tiles. Its color must be different from the grey of the tray.
+
+### New chip layouts with the arm
+
+`scripts/wrist_chip_shuffle.py` moves the chips on the tray to new places with the arm and takes the frames of each layout. No person moves a chip.
+
+```bash
+uv run python scripts/wrist_chip_shuffle.py OUT --layouts N --move K
+```
+
+- Before the run, put the chips flat on the tray plate, not on the corner tiles. Move the arm to the tray look pose: X `-39`, Y `-236`, Z `163.8`, R `-25.2`.
+- For each layout, the script moves `K` chips. Then it takes 16 frames from look poses at the height of the tray look pose. `OUT` gets 1 folder for each layout, `L000`, `L001` and so on, with the frames and `frames.json`. Each folder is 1 `LAYOUT` for `scripts/wrist_chip_dataset.py`. `OUT/shuffle.json` is the record of the picks.
+- The pick point of a chip is `robot_mm` from `labctl vision locate chips 5 TOUCH_Z`. `--chip-mm` sets the chip thickness and defaults to `0.51`.
+- The cup touches the chip with suction off. Then the script sets suction on and reads the line pressure. If there is no full seal, the cup touches the chip again at steps of 0.5 mm across the chip width, to 1.5 mm on each side.
+- The script puts the chip at a random free place on the tray and turns the tool by 60 degrees or less. Before a pick, the script checks the full path against the collision world and the joint ranges. It keeps J4 at 130 degrees or less.
+- `--world` sets the collision world file. The default is the installed `twin-collision` asset. If your account cannot read that file, give a copy.
+- The moves in the last 14 mm above the tray plate use `--no-collision-check`, because `labctl robot move` refuses a move that near to the tray. The owner must monitor the run.
+- The script stops and sends no further move after an alarm, a refused or failed move, a chip that is not found, a chip that moved without a pick, or 2 failed picks in a row. If the cup holds a chip at that time, suction stays on.
+- To stop a run, make a file with the name `STOP` in `OUT`. The run stops before the next chip.
+- `--no-looks` takes no frames from the look poses, for a pick test. `--sim` uses a simulated bench and sends no command to the arm.
+
+### Training of the wrist camera weights
+
+`scripts/wrist_chip_train.py` trains the wrist camera weights further on a labeled set that `scripts/wrist_chip_dataset.py` made.
+
+```bash
+python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...]
+```
+
+- `DATASET` contains `images/` and `labels/`. `OUT/data` gets each frame as the detector gets it: the centered 4:3 region, stretched to 1280x1280. The labels move with the frame. The script does not keep a label that is not fully in that region.
+- A frame goes to the validation part if its file name starts with a `PREFIX`. The other frames go to the training part. A file name starts with the name of its layout folder, so use the names of layouts as `PREFIX`.
+- The training starts from `WEIGHTS` and keeps the 2 classes Chip and Robotic Arm. `OUT/runs/weights/` gets the new weights. `--epochs` defaults to `60` and `--batch` to `4`. `--prepare-only` writes `OUT/data` and does not train.
+- You must run the script in an environment that has `ultralytics` and a GPU, such as the vision environment.
+- To measure the new weights, run `scripts/vision_eval.py` with `--input-size 1280` on layouts that the training did not get.

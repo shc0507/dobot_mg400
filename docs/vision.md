@@ -651,3 +651,36 @@ python scripts/wrist_chip_dataset.py OUT LAYOUT [LAYOUT ...] --shapes SHAPES --s
 - 在同一个布局 60% 或更多的画面中位于托盘同一位置的物体才算芯片。使用 3 个或更多不同方向的视角。芯片的顶面是 80% 的视角共有的区域。
 - 画面中有不是已知芯片的物体，或者视野内的芯片位置上没有物体时，脚本不写出该画面。脚本打印这些数量和每个布局中每个芯片的位置。
 - 物体必须距托盘边缘和角上的标记块 3 mm 或更远，颜色必须与托盘的灰色不同。
+
+### 用机械臂生成新的芯片布局
+
+`scripts/wrist_chip_shuffle.py` 用机械臂把托盘上的芯片移到新位置，并拍摄每个布局的画面。不需要人移动芯片。
+
+```bash
+uv run python scripts/wrist_chip_shuffle.py OUT --layouts N --move K
+```
+
+- 运行前，把芯片平放在托盘板上，不要放在角上的标记块上。把机械臂移到托盘观察位姿：X `-39`，Y `-236`，Z `163.8`，R `-25.2`。
+- 对每个布局，脚本移动 `K` 个芯片，然后在托盘观察位姿的高度，从多个观察位姿拍摄 16 张画面。`OUT` 为每个布局得到 1 个文件夹（`L000`、`L001`，依此类推），其中有画面和 `frames.json`。每个文件夹是 `scripts/wrist_chip_dataset.py` 的 1 个 `LAYOUT`。`OUT/shuffle.json` 记录每次抓取。
+- 芯片的抓取点是 `labctl vision locate chips 5 TOUCH_Z` 给出的 `robot_mm`。`--chip-mm` 设置芯片厚度，默认 `0.51`。
+- 吸盘在吸气关闭时接触芯片。然后脚本打开吸气并读取管路压力。没有完全密封时，吸盘沿芯片宽度方向每次偏移 0.5 mm 再接触芯片，每侧最多偏移 1.5 mm。
+- 脚本把芯片放到托盘上随机的空位，工具的转角不超过 60 度。每次抓取前，脚本用碰撞世界和关节范围检查整条路径。脚本使 J4 不超过 130 度。
+- `--world` 设置碰撞世界文件。默认是已安装的 `twin-collision` 资产。如果你的账户不能读取该文件，提供一份副本。
+- 托盘板上方最后 14 mm 内的移动使用 `--no-collision-check`，因为 `labctl robot move` 拒绝离托盘这么近的移动。所有者必须监视运行。
+- 出现以下情况后，脚本停止，不再发送移动：报警、移动被拒绝或失败、找不到芯片、芯片没有被抓取却移动了、连续 2 次抓取失败。如果此时吸盘吸着芯片，吸气保持打开。
+- 要停止运行，在 `OUT` 中创建名为 `STOP` 的文件。运行在下一个芯片之前停止。
+- `--no-looks` 不从观察位姿拍摄画面，用于抓取测试。`--sim` 使用模拟台面，不向机械臂发送命令。
+
+### 训练腕部相机权重
+
+`scripts/wrist_chip_train.py` 用 `scripts/wrist_chip_dataset.py` 生成的带标注数据集继续训练腕部相机权重。
+
+```bash
+python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...]
+```
+
+- `DATASET` 包含 `images/` 和 `labels/`。`OUT/data` 得到检测模型实际收到的每张画面：居中的 4:3 区域，拉伸到 1280x1280。标注随画面一起变换。脚本不保留没有完全在该区域内的标注。
+- 文件名以某个 `PREFIX` 开头的画面进入验证部分。其他画面进入训练部分。文件名以布局文件夹的名称开头，所以用布局的名称作为 `PREFIX`。
+- 训练从 `WEIGHTS` 开始，保留 Chip 和 Robotic Arm 这 2 个类别。`OUT/runs/weights/` 得到新权重。`--epochs` 默认 `60`，`--batch` 默认 `4`。`--prepare-only` 只写出 `OUT/data`，不训练。
+- 必须在装有 `ultralytics` 并且有 GPU 的环境中运行脚本，例如视觉环境。
+- 要评估新权重，对训练没有用到的布局运行 `scripts/vision_eval.py`，并设置 `--input-size 1280`。

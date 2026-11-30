@@ -26,10 +26,10 @@ python firmware/legacy-firmware/stage-controller-v1/tests/run.py --library /path
 The native checks require Python and `g++`. They link the installed AccelStepper source with fake GPIO, clock, and serial interfaces.
 They also reject conflicting pins and check that a disabled minimum input refuses homing.
 
-## Lab Console control
+## AI Chemistry Console control
 
 The stage service (`stage_controller`) drives this sketch. Operators use the stage
-card in the Motion workspace of the Lab Console: Connect, Stepping, Step − / Step +,
+card in the Motion workspace of the AI Chemistry Console: Connect, Stepping, Step − / Step +,
 Hold − / Hold +, Home, Set zero, Check reference, named positions and Stop stage. See the
 [stage guide](../../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
 
@@ -90,7 +90,7 @@ D0/D1 are reserved for serial communication. Compilation rejects overlapping ass
 D0/D1, and out-of-range numbers on boards that define `NUM_DIGITAL_PINS`. Check
 your board's pinout for any additional pin restrictions.
 
-Upload the revised sketch as the [stage guide](../../../docs/stage-panel.en.md#before-use) specifies.
+Compile the revised `stage-controller-v1.ino` as described above. Upload it with Arduino IDE or `arduino-cli`.
 After upload, the **Bottom**, **Top**, and **Insert** controls and serial
 commands use the new pairs. The assignments remain in the firmware across
 restarts. The stage service needs no pin configuration. Uploading resets

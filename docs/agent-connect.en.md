@@ -1,6 +1,6 @@
 # Agent Connect
 
-Agent Connect publishes cached device data and provides catalog commands after an explicit operator grant. The control interface uses version 6 and Phase 8. The 8082 production Console enables physical commands, including the supported furnace commands. Read streaming, normal commands and emergency Stop use separate paths.
+Agent Connect publishes cached device data and provides catalog commands after an explicit operator grant. The control interface uses version 6 and Phase 8. The 8082 test Console enables physical commands, including the supported furnace commands. Read streaming, normal commands and emergency Stop use separate paths.
 
 To integrate a different agent, use the [external agent integration pack](agent-connect/README.md). A human starts adaptation with the prompt in the [root README](../README.md#connect-an-external-agent). Read project knowledge first, then the communication contract. Adapt and check the external connector before operation. Runtime discovery checks compatibility and supplies current values; it does not trigger autonomous code changes. This page documents operation of the existing portal and Console.
 
@@ -96,11 +96,11 @@ Open `http://100.64.0.1:8082/lab/#agent-connect` through LarePass. The control c
 
 The **Connections** subtab opens by default. Use it for invitations, agent records and operator control. **Testing** contains simulation controls and data and service details. Device Stop remains available outside both subtabs. Switching subtabs does not start equipment.
 
-Library construction defaults to `allow_physical=False`. Production registration opts in with `allow_physical=True`. This server-side choice cannot be changed by an invitation, grant, command parameter or portal control.
+Library construction defaults to `allow_physical=False`. The Console server registration opts in with `allow_physical=True`. This server-side choice cannot be changed by an invitation, grant, command parameter or portal control.
 
 | Source | Mode and command policy |
 | --- | --- |
-| 8082 production Console | `equipment_mode: "physical"`, `commands_enabled: true`, `physical_commands_enabled: true`, `furnace_control_enabled: true`, `stop_enabled: true`. |
+| 8082 test Console | `equipment_mode: "physical"`, `commands_enabled: true`, `physical_commands_enabled: true`, `furnace_control_enabled: true`, `stop_enabled: true`. |
 | Local simulation | `equipment_mode: "simulated"`, `commands_enabled: true`, `physical_commands_enabled: false`, `furnace_control_enabled: false`, `stop_enabled: true`. |
 | Library without physical opt-in or simulation | `equipment_mode: "disabled"`, `commands_enabled: false`, `physical_commands_enabled: false`, `furnace_control_enabled: false`, `stop_enabled: false`. |
 

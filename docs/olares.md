@@ -11,8 +11,10 @@
 ## 网络
 
 客户端通过 LarePass VPN 访问 Olares。Olares 的 VPN 地址为 `100.64.0.1`。
-VPN 是访问边界。服务不检查令牌、Host 标头或来源。
-所有服务监听 `127.0.0.1`。[单端口代理](#单端口代理)是 VPN 上唯一的入口。
+VPN 是访问边界。设备服务监听 `127.0.0.1`，不检查令牌、Host 标头或来源。
+浏览器控制套接字检查来源。Agent Connect 使用独立的会话凭据和写入规则，见[通信契约](agent-connect/communication-contract.md#origins-routes-and-authentication)。
+主[单端口代理](#单端口代理)使用端口 `8080`。测试代理使用 `8082`，其独立 Console 和紧急进程监听 `127.0.0.2`。
+单元、端口、共享服务及启动范围见[部署索引](deploy.md#主控制台测试控制台与共享服务)。
 Olares 直连机械臂的网口地址为 `192.168.1.10/24`，机械臂地址为 `192.168.1.6`。
 
 | 服务 | 回环端口 |
@@ -23,8 +25,8 @@ Olares 直连机械臂的网口地址为 `192.168.1.10/24`，机械臂地址为 
 | 炉控 | `8769` |
 | 显微镜 | `8770` |
 | 视觉 | `8771` |
-| 实验室控制台和配方服务 | `8772` |
-| 实验室控制台控制套接字 | `8774` |
+| AI Chemistry Console 和配方服务 | `8772` |
+| AI Chemistry Console 控制套接字与 Agent Connect 数据流 | `8774` |
 | 摄像头视频流 | `1985` |
 
 安装前，把 `thermal`、`vision` 等可选服务加入 `MG400_OPTIONAL_SERVICES`。
@@ -33,7 +35,7 @@ Olares 直连机械臂的网口地址为 `192.168.1.10/24`，机械臂地址为 
 
 ## 单端口代理
 
-服务 `proxy` 用 1 个 VPN 端口提供实验室控制台和摄像头视频流。
+服务 `proxy` 用 1 个 VPN 端口提供 AI Chemistry Console 和摄像头视频流。
 通过 `--caddy PATH` 提供 Caddy 2 二进制文件。
 安装器写入 `/etc/mg400/Caddyfile`，并安装 `/usr/local/lib/mg400/caddy`。
 安装器不会下载 Caddy，也不会启动代理。
@@ -48,19 +50,23 @@ MG400_PROXY_PORT=8080
 代理地址必须是 1 个数字形式的回环或 VPN 地址，不得使用通配地址。
 代理端口必须在 `1024` 到 `65535` 之间，且不同于所有上游端口。
 
-代理只有以下路由：
+主代理模板包含以下路由：
 
 | VPN 路径 | 回环上游 |
 | --- | --- |
 | `/lab/api/console/socket` | `127.0.0.1:8774`，控制台控制套接字（WebSocket） |
+| `/lab/api/agent/v1/stream` | `127.0.0.1:8774`，Agent Connect 只读数据流（WebSocket） |
 | `/lab/` | `127.0.0.1:8772`，固定基础路径为 `/lab/` |
 | `/camera/<view>.mp4`、`/camera/<view>.mjpeg`、`/camera/<view>.jpg`、`/camera/<view>.full.jpg`、`/camera/microscope.png`、`/camera/fps.json` | `127.0.0.1:1985`，仅移除 `/camera` |
 
 `<view>` 为 `camera1` 到 `camera5`。`/camera/<view>.mp4` 和 `/camera/<view>.mjpeg` 的 `<view>` 还可以是 `microscope`。
-代理用 `302` 把根路径 `/` 重定向到实验室控制台 `/lab/`，用 `308` 把 `/camera` 和 `/lab` 重定向到带末尾斜杠的路径。其他路径返回 `404`。参见[实验室控制台](dashboard.md#实验室控制台)。
+代理用 `302` 把根路径 `/` 重定向到 AI Chemistry Console `/lab/`，用 `308` 把 `/camera` 和 `/lab` 重定向到带末尾斜杠的路径。其他路径返回 `404`。参见[AI Chemistry Console](dashboard.md#ai-chemistry-console)。
 摄像头路由只转发视频流和单帧图像，供控制台的 Cameras 工作区使用。
 代理不转发机器人、位移台、热像仪、炉控、显微镜和视觉服务。
 控制台、命令行工具和配方运行器在 `127.0.0.1` 直接调用它们。
+
+测试代理为独立 Stop 网关添加 `/lab/api/agent/emergency/*`。主代理模板没有此路由。
+独立上游和部署方式见[网关指南](agent-connect.md#独立-stop-网关)。不要把此路由转发到普通 Console HTTP 服务。
 
 配置完成后，安装提供的二进制文件并检查生成的配置：
 
@@ -72,7 +78,7 @@ MG400_PROXY_PORT=8080
 
 明确运行 `labctl start proxy` 启动代理。
 在 VPN 规则中允许 TCP `8080`，或已配置的代理端口。
-打开 `http://100.64.0.1:8080/`。代理把它重定向到实验室控制台。
+打开 `http://100.64.0.1:8080/`。代理把它重定向到 AI Chemistry Console。
 后续更新可复用已安装的二进制文件，不必再次传入 `--caddy`。
 
 代理保留浏览器 `Host` 的端口，并用该值设置 `X-Forwarded-Host`。
@@ -194,7 +200,7 @@ Olares 没有 GitHub 写入凭据，不能推送。在本地修改代码，推�
 
    `is-enabled` 对 3 个服务都显示 `static`，表示服务不会开机自启。
 
-8. 启用[实验室控制台](dashboard.md#实验室控制台)后，核对以下各项：
+8. 启用[AI Chemistry Console](dashboard.md#ai-chemistry-console)后，核对以下各项：
    - Cameras 工作区显示所有已配置的画面。
    - Motion 工作区显示机械臂状态。
    - Motion 工作区的位移台卡片能连接 Arduino。
@@ -340,7 +346,7 @@ ffmpeg 通过只监听 `127.0.0.1:8554` 的 RTSP 读写该流。主机未安装 
 labctl start camera
 ```
 
-在实验室控制台的 Cameras 工作区查看画面。
+在 AI Chemistry Console 的 Cameras 工作区查看画面。
 视频流链接使用代理地址：`http://<MG400_PROXY_BIND>:<MG400_PROXY_PORT>/camera/<view>.mjpeg`，`labctl camera-url` 会列出这些链接。
 关闭终端不会停止预览服务。
 停止预览服务时，摄像头采集服务也停止。

@@ -5,7 +5,7 @@
 The thermal package provides a Python controller and acquisition service for the Thermal Master P1, USB `3474:45C2`.
 The native temperature array is 160 × 120 pixels.
 FastAPI and uvicorn serve the HTTP API. The service has no web page.
-The Cameras workspace of the Lab Console shows the thermal view. The Furnace workspace shows the crucible region reading.
+The Cameras workspace of the AI Chemistry Console shows the thermal view. The Furnace workspace shows the crucible region reading.
 
 ## Managed host service
 
@@ -105,7 +105,7 @@ The service checks no token, `Host`, or `Origin`. The VPN is the access boundary
 
 ## Console thermal view
 
-In the Cameras workspace of the Lab Console, select the thermal view.
+In the Cameras workspace of the AI Chemistry Console, select the thermal view.
 
 | Control or display | Behavior |
 | --- | --- |

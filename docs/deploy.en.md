@@ -52,7 +52,42 @@ Service definitions are in `config/systemd/` and are installed in `/etc/systemd/
 | `mg400-orchestrator.service` | `orch` | [Recipe service](orchestrator.en.md#http-service), port `8772`, console control socket port `8774` | None |
 | `mg400-proxy.service` | `proxy` | [Single-port proxy](olares.en.md#single-port-proxy), port `8080` | None |
 
-Start services manually. They do not start automatically at boot.
+The base installer does not enable these registry units for automatic startup. Start them manually.
+Separately installed test units can have a different startup policy, including the enabled emergency gateway below.
+
+### Main, test, and shared services
+
+The table describes the main layout and the documented test layout. Inspect the installed units before maintenance.
+
+| Component | Unit and entry | Scope |
+| --- | --- | --- |
+| Main Console | `mg400-orchestrator.service`: HTTP `127.0.0.1:8772`, WebSocket `127.0.0.1:8774` | Main checkout `/opt/mg400` |
+| Main proxy | `mg400-proxy.service`: VPN port `8080`, `/etc/mg400/Caddyfile` | Routes main dashboard and cameras |
+| Test Console | `mg400-twin-test.service`: HTTP `127.0.0.2:8872`, WebSocket `127.0.0.2:8774` | Test checkout `/opt/mg400-twin-test` |
+| Test proxy | `mg400-twin-proxy.service`: VPN port `8082`, `/etc/mg400/twin-test.Caddyfile` | Routes test dashboard, cameras, and emergency fallback |
+| Emergency gateway | `mg400-agent-emergency-test.service`: `127.0.0.2:8874` | Independent fixed Stop and status routes |
+
+Both Consoles use the same device and camera services in the registry above. A shared backend change can affect both dashboards.
+The test units are outside that registry. `labctl start all`, `labctl stop all`, and `labctl status` do not manage or report them.
+The [emergency gateway guide](agent-connect.en.md#independent-stop-gateway) defines its startup enablement, proxy route, checks, and separate restart procedure.
+Updating the test Console does not restart that gateway, its proxy, or the shared device services.
+The updater can restart the shared camera preview only when its required test override passes validation.
+
+### Identify the effective backend
+
+Before changing a shared service, inspect its unit, drop-ins, executable, working directory, and `PYTHONPATH`. For example:
+
+```sh
+systemctl cat mg400-microscope.service
+systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecStart -p WorkingDirectory -p Environment
+```
+
+Check module locations with the service's interpreter and import environment, without opening devices.
+A candidate directory or Git revision alone does not identify the source that the service loads.
+An installed `mark-service-identity.conf` can replace `PYTHONPATH` from `mark-motion-v2.conf`.
+It can also select stage imports independently of the working directory in `twin-transfer.conf`. The robot override can replace `ExecStart`.
+Inspect each affected unit separately. Keep its source, shared `labkit`, and interface expectations compatible.
+Preserve the effective configuration and referenced files before deployment. Restore the matching configuration and runtime together during recovery.
 
 ## Prerequisites
 
@@ -138,7 +173,7 @@ The installer works in this order:
 
 The installer does not start, stop, or restart services.
 You must stop services before updating the code. Running services can read a mixture of old and new files.
-After the update, start services, then reload the Lab Console if it is open.
+After the update, start services, then reload the AI Chemistry Console if it is open.
 Do not edit files in `/opt/mg400`. Modified files can cause `git switch` to abort the update.
 
 ## Update the Console test instance from Windows
@@ -147,12 +182,14 @@ Do not edit files in `/opt/mg400`. Modified files can cause `git switch` to abor
 Before you run it, enable the VPN through LarePass.
 The PC must have the SSH key `~/.ssh/olares_ed25519`, and the project must contain `work/olares-known_hosts`.
 
-First, run the tests for the area you changed.
+First, complete the [validation required by the change's impact](development.en.md#development-checks).
 In PowerShell at the project root, preview the update:
 
 ```powershell
 .\.venv\Scripts\python.exe deploy/twin.py --check
 ```
+
+This previews the new update. Its remote status step can recover an interrupted earlier transaction, so it is not strictly read-only.
 
 Without `--check`, the script deploys the update:
 
@@ -252,11 +289,12 @@ Use `mg400-microscope.service` to retain 1 microscope device owner.
 The main Console on port `8080` and test Console on port `8082` share its API on port `8770`.
 Use the `8082` microscope UI with the camera-height backend. The older `8080` microscope controls do not provide its calibration workflow.
 
-The shared service loads code from `/opt/mg400-microscope-v2-20261125` and uses `/opt/mg400/.venv/bin/python -m microscope`.
+The microscope-only override below selects `/opt/mg400-microscope-v2-20261125` and uses `/opt/mg400/.venv/bin/python -m microscope`.
+Another override can select a different import path. Inspect the [effective backend](#identify-the-effective-backend) before updating or restoring it.
 Prepare the candidate from the current live source, then apply only the reviewed microscope changes. Preserve the other developer's changes in the live baseline.
-Settings remain in `/etc/mg400/mg400.env`. Motion limits come from the candidate's `src/microscope/calibrate.py`.
+Host settings remain in `/etc/mg400/mg400.env`. Preserve the selected backend's saved operating settings and calibration profiles.
 Profiles remain in `/var/lib/mg400/calibration/microscope/turret_profiles`. Restart clears the focus reference and unsaved draft, but preserves saved profiles.
-This procedure does not deploy deferred process-ID changes to other device services.
+This microscope-only procedure does not update other device services. Preserve and reconcile any existing service-identity overrides.
 
 Restart only when the microscope is idle, has no active control lease, and is not recording.
 Before manual firmware upload, stop `mg400-microscope.service` to release the serial port.
@@ -284,12 +322,18 @@ If startup fails, inspect the service logs and controller connection before anot
 Stop the microscope under the idle conditions above before updating its candidate code or shared dependencies.
 Then start the service and repeat the API checks. A Console rollback does not roll back this shared backend.
 
-To restore the base service code, remove only this override. Preserve other override files and saved profile data.
-Restart under the idle conditions above:
+To restore a previous backend, restore its saved overrides and runtime targets. Preserve unrelated overrides and profile data.
+Remove `mark-motion-v2.conf` only if the saved configuration had no such file. Removing it alone does not restore base imports when another override selects code.
+After restoring the files, reload systemd before reading the effective configuration:
 
 ```sh
-rm /etc/systemd/system/mg400-microscope.service.d/mark-motion-v2.conf
 systemctl daemon-reload
+systemctl show mg400-microscope.service -p ExecStart -p WorkingDirectory -p Environment
+```
+
+Check that these properties select the intended runtime. Then restart under the idle conditions above:
+
+```sh
 systemctl restart mg400-microscope.service
 ```
 
@@ -367,7 +411,7 @@ See [Vision service](vision.en.md) for runtime settings and [Olares networking](
 The `orch` service uses the `orchestrator` dependency group in `/opt/mg400/.venv`.
 This group includes Flask, waitress, and the `stage`, `thermal`, and `furnace` groups for supported owned demos.
 The installer prepares the `runs` and `zones` directories. It does not invent zone configuration or start the service.
-The same service serves the [Lab Console](dashboard.en.md#lab-console). It is the only operator web page. It has the Overview, Motion, Cameras, Furnace, Sample Transfer, Twin and Position Finder (legacy) workspaces, and separate motion, heat, and gas stop controls.
+The same service serves the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console), the main operator dashboard. It has Overview, Motion, Cameras, Furnace, Sample Transfer, Twin, Agent Connect, and Optional workspaces. Optional contains Position Finder (legacy). Motion, heat, and gas have separate stop controls.
 The console has no recipe run controls. Use the [recipe service interface](orchestrator.en.md#http-service) to start, abort, and recover runs.
 
 The `proxy` service adds no Python dependency group. On the first installation, supply Caddy 2 through `--caddy PATH` and configure the [single-port entry](olares.en.md#single-port-proxy).
@@ -410,7 +454,7 @@ Its size is 23,501,597 bytes. Its SHA-256 is `1683fca75712b6ae0675d23599dcff0e73
 The destination is `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`, with permissions `0640`. The asset belongs to `vision`.
 Installation does not require it. Without it, the vision service uses `vision-weights` for the wrist camera. See [Settings](vision.en.md#settings).
 
-The `twin-model` entry specifies `twin.glb` in this repository's `twin-model-v2` release. It is the 3D bench model of the Lab Console Twin workspace.
+The `twin-model` entry specifies `twin.glb` in this repository's `twin-model-v2` release. It is the 3D bench model of the AI Chemistry Console Twin workspace.
 Its size is 3,447,272 bytes. Its SHA-256 is `1cf153e44ffe8d68d1f3edb60b896b7d8fcacf02f62f419b220bfc8d9d7028bc`.
 The destination is `/var/lib/mg400/twin/twin.glb`, with permissions `0640`. The asset belongs to `orch`.
 Installation does not require it. Without it, the Twin workspace shows that it cannot load the model.
@@ -472,8 +516,10 @@ Each time it runs, the installer restores this file's owner to `root:root` and p
 
 The file contains only hardware facts. Bind addresses, ports, and service URLs are fixed defaults in the code and the units.
 Data paths are defaults in the code. Some services still accept path overrides, for example `MG400_ORCH_TOOL_FILE`. Do not set path overrides in this file.
-All services listen on `127.0.0.1`. From the VPN, only the proxy port `8080` is open. The VPN is the access boundary, and the services do not check tokens.
-The robot connection lock directory is `/var/lib/mg400/locks`. The Lab Console uses the base path `/lab/`.
+The base device services listen on `127.0.0.1`. Their main VPN entry is proxy port `8080`.
+The test Console and gateway use the separate [deployment targets](#main-test-and-shared-services).
+The VPN is the access boundary. Device services do not check tokens. Agent Connect session checks and browser origin checks still apply.
+The robot connection lock directory is `/var/lib/mg400/locks`. The AI Chemistry Console uses the base path `/lab/`.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -563,7 +609,7 @@ If another program holds the lock, a new connection returns `Robot controlled by
 The controller keeps only the newest `29999` connection. This stop disconnects the `29999` connection of the program that holds the lock.
 After a normal disconnect, the robot service waits for the feedback thread and command tasks to end before releasing the lock.
 If it cannot confirm the stopped state, the robot service stops routine coordinate queries, keeps feedback and the lock, and shows a warning.
-Check the robot, then click Recover. Reloading the Lab Console does not clear the warning.
+Check the robot, then click Recover. Reloading the AI Chemistry Console does not clear the warning.
 
 All programs must use the same robot address and the lock directory `/var/lib/mg400/locks`.
 This directory is fixed in code. It must support operating-system file locks.
@@ -579,6 +625,25 @@ This lock does not restrict DobotStudio or other hosts. Close other control prog
 `labctl backup FILE.tar` archives `/etc/mg400/mg400.env` and `/var/lib/mg400` with numeric owners and file modes.
 It excludes `/var/lib/mg400/locks`, which contains process connection locks, and `/var/lib/mg400/twin-test`, the test Console deploy state.
 It also preserves furnace state and `.state.json.lock` under `/var/lib/mg400/furnace`.
+
+This archive alone cannot reconstruct the test deployment or separately selected shared backends. Preserve these items separately:
+
+| Additional recovery material | What to retain |
+| --- | --- |
+| `/var/lib/mg400/twin-test` | Test runs, Agent Connect access/command/Stop databases, emergency history, deployment manifest, updater transactions, runtime snapshots, and recovery copies |
+| Active source and runtime targets | Checkouts and candidates under `/opt`, environment definitions, local changes, and the targets of runtime links |
+| `/etc/systemd/system` project units and drop-ins | Effective source selection, service arguments, startup policy, and override files |
+| Proxy and camera configuration | Both Caddyfiles and generated go2rtc configuration under `/etc/mg400` |
+| Deployment records | Matching source versions and recovery records under `/home/olares` |
+
+The normal archive includes `/var/lib/mg400/calibration/sample-transfer` and `/var/lib/mg400/calibration/twin` when they exist.
+Runtime links and their targets must stay consistent. The normal backup refuses symbolic links and does not archive the excluded test runtime automatically.
+Keep backups private. Access databases and host configuration can contain credentials. Do not commit them or attach them to a PR.
+
+Stop every writer of the selected data before making a separate consistent copy. `labctl stop all` does not stop the test Console or emergency gateway.
+Stopping services remains subject to their existing equipment and furnace policies. A backup request does not establish that equipment is idle.
+After restoration, read fresh process identities, Console control identity, and stage references. Reconcile retained records with current device state.
+Saved command history must not replay commands or restore an operator grant. A Console rollback does not restore physical positions or independent backends.
 
 Stop services and other data writers before a backup, as the migration steps below specify.
 The command does not stop them for you.

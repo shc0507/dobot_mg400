@@ -6,7 +6,7 @@
 
 机器人服务（`apps/control_panel/server.py`）控制 MG400 和真空吸盘。
 它使用 Python 3.12+ 标准库，提供 HTTP 接口。
-操作员在 [Lab Console](dashboard.md) 的 Motion 工作区操作机械臂。
+操作员在 [AI Chemistry Console](dashboard.md) 的 Motion 工作区操作机械臂。
 配方运行器、命令行工具和 `labkit` 客户端调用同一接口。
 
 ## 使用前
@@ -24,13 +24,13 @@
 
 ## 控制机械臂
 
-保持 LarePass VPN 连接，打开 Lab Console（`http://100.64.0.1:8080/`）。
+保持 LarePass VPN 连接，打开 AI Chemistry Console（`http://100.64.0.1:8080/`）。
 在 Motion 工作区的机械臂卡片上，按以下顺序操作：
 
 1. 点击 `Take control`，等待实测坐标。
 2. 点击 `Enable`，使能机械臂。
 3. 选择移动方式：
-   - 键盘点动：打开 `Keyboard jog`，按住按键移动。按键和速度见 [Lab Console](dashboard.md)。
+   - 键盘点动：打开 `Keyboard jog`，按住按键移动。按键和速度见 [AI Chemistry Console](dashboard.md)。
    - 点动按钮：展开 `Jog buttons`，选择步长 0.5、2 或 10，再点击方向按钮。
    - 移动到位姿：点击 `Use actual`，修改 X/Y/Z（mm）和 R（度），设置速度，再点击 `Execute`。
    - 复位：点击 `Home…` 并确认，J1–J4 移动到 0°。
@@ -54,7 +54,7 @@
 
 ## 控制吸盘
 
-[实验室控制台](dashboard.md)的 Motion 工作区有 **Suck** 和 **Drop**（`release`）。键盘点动时，Z 吸取，X 放下。客户端用 `vacuum` 命令控制吸盘，例如用 `labkit.client.ServiceClient`：
+[AI Chemistry Console](dashboard.md)的 Motion 工作区有 **Suck** 和 **Drop**（`release`）。键盘点动时，Z 吸取，X 放下。客户端用 `vacuum` 命令控制吸盘，例如用 `labkit.client.ServiceClient`：
 
 ```python
 client.command("vacuum", operation="suck")
@@ -211,7 +211,7 @@ python3 apps/control_panel/server.py
 
 服务默认监听 `127.0.0.1:8766`。
 `--bind` 和 `--port` 覆盖默认值。端口不是 1–65535 的整数时，服务拒绝启动。
-Lab Console 和配方服务固定连接 `http://127.0.0.1:8766/`，见 [配方编排器](orchestrator.md#服务配置)。
+AI Chemistry Console 和配方服务固定连接 `http://127.0.0.1:8766/`，见 [配方编排器](orchestrator.md#服务配置)。
 服务不检查令牌、`Host` 或 `Origin`。VPN 是访问边界。
 
 路径前缀用 `--base-path` 设置，例如 `--base-path /mg400-panel/`，所有接口都使用此前缀。

@@ -54,7 +54,7 @@ The first explains the lab. The second defines messages, units, control, results
 Give the coding agent access to this repository and the external agent's repository.
 
 ```text
-Adapt my external agent to this Lab Console in the external agent's own repository.
+Adapt my external agent to this AI Chemistry Console in the external agent's own repository.
 Read docs/agent-connect/project-knowledge.md first, then docs/agent-connect/communication-contract.md in the Console repository.
 Use the first file for operating context and the second for the required communication behavior.
 Include the relevant project rules in my agent's runtime instructions.
@@ -72,6 +72,8 @@ Report the changed files, supported interfaces, checks and remaining gaps. Never
 
 Keep device behavior and reusable operations in the Console. Keep experimental reasoning and planning in the agent.
 Review interface changes together, then test and release each side separately. See [development](docs/development.en.md), [deployment](docs/deploy.en.md), and the [design guide](docs/system-design.en.md#develop-both-sides).
+
+For developer and coding-agent context, read [product scope](PRODUCT.md), [UI conventions](DESIGN.md), [shared terms](GLOSSARY.md), and [working instructions](AGENTS.md).
 
 | Location | Purpose |
 | --- | --- |

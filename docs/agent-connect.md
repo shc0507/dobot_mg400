@@ -1,6 +1,6 @@
 # 智能体连接
 
-智能体连接发布设备缓存数据，并在明确授予操作权后提供目录命令。控制接口使用版本 6、阶段 8。8082 正式 Console 启用真机命令，包括受支持的加热炉命令。只读数据流、普通命令和紧急 Stop 使用独立路径。
+智能体连接发布设备缓存数据，并在明确授予操作权后提供目录命令。控制接口使用版本 6、阶段 8。8082 测试 Console 启用真机命令，包括受支持的加热炉命令。只读数据流、普通命令和紧急 Stop 使用独立路径。
 
 接入其他智能体时，使用[外部智能体接入文档](agent-connect/README.md)。由人使用[根 README](../README.ch.md#连接外部智能体) 的提示词启动适配。先读项目知识，再读通信契约。修改并检查外部连接器后才运行。运行时发现只检查兼容性并提供当前值，不触发自主代码修改。本页说明现有门户和 Console 的操作。
 
@@ -96,11 +96,11 @@ Digital Twin 显示从 Console 数据流收到的每台设备。它显示位移�
 
 默认打开 **Connections** 子页，用于邀请、智能体记录和操作权管理。**Testing** 子页包含模拟控件及数据与服务详情。Device Stop 位于两个子页外，始终可用。切换子页不会启动设备。
 
-库构造默认使用 `allow_physical=False`。正式注册通过 `allow_physical=True` 明确启用真机。邀请、授权、命令参数和页面控件都不能改变服务器的这个选择。
+库构造默认使用 `allow_physical=False`。Console 服务端注册通过 `allow_physical=True` 明确启用真机。邀请、授权、命令参数和页面控件都不能改变服务器的这个选择。
 
 | 来源 | 模式与命令策略 |
 | --- | --- |
-| 8082 正式 Console | `equipment_mode: "physical"`、`commands_enabled: true`、`physical_commands_enabled: true`、`furnace_control_enabled: true`、`stop_enabled: true`。 |
+| 8082 测试 Console | `equipment_mode: "physical"`、`commands_enabled: true`、`physical_commands_enabled: true`、`furnace_control_enabled: true`、`stop_enabled: true`。 |
 | 本地模拟 | `equipment_mode: "simulated"`、`commands_enabled: true`、`physical_commands_enabled: false`、`furnace_control_enabled: false`、`stop_enabled: true`。 |
 | 未启用真机或模拟的库 | `equipment_mode: "disabled"`、`commands_enabled: false`、`physical_commands_enabled: false`、`furnace_control_enabled: false`、`stop_enabled: false`。 |
 

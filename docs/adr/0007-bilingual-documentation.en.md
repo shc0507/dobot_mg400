@@ -15,7 +15,7 @@ Lab operators use Chinese and English. Procedures and interface details must sta
 The root README pair uses English `README.md` and Chinese `README.ch.md`. Other human documents use Chinese `X.md` and English `X.en.md` beside it. Change both files in each pair in the same PR.
 
 - Scope: the root README pair, `docs/*.md`, `docs/adr/*.md`, and `firmware/**/README.md`.
-- Agent instructions in `AGENTS.md`, `docs/agents/**`, and `.agents/**` stay English only. `GLOSSARY.md` is 1 bilingual table. `tests/fixtures/**` is exempt.
+- Agent context in `AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/agents/**`, `docs/agent-connect/**`, and `.agents/**` stays English only. `GLOSSARY.md` contains bilingual terminology tables. `tests/fixtures/**` is exempt.
 - Keep the same heading structure, tables, code blocks, numbers, and technical identifiers. Write numbers as digits in both languages. Code comments may be translated.
 - The first line links to the other language. English body links use English anchors. English document targets use `.en.md`, except for the root `README.md`.
 - `scripts/check_doc_pairs.py` runs through pytest in CI. It checks pair existence, ordered fenced code after comment removal, inline code sets, ASCII numbers outside code, link targets, and heading counts by level.

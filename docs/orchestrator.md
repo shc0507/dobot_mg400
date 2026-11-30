@@ -60,7 +60,7 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`，后
 请求被接受不能证明已完成。同一时间只能有 1 个运行或恢复会话。
 获取设备租约前，先校验完整配方及其所需的区域条件服务。
 
-契约路由 `POST /api/command` 接受 `hold` 和 `abort`，参数为空对象。`hold` 暂停当前运行并取消恢复，`abort` 终止当前运行。`/api/stop` 接受 0 至 15 的 `wait_s`，返回 `confirmed`、`unconfirmed` 或 `pending`。控制台和总览路由见[实验室控制台](dashboard.md)。
+契约路由 `POST /api/command` 接受 `hold` 和 `abort`，参数为空对象。`hold` 暂停当前运行并取消恢复，`abort` 终止当前运行。`/api/stop` 接受 0 至 15 的 `wait_s`，返回 `confirmed`、`unconfirmed` 或 `pending`。控制台和总览路由见[AI Chemistry Console](dashboard.md)。
 
 当前运行按下文的人工完成和等待旧操作结束规则恢复。它进入下一步，不重放失败步骤。
 已结束运行的恢复另行处理。首个请求创建新的客户端身份，并在人工检查期间保持所需租约。
@@ -309,7 +309,7 @@ EOF、Ctrl-C、SIGTERM 和 SIGHUP 都会请求终止。CLI 等待活动操作和
 
 `robot.move` 用 `tool.toml` 把法兰目标换算为指尖位姿。指尖位姿超出边界时，步骤被拒绝，不发送运动。机器人服务另外检查关节限位和逆解。演练的机器人使用自有的合成工具文件，偏移为 `[0, 0, 146]`。
 
-操作员先在实验室控制台的 Motion 工作区把机器人移至目标位置。示教时，控制台或其他控制器必须保持控制权。示教要求测量反馈新鲜、机器人空闲、没有锁定且没有未确认的停止。示教命令只读取服务描述和状态。它不会获取或释放控制租约、修改控制器工具配置或发送运动命令。
+操作员先在 AI Chemistry Console 的 Motion 工作区把机器人移至目标位置。示教时，控制台或其他控制器必须保持控制权。示教要求测量反馈新鲜、机器人空闲、没有锁定且没有未确认的停止。示教命令只读取服务描述和状态。它不会获取或释放控制租约、修改控制器工具配置或发送运动命令。
 
 ```sh
 labctl station save tray-pick --approach 20 --zone tray

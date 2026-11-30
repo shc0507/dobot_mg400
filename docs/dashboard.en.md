@@ -1,12 +1,12 @@
-# Lab Console and chip passport
+# AI Chemistry Console and chip passport
 
 [中文](dashboard.md)
 
-The `orch` service serves the Lab Console and the chip passport pages. See [deployment](deploy.en.md) and [recipe service configuration](orchestrator.en.md#http-service).
+The `orch` service serves the AI Chemistry Console and the chip passport pages. See [deployment](deploy.en.md) and [recipe service configuration](orchestrator.en.md#http-service).
 The installed unit serves the console at `http://127.0.0.1:8772/lab/`.
 The proxy uses `/lab/` and redirects `/` to `/lab/`. On Olares, connect the VPN and open `http://100.64.0.1:8080/`.
 
-## Lab Console
+## AI Chemistry Console
 
 The console is the only operator web page.
 
@@ -187,12 +187,13 @@ Every device command goes through the console relay. Use **Take control** for th
 - When a fault locks the furnace, **Acknowledge fault…** shows. It needs furnace control and a confirmation in the page. Before you acknowledge, make sure that the controller shows STOP.
 - The microscope card shows 1 large preview. The **Microscope** and **Side camera** switch in the preview selects the Toupcam view or the camera3 side view. Only the shown view streams. The preview uses `window.LabCameras.tile` from the Cameras workspace when it exists. Otherwise it shows OFFLINE.
 - Each objective button shows the objective name that the service describes, for example 10x. Without a name, it shows the objective ID.
-- The objective buttons, nudges, jog and autofocus are available only when the focus zero is known. The service moves the focus to the clearance position (0, the 50x focus) before it switches the objective. The focus bar shows the position on the measured limits.
-- The objective buttons and focus controls are below the preview. Focus controls include the focus bar, **−**, **+**, **Autofocus** (local), **Full autofocus** and **Set focus zero**. The jog pulses appear between **−** and **+**.
+- **Operate** contains objective selection, focus controls, recordings, and operating settings. **Calibration** contains the human-only profile editor.
+- Select any objective at the current focus height with a complete calibration profile. Selection does not require focus zero or prior autofocus. The operator must establish physical clearance.
+- Use **−** and **+** for focus jogs and **Autofocus** for the selected lens. Seat 5x before using **Rough position 5×** or **Focus 5×→50×**. The optional sequence advances only after verified autofocus at each lens.
 - **Lens calibration** is beside the objective buttons. Use it to choose a saved complete profile. The 5x, 10x, 20x and 50x buttons use that profile. The selection persists after a service restart.
 - **Turret**, **Recording** and **Sequence** are closed groups. Open a group to use its controls.
-- The **−10**, **−1**, **+1** and **+10** buttons in **Turret** turn the turret in full steps at the current focus. They do not move the focus to the clearance position first. The text beside them shows the turret offset and its limit. A button is unavailable when the offset is unknown, or when the nudge would move the offset outside the limit.
-- **Set focus zero** needs microscope control and no confirmation. The console sends it 1 time. The focus gears can slip. Re-zero at the 50x focus before each use.
+- The **−10**, **−1**, **+1** and **+10** buttons in **Turret** turn the turret in full steps at the current focus height. The text shows the offset and its limit. A button is unavailable when the offset is unknown or the target exceeds the limit.
+- Each lens has an editable search half-range. The manual/rough travel limit is separate from autofocus's cumulative movement budget. These pulse bounds are not physical end stops. The autofocus status shows progress, success, or failure. See [focus operation](microscope.en.md#ai-chemistry-console-operation) for settings and units.
 - **Save snapshot** in **Recording** saves 1 PNG. Leave **Snapshot path** empty for the service default, or enter a relative path without `.` or `..` parts.
 - **Start recording** and **Record next furnace sequence** send the recording commands with **Run name**, **Mode**, **Interval s** and **Output fps**. **Live** uses no interval. A failed recording shows its error.
 - **Turn stabilization on** and **Turn stabilization off** switch the stabilization.
@@ -201,20 +202,21 @@ Every device command goes through the console relay. Use **Take control** for th
 
 Use **Turret calibration** to record each objective after manual positioning. Only the current objective marker must be in focus and fully visible. Objective markers have approximately 8 mm sides: ID 0 = 5x, ID 1 = 10x, ID 2 = 20x, ID 3 = 50x.
 
-1. Take microscope control. We recommend that you first move the focus manually to the clearance position shown in the interface. Click **New profile** and enter a profile name.
-2. Click **Start calibration**. It releases only the turret motor. It does not move the focus axis.
-3. Seat the current objective in its detent manually. Check Camera3, then click **Record**. Click **Next** to record all 4 objectives. **Retake** replaces the current objective image.
-4. Check the captured images. After recording all 4 objectives, click **Finish calibration**. Then click **Save & use** to save and select the profile. To end early, click **End session**. Then use **Save profile** to save the incomplete profile.
+1. Take microscope control. Open **Calibration**, click **New profile**, and enter a name.
+2. Click **Start calibration**. It releases both motors. Calibration does not power or move them.
+3. Seat each objective in its detent by hand. Check Camera3, then record its marker X. Use **Next** for all 4 objectives and **Retake** to replace a capture.
+4. Seat 5x and focus on the sample by hand. Record the separate focused 5x starting point. This image provides rough camera Y guidance, not verified focus or clearance.
+5. Check all captures. Click **Finish calibration**, then **Save & use**. To save an incomplete draft, click **End session**, then **Save profile**.
 
 **Live** shows the live image. **Captured** shows the current objective capture. Calibration polling and preview stop when you leave the workspace. A failed capture or upload shows an error and preserves the previous captures.
 
 The saved profile list offers **Select**, **Download** and **Delete**. Both **Select** and **Lens calibration** select a complete profile. Use **Load draft** for an incomplete profile. Click **Start calibration** again to continue capture. The camera and focus position must match the draft. **Upload JSON** accepts profile files of at most 2 MiB.
 
-Alignment uses recorded image coordinates. Keep Camera3 fixed. After moving or rotating Camera3, or changing its focus or zoom, record all 4 objectives again.
+Alignment uses recorded image coordinates. Keep Camera3 fixed. After moving or rotating Camera3, or changing its focus or zoom, retake all 4 objectives and the 5x starting point.
 
-A complete profile contains captures for all 4 objectives. Recorded focus is informational and does not affect profile completeness or selection. Unknown focus stays unknown instead of becoming `0`. The interface shows clearance and known recorded positions in `MICRO 4` pulses. The current focus zero must be known before automatic movement. The focus axis must reach the configured clearance position before the turret turns.
+A complete profile contains all 4 marker X captures and the separate 5x initial capture. Older profiles need that initial capture before selection. Fine autofocus uses microscope-image sharpness. Camera Y is only a rough positioning reference.
 
-The interface shows when focus is not zeroed or the profile cannot support automatic switching. It shows an error when the selected profile is invalid.
+The interface reports incomplete or invalid profiles. Agents can select saved profiles and edit supported operating settings, but cannot create, record, edit, upload, or delete calibration profiles.
 
 ### Sample Transfer workspace
 
@@ -311,7 +313,7 @@ The console has no controls yet to hold, abort, or recover a run. Use the run ro
 ## Chip passport
 
 Open `/chip` under the configured service prefix, or select **Chip passport** in the console header.
-The page uses the console colours and its language switch. It keeps the language choice of the console. **Lab Console** in the header goes back to the console.
+The page uses the Console colours and language selection. The Console link in the header returns to the dashboard.
 Search with the chip's exact QR text.
 Search preserves case, spaces, slashes, and punctuation. It does not trim or normalize the identifier.
 For a direct link, use `/chip?id=` followed by the URL-encoded identifier.

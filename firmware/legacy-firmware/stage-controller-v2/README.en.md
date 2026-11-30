@@ -29,10 +29,10 @@ The native checks require Python and `g++`. They link the installed AccelStepper
 They also reject conflicting pins and check that a disabled minimum input refuses homing.
 Use a workspace-local Arduino CLI configuration for its data, downloads, and user directories.
 
-## Lab Console control
+## AI Chemistry Console control
 
 The stage service (`stage_controller`) drives this sketch. Operators use the stage
-card in the Motion workspace of the Lab Console: Connect, Stepping, Step − / Step +,
+card in the Motion workspace of the AI Chemistry Console: Connect, Stepping, Step − / Step +,
 Home, Set zero, Check reference, named positions and Stop stage. See the
 [stage guide](../../../docs/stage-panel.en.md). Close Serial Monitor before you connect.
 

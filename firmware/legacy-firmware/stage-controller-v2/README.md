@@ -32,10 +32,10 @@ python firmware/legacy-firmware/stage-controller-v2/tests/run.py --library /path
 检查还会拒绝引脚冲突，并确认禁用最小限位输入时拒绝回零。
 Arduino CLI 的数据、下载和用户目录使用工作区内的配置。
 
-## 实验室控制台操作
+## AI Chemistry Console 操作
 
 位移台服务（`stage_controller`）驱动此草图。
-操作员使用实验室控制台运动工作区的位移台卡片：连接、细分、步进 − / 步进 +、回零、设零、检查参考、命名位置和停止位移台。
+操作员使用 AI Chemistry Console 运动工作区的位移台卡片：连接、细分、步进 − / 步进 +、回零、设零、检查参考、命名位置和停止位移台。
 参见[位移台说明](../../../docs/stage-panel.md)。
 连接前，关闭串口监视器。
 

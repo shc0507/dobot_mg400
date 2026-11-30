@@ -1,73 +1,189 @@
 # AGENTS.md
 
-This document provides permanent information/instructions for the convenience of the agents working on this project.
+Development instructions for **AI Chemistry Console**. Use this file for workflow and operating boundaries, not session history.
 
-## The Workflow
+## Read first
 
-- 操作 Chrome 时只控制需要的 page，不要再申请整个 Chrome 应用的权限。
-- Olares is the lab host. It runs the lab services behind the Lab Console, which the proxy serves at `http://100.64.0.1:8080/` (it opens `/lab/`). [docs/deploy.md](docs/deploy.md) describes the services, the settings, and the `labctl` command. Agents can control Olares through its web interface. Check the Chrome browser for tabs that are already open. If no tab is open, ask the user to open the Olares web interface and log in. The URL is: [https://desktop.qumusphusis.olares.com/](https://desktop.qumusphusis.olares.com/)
-- VPN is necessary to access services on Olares (`100.64.0.1`). Turn it on with the LarePass application.
-- Agents operate the lab devices with `sudo labctl <device> ...` on Olares. Read [docs/agent-cli.en.md](docs/agent-cli.en.md) first.
-- There is a Dobot MG400 robot arm in the physical lab. The user will tell if it is connected or not.
-- The robot service does not check obstacles. `labctl robot move` checks each move against the bench twin and refuses a move that the twin shows in contact. Read [Collision check](docs/agent-cli.en.md#collision-check) before you plan an arm move. To plan a path, run `tools/pyc tools/collide.py` (`line`, `descend`, `pose`) in the twin project `/home/olares/dobot_mg400/work/setup-scan/twin`. Use `--no-collision-check` only for a taught move that the owner monitors.
-- 排查真机报警或碰撞时，先读 [报警与历史日志](docs/hardware.md#报警与历史日志)。历史查询优先读取控制器 SMB 日志。
-- Coordinator and workers: a coordinator session reads [docs/agents/coordinator.md](docs/agents/coordinator.md) and keeps the board in `work/board.md`. A dispatched worker reads [docs/agents/worker.md](docs/agents/worker.md).
+| Document | Purpose |
+| --- | --- |
+| [README.md](README.md) | Project overview and documentation index |
+| [PRODUCT.md](PRODUCT.md) | Users, capabilities, constraints, and product scope |
+| [DESIGN.md](DESIGN.md) | UI layout, themes, controls, and feedback conventions |
+| [GLOSSARY.md](GLOSSARY.md) | Shared English and Chinese terms |
+| [System design](docs/system-design.en.md) | Console and agent responsibilities, communication, and independent development |
 
-## Temporary screenshot cleanup
+Read [domain guidance](docs/agents/domain.md) and the relevant [architecture decisions](docs/adr/) before exploring an unfamiliar area.
+Use the area map below to select code, tests, and detailed guides. Do not read the whole repository.
 
-- This rule applies only when a task in this project creates temporary screenshots; it does not require screenshots for every Computer Use action.
-- Track the generated temporary file paths or record the screenshot cache baseline before capture. After the task is complete and its result verified, directly delete only screenshots confirmed to belong to this task and no longer needed. Preserve the cache directory structure; moving files to Trash does not reclaim space.
-- Preserve requested deliverables, project images, user files, conversation records, and screenshots needed by other active tasks. Keep files whose ownership is uncertain; never indiscriminately clear a shared cache.
-- Verify cleanup and report the removed file count and size when material.
+## Architecture boundaries
 
-## Documenting
+- The Console owns hardware drivers, device services, reusable programmed operations, records, the human dashboard, and Agent Connect.
+- An external agent owns interpretation, reasoning, and experimental planning. It combines code, optional language models, and human direction.
+- Improve Console tools and agent operation independently. Keep the Console authoritative for its published interfaces, units, and command rules.
+- Adapt external agents before operation. Follow [project knowledge](docs/agent-connect/project-knowledge.md), then the [communication contract](docs/agent-connect/communication-contract.md).
+- Runtime compatibility checks must report unsupported interfaces. They must not rewrite agent code during an experiment.
+- Keep reusable device operations in the existing services and Console handlers. Do not add direct device access to bypass those handlers.
+- Keep uncertain, missing, outdated, simulated, and measured state distinct. Command acceptance is not verified physical completion.
+- Preserve technical identifiers during product renaming. Package names, API fields, firmware protocol strings, and font filenames are not product labels.
 
-- Use instruction documents only for current procedures, interfaces, configuration requirements, and known limitations. This includes `AGENTS.md`, `README.md`, and instruction pages such as `docs/control-panel.md`.
-- Do not add records of individual tasks or experiments to instruction documents. Do not add test dates, execution histories, troubleshooting attempts, or raw output from individual runs. Do not add test counts, measurements, operator confirmations, or final session states from individual runs. Do not add completion notes or links to individual run reports.
-- "Useful for future reference," traceability, and task completion do not justify exceptions. Existing logs in an instruction document do not authorize more logs.
-- When a verified change affects future use, update the relevant instructions in place. Extract the reusable procedure, interface, configuration requirement, or limitation. Omit the experiment narrative and evidence. Keep configuration values that future users must use to operate the system.
-- Report task outcomes in the conversation. If evidence must persist, use an existing log directory or `work/`. Do not create a separate Markdown report unless the user requests one.
-- Before saving an instruction document, check every added or changed paragraph. Each paragraph must describe current operation or guide future use. Remove all prohibited task records from your changes before completion. If a task changes no instructions, leave instruction documents unchanged.
-- Keep documentation concise. Use clear headings, bullet points, and numbered lists where they help the reader.
-- Use Simplified Technical English skill for writing in English.
-- Use jianming-zhongwen skill for writing in Chinese.
-- The root README pair uses English `README.md` and Chinese `README.ch.md`.
-- Other human docs use Chinese `X.md` and English `X.en.md` beside it. Change both files in each pair in the same PR.
-- This rule covers the root README pair, `docs/*.md`, `docs/adr/*.md`, and `firmware/**/README.md`. Agent docs stay English only.
-- `AGENTS.md`, `docs/agents/**`, `.agents/**`, `GLOSSARY.md` (one bilingual table), and `tests/fixtures/**` are exempt.
-- `scripts/check_doc_pairs.py` checks code blocks, inline code, numbers, link targets, and heading counts through pytest. Write numbers as digits in both languages.
-- The checker permits missing pairs listed in `docs/agents/doc-pairs-pending.txt`. The file exists only while a pair is missing. Until a pair exists, edit the Chinese file. Remove its entry when you add the pair.
+## Development workflow
 
-### Mark's shared backend change log
+1. Inspect the current branch and working tree. Preserve unrelated edits and the other developer's changes.
+2. Read the relevant instructions and search for the implementation before editing.
+3. Make the smallest change that completes the requested behavior. Reuse existing services, profiles, controls, and interface conventions.
+4. Select validation by the change's impact. Test during development and reuse those results when committing.
+5. Use the local preview for UI work and simulated adapters for control logic.
+6. Deploy to Olares when requested. Identify the target Console and shared services before deployment.
 
-- Keep Mark's dated backend change logs directly in `/home/olares/`. Read the newest `YYYY-MM-DD.en.md` log before changing a shared service. Maintain only the English dated logs, with no separate reading guide or current backend map.
-- After each backend, shared-service, protocol, persistence, firmware-integration, or deployment change made for Mark, append an entry to the active dated log. Exclude UI layout, styling, fonts, logos, and other appearance-only changes. Identify the author as `Mark`.
-- Use English only and name each log `YYYY-MM-DD.en.md`. Use `America/New_York` calendar dates. A file covers its filename date and the following day. On the next change at least 2 calendar days later, start a file named with that day's date. Do not create empty files on days without changes.
-- Each entry gives the actual change time, branch and commit (or `uncommitted`), purpose, affected services/files/interfaces, and deployment scope. Distinguish shared services, the 8082 test Console, main 8080, and PC-only code. Record compatibility or data-migration effects, relevant checks, known limits, and recovery locations when applicable.
-- Label backfilled changes with their original dates. Append corrections and deployment changes; preserve earlier entries and other developers' records. Re-read the remote file before appending so concurrent edits are preserved.
-- Verify live service paths and interface fields before claiming a change is deployed. Keep execution history in dated logs, not in instruction documents. Do not copy credentials or private keys into these records.
-- If Olares is unavailable, keep the pending entry under `work/shared-development-mark/` and report that it is not synchronized. Publish it when access returns. This logging rule does not authorize device commands or service restarts.
-- Before deployment, reconcile Console identity checks with the current shared-service implementation. Check live service paths, process identities and accepted command fields on the target Console. Keep missing identities explicit and do not claim verified continuity without them. Preserve Console `boot_id`, client identity, `control_epoch` and existing device behavior. Record the actual deployment scope in the dated change logs.
-- Scope Agent Connect operator control to the 8082 test Console during development. Mark coordinates testing so nobody operates equipment through 8080 while the agent controls 8082. Keep existing per-device leases. Do not require cross-Console authority before this test phase. The intended final deployment combines the main and test versions into 1 Console. Do not describe the temporary 8082 lock as lab-wide authority.
-- The 8082 test Console supports live agent equipment commands, including furnace operation, after an explicit operator grant. Use the reviewed command catalog and existing Console handlers, device leases, limits, and run/recovery behavior. A connection or operator grant must not start equipment. Keep simulated results separate from live readings. The library defaults to disabled physical dispatch; the deployed Console enables it through server construction, never a request flag.
-- Keep normal command admission, saved results, cancellation, and control-loss cleanup active. Stop uses its independent path and requires no operator grant. The Olares emergency gateway exposes only fixed Stop and status routes. It cannot execute normal commands. Keep existing human emergency controls available.
-- Phase 9 uses warnings only for this trial. When the controlling agent misses its existing heartbeat deadline, revoke its grant, cancel further agent work, release its device leases, and show the sender in a Console warning. Preserve native device behavior, including furnace sequence/recovery and orphan handling. Do not add automatic furnace shutdown or change cooling/gas policy without an explicit policy decision.
-- Trust direct Console access through the lab network. Do not require owner sign-in, passwords, owner codes, or an SSH tunnel for Console operation or agent management. Redeeming a valid short, single-use invitation grants connection access immediately. Connecting starts an observer session; an explicit operator grant is still required. Preserve device leases and emergency Stop, and keep one agent operator at a time.
-- Furnace agent actions use the native temperature/ramp caps and fixed gas channels. Command completion does not imply that a thermal sequence has finished. Report disconnected gas controllers and unverified readings as such. Cancelling agent work or losing its connection must not invent a new heat-off or gas-off policy; explicit furnace Stop remains available.
-- Mark chooses and sends the first physical commands from the local portal during supervised trials. Development validation uses simulated adapters and live read-only checks unless Mark separately requests a physical action with a concrete target.
+### Validation and Git
+
+- For minor changes without structural or device-behavior impact, run affected-area checks. UI, documentation, and isolated maintenance changes do not require the full suite.
+- For major structural, shared-interface, underlying device-mechanics, or firmware code changes, use full validation: all Python and JavaScript tests, Ruff checks, and format checks.
+- Firmware code changes also require the relevant native tests and a build for the target board. Follow that firmware's guide.
+- Classify the change by its effect, not its directory. A firmware documentation edit alone remains a documentation change.
+- If the PC cannot run a required check, use a compatible isolated environment. Report any checks still incomplete. Do not describe a skipped check as passed.
+- For documentation changes, check links, paired documents, technical claims, and applicable documentation checks.
+- For appearance-only changes, check the changed views locally. Do not rerun unrelated functional tests.
+- When Mark asks for a commit, write the commit message and commit to the current branch. Do not rerun tests at commit time.
+- Push or publish a PR only when requested. A commit request alone does not authorize either action.
+- Keep changes minimal. Do not add unrequested settings, credentials, approval layers, or process documents. Preserve the configured features and access rules described here.
+- Coordinator sessions use [coordinator guidance](docs/agents/coordinator.md) and `work/board.md`. Dispatched workers read [worker guidance](docs/agents/worker.md).
+- Use the available session tools. Herdr-specific instructions apply when the session runs in Herdr.
+
+### Host access and deployment
+
+| Target | Address or location | Scope |
+| --- | --- | --- |
+| Local preview | See [development](docs/development.en.md) and preview script options | Simulated devices, UI review |
+| Local agent portal | `python scripts/agent_portal.py`, `http://127.0.0.1:8792/` | Separate client with access to configured live equipment |
+| Main Console | `http://100.64.0.1:8080/` | Existing Olares deployment |
+| Test Console | `http://100.64.0.1:8082/` | Feature testing on the same physical equipment |
+
+- Enable LarePass VPN to reach Olares at `100.64.0.1`. Use an available SSH connection or the required browser tab.
+- For browser access, reuse the relevant Olares tab. Control only that tab, not the whole Chrome application.
+- If browser access requires login, ask the user to open [Olares Desktop](https://desktop.qumusphusis.olares.com/) and sign in.
+- Do not require owner sign-in, passwords, owner codes, or an SSH tunnel for Console operation or agent management.
+- Before shared-service changes, read Mark's newest backend log. Inspect the actual deployed paths and versions.
+- Main and test Consoles share devices and services. An 8082 UI change can be isolated. A shared-service change can affect both Consoles.
+- For an authorized deployment, check that affected equipment is idle. Preserve configuration, calibration profiles, saved records, and recovery paths.
+- Verify deployed files and interfaces before reporting deployment. A local commit does not prove the host uses that code.
+- Firmware upload is separate from service deployment. Do not flash an Arduino unless the user requests it.
+- Active firmware is in `firmware/stage-controller-v3/`, `firmware/microscope-motion-v2/`, and `firmware/pressure-sensor/`.
+- Historical firmware is under `firmware/legacy-firmware/`. Read each firmware guide before wiring or upload work.
+- Before deployment, reconcile service `instance`, Console `boot_id`, client identity, `control_epoch`, and stage `reference_revision` where used.
+- Keep missing identities explicit. Never infer continuity across a restart or a stage reference change.
+- Read [deployment](docs/deploy.en.md) for installation and [Agent CLI](docs/agent-cli.en.md) before using `sudo labctl <device> ...`.
+
+## Device operation boundaries
+
+The lab is a development bench. Preserve existing protections and expose requested operations without adding unrelated approval steps.
+
+- Stop and STOP ALL require no control lease. Keep their paths independent of normal command admission.
+- Show each Stop result separately. Do not infer that every device stopped from 1 successful response.
+- Keep 1 controller per device through its lease. Do not take another holder's lease.
+- Preserve furnace temperature and ramp caps, explicit heat/gas stops, and native run, recovery, and orphan behavior.
+- Preserve the robot speed cap and refusal to move while the controller reports an alarm.
+- The robot service does not check obstacles. `labctl robot move` checks the bench twin. Read [collision checks](docs/agent-cli.en.md#collision-check) before planning arm motion.
+- For path checks, use `tools/pyc tools/collide.py` (`line`, `descend`, `pose`) in `/home/olares/dobot_mg400/work/setup-scan/twin` on Olares.
+- Use `--no-collision-check` only for a taught move that the owner monitors.
+- Before investigating robot alarms or collisions, read [alarm history](docs/hardware.en.md#alarms-and-historical-logs). Prefer the controller SMB history logs.
+- Check whether the robot is connected. Do not assume that a saved position is a current measurement.
+- Mark sends the first physical commands during supervised trials. Development checks use simulated adapters or live read-only requests.
+- A physical test requires a separately requested action with a concrete target. Report tests that still require the owner.
+
+### Stage and Sample Transfer
+
+- Active stage coordinates use measured encoder rotations. Preserve configured limits, axis faults, and native reference checks.
+- Sample Transfer uses encoder coordinates and saved stage positions. Keep sequential multi-axis moves in the established bottom, top, then insert order.
+- Direct X/Y motion does not require a fully extracted insert. Do not restore that removed interlock.
+- Keep the camera-based Position Finder in **Optional**, dormant until enabled. Do not use it for active stage or Sample Transfer control.
+- Do not equate encoder rotations with calibrated 3D Twin geometry. Define a separate mapping before using that geometry.
+
+### Microscope
+
+- A human records each lens's marker X alignment and 1 separate focused 5x initial image with both motors released.
+- Calibration must not power either motor. Agents cannot create, capture, edit, upload, or delete turret calibration.
+- Agents can select saved profiles, operate, and edit supported per-lens search ranges and the manual/rough travel limit.
+- Use only the 5x camera Y reference for rough positioning. Fine autofocus uses microscope-image sharpness.
+- Direct lens selection permits any objective at the current focus height. It requires neither prior autofocus nor a fixed lens order.
+- The human establishes physical clearance. Image sharpness does not measure clearance. Do not require user-set focus zero.
+- The optional 5x/10x/20x/50x sequence advances only after verified autofocus at each lens.
+- Preserve bounded pulse travel and separate search ranges for all 4 lenses. Show search range separately from cumulative movement budget.
+- Relative pulse limits are not physical end stops or absolute height measurements.
+
+## Agent Connect control
+
+- Trust direct Console access through the lab network. A valid short, single-use invitation grants connection access immediately.
+- A connection starts as an observer. Normal equipment commands require an explicit operator grant. Keep 1 agent operator per Console.
+- Scope development control to 8082. Mark coordinates testing so no one operates through 8080 or another client during agent control.
+- Keep existing per-device leases. The 8082 operator lock is not lab-wide authority. Do not require a shared cross-Console lock for this test phase.
+- The intended final deployment combines main and test features in 1 Console.
+- Live dispatch includes furnace actions through reviewed catalog entries and existing handlers. Connecting or granting control must not start equipment.
+- The library defaults physical dispatch to disabled. The server enables it at construction, never through a request flag.
+- Preserve normal admission, saved results, cancellation, and control-loss cleanup. Stop requires no operator grant.
+- The emergency gateway exposes only fixed Stop and status routes. It cannot dispatch normal commands. Preserve human emergency controls.
+- On heartbeat expiry, revoke the operator grant, cancel further agent work, release its leases, and show the agent identity in a warning.
+- The trial policy uses warnings and native device behavior. Do not add automatic furnace shutdown or change cooling/gas policy without a policy decision.
+- Use native furnace temperature/ramp caps and fixed gas channels. Report disconnected controllers and unverified readings explicitly.
+- Furnace command completion does not mean a thermal sequence finished. Cancellation or connection loss does not define a new heat-off or gas-off policy.
 
 ## UX design
 
-- Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
-- Use the local preview for appearance work. Deploy appearance changes to Olares only when the user requests it. Keep checks focused on the changed views and reuse the browser check script with 2 to 4 screenshots.
-- Prioritize the English UI. Keep translations simple and use existing fonts or system fallbacks. Do not rebuild fonts solely for translated text unless the user asks.
+- Follow [DESIGN.md](DESIGN.md) and the existing shared CSS. Support both light and dark themes.
+- Keep frequently used controls beside their measurements and camera views. Separate operation from calibration and optional testing tools.
+- Avoid unnecessary secondary labels. Explain units, unavailable data, and action results where they affect operation.
+- Use the local preview for appearance work. Deploy appearance changes only when requested.
+- Reuse the browser check script. Use 2 to 4 screenshots for visual checks of changed views.
+- Prioritize English. Keep Chinese translations simple and use existing fonts or system fallbacks. Do not rebuild fonts solely for new translated characters.
+
+## Documenting
+
+- Instruction documents describe current operation, interfaces, requirements, and known limits. Keep task and experiment history out of them.
+- Do not add test dates, test counts, measurements from individual runs, raw output, troubleshooting attempts, operator confirmations, or completion notes.
+- Update reusable instructions in place. Preserve configuration values required for future operation. Existing task records do not justify adding more.
+- Report outcomes in the conversation. Store required evidence in an existing log directory or `work/`. Create a separate report only when requested.
+- Before saving, check every changed paragraph for current guidance and technical accuracy. Remove execution history and unsupported claims.
+- Use clear headings, short paragraphs, and lists where useful. Apply `asd-ste100` for English and `jianming-zhongwen` for Chinese.
+- After rewriting, apply `rewrite-fidelity`. Distinguish intended policy corrections from accidental changes to conditions, units, or requirement strength.
+- Root `README.md` is English. Its Chinese pair is `README.ch.md`.
+- Other human guides use Chinese `X.md` and English `X.en.md`. Update both in the same PR.
+- Pairing covers the root README, `docs/*.md`, `docs/adr/*.md`, and `firmware/**/README.md`.
+- Root `AGENTS.md`, `PRODUCT.md`, and `DESIGN.md` are English agent context. `GLOSSARY.md` contains bilingual terminology tables.
+- Agent guides in `docs/agents/**`, `docs/agent-connect/**`, and `.agents/**` stay English. `tests/fixtures/**` is exempt.
+- `scripts/check_doc_pairs.py` checks code, identifiers, numbers, link targets, and heading counts through pytest. Write numbers as digits in both languages.
+- Missing pairs belong in `docs/agents/doc-pairs-pending.txt` only until the pair exists. Until then, edit the Chinese file.
+- Keep product naming consistent: **AI Chemistry Console**, shortened to **Console** after the first mention.
+
+### Mark's shared backend change log
+
+- Keep English dated logs directly in `/home/olares/`. Read the newest `YYYY-MM-DD.en.md` before changing a shared service.
+- Do not create a separate log reading guide, backend map, or Chinese log copy.
+- Log backend, shared-service, protocol, persistence, firmware-integration, and deployment changes made for Mark. Identify the author as `Mark`.
+- Exclude UI layout, styling, fonts, logos, and other appearance-only changes.
+- Use `America/New_York` dates. Each file covers its filename date and the following day.
+- On the next change at least 2 calendar days later, create that day's file. Do not create empty files on inactive days.
+- Each entry includes time, branch, commit or `uncommitted`, purpose, affected files/services/interfaces, and deployment scope.
+- Distinguish shared services, test 8082, main 8080, and PC-only code. Record compatibility, migrations, checks, limits, and recovery locations when relevant.
+- Label backfilled entries with their original dates. Append corrections. Preserve earlier entries and other developers' records.
+- Re-read the remote file before appending to preserve concurrent edits. Never include credentials or private keys.
+- If Olares is unavailable, keep a pending entry in `work/shared-development-mark/`. Report it as unsynchronized and publish it when access returns.
+- Logging does not authorize device commands or service restarts.
+
+## Temporary screenshot cleanup
+
+- This rule applies only when the task creates temporary screenshots. It does not require screenshots for every computer action.
+- Track generated paths or record the cache baseline. After verification, delete only task-owned screenshots that are no longer needed.
+- Preserve deliverables, project images, user files, conversation records, and other tasks' screenshots. Keep files with uncertain ownership.
+- Preserve cache directories. Do not clear a shared cache or move temporary files to Trash as a substitute for removal.
+- Verify cleanup. Report the removed count and size when material.
+
 
 ## Reading the codebase
 
 Read only the files that the task needs. The tests are larger than the code, so a full read costs many tokens.
 
 - Find the files for a task with a search first. Then read only the files that the task changes or calls.
-- Use the table below to find the tests and the doc for an area. After each implementation update, run `ruff check`, `ruff format --check` and the area tests. Reuse these results when committing. Do not run the full suite locally.
+- Use the table below to find the tests and the doc for an area. Use the validation rules above for the affected area.
 - Read a large test file by search, not from the top. List its tests with `rg -n "^def test_" <file>`, then read only the tests that you need.
 - Read the shared test helpers (`tests/conftest.py`, `tests/helpers.py`, `tests/sim_mg400.py`, `tests/panel_http.py`, `tests/stage_helpers.py`) only when a test that you read uses them.
 - Do not read `uv.lock`, `firmware/`, `apps/layout-studio/` or `examples/` unless the task names them. Load a skill from `.agents/skills/` only when the task needs it.
@@ -102,7 +218,7 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Wrist camera chip dataset | `src/vision/wrist_dataset.py`, `scripts/wrist_chip_dataset.py` | `test_vision_wrist_dataset.py` | [vision.md](docs/vision.md#腕部相机的带标注画面) |
 | Tray geometry and slot cross-checks | `src/vision/tray.py`, `config/trays/`, `src/vision/service.py` (`observe_slots`), `src/orchestrator/skills/vision.py` | `test_vision_tray.py`, `test_recipe_tray_transfer.py` | [vision.md](docs/vision.md#托盘几何与交叉检查) |
 | Thermal camera | `src/thermal_cam/` | `test_thermal_*.py` | [thermal.md](docs/thermal.md) |
-| Toupcam capture and recording | `src/toupcam_camera/camera.py`, `capture.py` | `test_toupcam_camera.py` | Module docstrings; keep vendor `toupcam.py` unchanged |
+| Toupcam capture and recording | `src/toupcam_camera/camera.py`, `capture.py` | `test_toupcam_camera.py` | Module docstrings. Keep vendor `toupcam.py` unchanged |
 | Furnace and gas drivers | `src/furnace/controller.py`, `config.py` | `test_furnace_controller.py` | Module docstrings, [furnace lifecycle ADR](docs/adr/0005-furnace-lifecycle.en.md) |
 | Furnace web service | `src/furnace/app.py`, `__main__.py` | `test_furnace_app.py` | [furnace.md](docs/furnace.md) |
 | Microscope recordings and furnace metadata | `src/furnace/recordings.py`, `video.py`, `src/microscope/service.py`, `src/orchestrator/skills/recording.py` | `test_furnace_recordings.py`, `test_furnace_video.py`, `test_furnace_local_run_sync.py`, `test_microscope_panel.py`, `test_orchestrator_recording.py` | [microscope.md](docs/microscope.md), [furnace.md](docs/furnace.md) |
@@ -111,28 +227,22 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Arm move collision check | `src/orchestrator/collision.py`, `agent_cli.py` (`robot move`), `config/assets.toml` (`twin-collision`) | `test_orchestrator_collision.py`, `test_agent_cli.py`, `fixtures/collision_world.json` | [agent-cli.md](docs/agent-cli.md#碰撞检查) |
 | Recipe orchestration and rehearsal | `src/orchestrator/`, `recipes/`, `deploy/labctl` | `test_orchestrator_*.py`, `test_recipe_tray_transfer.py`, `test_deploy_labctl.py` | [orchestrator.md](docs/orchestrator.md) |
 | Agent Connect access, commands, portal, sample state and read stream | `src/orchestrator/agent_connect/`, `scripts/agent_portal.py`, `src/orchestrator/web/workspaces/agent_connect.py`, `static/console/agent-connect.*` | `test_agent_connect*.py`, `test_console_agent_connect.mjs`, `test_console_agent_control.mjs`, `test_console_agent_commands.mjs`, `test_dashboard_passport.py`, `test_console.py` | [Agent Connect](docs/agent-connect.md) |
-| Lab Console and device cache | `src/orchestrator/web/`, `src/orchestrator/devices.py`, `src/orchestrator/app.py`, `scripts/console_font.py`, `scripts/console_preview.py` | `test_console*.py`, `test_console*.mjs`, `test_dashboard.py`, `test_dashboard_passport.py` | [dashboard.md](docs/dashboard.md) |
+| Console and device cache | `src/orchestrator/web/`, `src/orchestrator/devices.py`, `src/orchestrator/app.py`, `scripts/console_font.py`, `scripts/console_preview.py` | `test_console*.py`, `test_console*.mjs`, `test_dashboard.py`, `test_dashboard_passport.py` | [dashboard.md](docs/dashboard.md) |
 | Pressure sensor firmware (Adafruit MPRLS) | `firmware/pressure-sensor/` | Compile only | [Firmware guide](firmware/pressure-sensor/README.en.md) |
 | Microscope motor firmware and simulator | `firmware/microscope-motion-v2/`, legacy `firmware/legacy-firmware/microscope-motion-v1/`, `src/microscope/sim.py` | `test_microscope_motion_v2.py`, `test_microscope_protocol.py` | [Firmware guide](firmware/microscope-motion-v2/README.en.md) |
 | Microscope algorithms, service and panel, motors, and camera input | `src/microscope/`, `src/cameras/` | `test_microscope_calibrate.py`, `test_microscope_calibration_policy.py`, `test_microscope_focus_completion.py`, `test_microscope_motors.py`, `test_microscope_io.py`, `test_microscope_service.py`, `test_microscope_panel.py` | [microscope.md](docs/microscope.md) |
 
 Run the tests of one area, for example: `uv run pytest -q tests/test_joint_control.py tests/test_joint_limits.py` or `node --test tests/test_console.mjs`.
 
-CI runs ruff, all `tests/*.mjs` and the stage firmware native checks (`firmware/stage-controller-v3/tests/run.py`) on every run. On a pull request, CI runs only the pytest files that `scripts/select_tests.py` selects from the changed files. For a changed `src/<package>/` file, it also selects the test files that import the package: directly, through a test helper, through a `tests/conftest.py` fixture, or through a file that the test loads by path. The script runs the full suite when a change touches shared code or a path that it does not map: `src/labkit/`, shared test helpers, `tests/fixtures/`, `pyproject.toml`, `uv.lock`, `.github/`, `apps/layout-studio/`, or the `firmware/legacy-firmware/stage-controller-v1/` source. A push to `main` runs the full suite. When you add an area or move code, update `AREAS` in `scripts/select_tests.py` and the table above. To see the selection for a branch, run `git diff --name-only origin/main... | uv run python scripts/select_tests.py`.
+### CI selection
 
-## Test stage
-
-- The lab is a test stage. The owner needs every device to run and to be tested freely.
-- Keep changes minimal. Do not add settings, tokens, access checks, task cards, plan documents or review processes. Use fixed defaults in code.
-- Keep only these protections:
-  - Stop and STOP ALL work at any time, need no control and are never blocked.
-  - One controller per device at a time, through the lease.
-  - Furnace: the maximum temperature and ramp caps, heat off and gas off.
-  - Robot: the speed cap, and no move while the controller reports an alarm.
-  - Microscope: a human records each lens's X alignment and 1 separate focused 5x initial image, with both motors released. Only the 5x Y reference guides coarse positioning; fine focus uses microscope-image sharpness. Separate lens selection allows any objective at the current focus height, without prior autofocus or an enforced lens order. The user chooses the order and must provide physical clearance. The combined 5x/10x/20x/50x sequence advances only after verified autofocus. The human must establish physical clearance at focused heights; sharpness does not measure clearance. Keep bounded pulse travel and separate operator-editable search ranges for all 4 lenses. Show search range separately from cumulative movement budget. These relative bounds are not physical end stops. Agents can select profiles, operate, and change the per-lens search ranges and manual/rough travel limit through the reviewed settings actions. Agents cannot create, capture, edit, upload, or delete turret calibration. Calibration must not power the motors. Do not require user-set focus zero.
-  - Stage: soft limits, when they are configured.
-- Fix hardware problems in a local session on the lab machine: change, deploy to Olares, test on the devices, then push.
-- Files in `docs/agents/` are for agents. Write them in English only.
+- Every CI run checks Ruff, all `tests/*.mjs`, and the stage firmware native tests (`firmware/stage-controller-v3/tests/run.py`).
+- For pull requests, `scripts/select_tests.py` selects pytest files from the changed paths.
+- For changes under `src/<package>/`, selection includes tests that import that package directly or through helpers, fixtures, or path-loaded files.
+- Shared or unmapped paths select the full suite. Examples include `src/labkit/`, shared test helpers, `tests/fixtures/`, `pyproject.toml`, `uv.lock`, `.github/`, `apps/layout-studio/`, and `firmware/legacy-firmware/stage-controller-v1/`.
+- A push to `main` runs the full suite. During development, choose focused or full validation using the impact rules above.
+- When adding an area or moving code, update `AREAS` in `scripts/select_tests.py` and the area map above.
+- Inspect branch selection with `git diff --name-only origin/main... | uv run python scripts/select_tests.py`.
 
 ## Agent skills
 

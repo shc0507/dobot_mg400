@@ -17,7 +17,7 @@ During the current supervised trial, Mark chooses and sends the first physical c
 
 The project coordinates chip handling, positioning, heating, imaging, and records.
 Olares hosts services that own instrument connections and enforce native behavior.
-The Lab Console combines workspaces, state, commands, and run records.
+The AI Chemistry Console combines workspaces, state, commands, and run records.
 The main Console uses port 8080. Agent Connect development uses the test Console on port 8082 through LarePass VPN.
 
 External agents run as separate clients on another PC or Olares.

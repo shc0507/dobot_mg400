@@ -29,10 +29,10 @@ python firmware/legacy-firmware/stage-controller-v1/tests/run.py --library /path
 检查把已安装的 AccelStepper 源码与假的 GPIO、时钟和串口接口链接。
 检查还会拒绝引脚冲突，并确认禁用最小限位输入时拒绝回零。
 
-## 实验室控制台操作
+## AI Chemistry Console 操作
 
 位移台服务（`stage_controller`）驱动此草图。
-操作员使用实验室控制台运动工作区的位移台卡片：连接、细分、步进 − / 步进 +、长按 − / 长按 +、回零、设零、检查参考、命名位置和停止位移台。
+操作员使用 AI Chemistry Console 运动工作区的位移台卡片：连接、细分、步进 − / 步进 +、长按 − / 长按 +、回零、设零、检查参考、命名位置和停止位移台。
 参见[位移台说明](../../../docs/stage-panel.md)。
 连接前，关闭串口监视器。
 
@@ -98,7 +98,7 @@ D0/D1 留给串口通信。
 对于定义了 `NUM_DIGITAL_PINS` 的开发板，编译时还会拒绝超出范围的编号。
 检查开发板引脚图中的其他引脚限制。
 
-按[位移台说明](../../../docs/stage-panel.md#使用前)上传修改后的草图。
+按上文编译修改后的 `stage-controller-v1.ino`，再用 Arduino IDE 或 `arduino-cli` 上传。
 上传后，**Bottom**、**Top** 和 **Insert** 控件及串口命令使用新的引脚对。
 固件会在重启后保留这些分配。
 位移台服务不必配置引脚。

@@ -6,7 +6,7 @@
 
 The robot service (`apps/control_panel/server.py`) controls the MG400 and the vacuum suction cup.
 It uses the Python 3.12+ standard library and provides an HTTP interface.
-Operators control the robot in the Motion workspace of the [Lab Console](dashboard.en.md).
+Operators control the robot in the Motion workspace of the [AI Chemistry Console](dashboard.en.md).
 The recipe runner, command-line tools, and the `labkit` client use the same interface.
 
 ## Before use
@@ -24,13 +24,13 @@ This lock coordinates only this project's programs. It cannot prevent DobotStudi
 
 ## Control the robot
 
-Keep the LarePass VPN connected and open the Lab Console (`http://100.64.0.1:8080/`).
+Keep the LarePass VPN connected and open the AI Chemistry Console (`http://100.64.0.1:8080/`).
 On the robot card of the Motion workspace, use this sequence:
 
 1. Click `Take control` and wait for measured coordinates.
 2. Click `Enable` to enable the robot.
 3. Select a movement method:
-   - Keyboard jog: turn on `Keyboard jog`, then hold a key to move. See [Lab Console](dashboard.en.md) for the keys and the speed.
+   - Keyboard jog: turn on `Keyboard jog`, then hold a key to move. See [AI Chemistry Console](dashboard.en.md) for the keys and the speed.
    - Jog buttons: open `Jog buttons`, select the step 0.5, 2, or 10, then click a direction button.
    - Move to a pose: click `Use actual`, change X/Y/Z (mm) and R (degrees), set the speed, then click `Execute`.
    - Home: click `Home…` and confirm. J1–J4 move to 0°.
@@ -54,7 +54,7 @@ An operator must validate speeds above 1 on hardware before unattended transfers
 
 ## Control the suction cup
 
-The Motion workspace of the [Lab Console](dashboard.en.md) has **Suck** and **Drop** (`release`). In keyboard jog, Z sucks and X drops. A client uses the `vacuum` command, for example `labkit.client.ServiceClient`:
+The Motion workspace of the [AI Chemistry Console](dashboard.en.md) has **Suck** and **Drop** (`release`). In keyboard jog, Z sucks and X drops. A client uses the `vacuum` command, for example `labkit.client.ServiceClient`:
 
 ```python
 client.command("vacuum", operation="suck")
@@ -211,7 +211,7 @@ The service's `TimeoutStopSec` is 90 seconds, which is longer than this interval
 
 By default, the service listens on `127.0.0.1:8766`.
 `--bind` and `--port` override the default. If the port is not an integer from 1–65535, the service does not start.
-The Lab Console and the recipe service always connect to `http://127.0.0.1:8766/`. See [Recipe orchestrator](orchestrator.en.md#service-settings).
+The AI Chemistry Console and the recipe service always connect to `http://127.0.0.1:8766/`. See [Recipe orchestrator](orchestrator.en.md#service-settings).
 The service checks no token, `Host`, or `Origin`. The VPN is the access boundary.
 
 Set the path prefix with `--base-path`, for example `--base-path /mg400-panel/`. All interface routes use this prefix.

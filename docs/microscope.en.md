@@ -5,7 +5,7 @@
 The `microscope` package provides autofocus, objective switching, image calibration, and side-camera capture on Linux.
 It runs without a desktop or Tk.
 The contract service checks the selected profile and objective identity before a turret switch.
-The Furnace workspace of the Lab Console uses the service for daily controls. Direct algorithm calls do not acquire the service lease or provide its interlocks.
+The Furnace workspace of the AI Chemistry Console uses the service for daily controls. Direct algorithm calls do not acquire the service lease or provide its interlocks.
 Before real motion, an operator must establish safe focus travel and clearance from the furnace window.
 
 ## Linux environment
@@ -167,9 +167,9 @@ Stop remains available, but successful stop does not clear that fault.
 After resolving the cause, reconnect through a controlled service restart and check the selected profile and current camera view.
 Never retry unknown motion automatically or establish a reference from a cached position.
 
-## Lab Console operation
+## AI Chemistry Console operation
 
-The microscope service has no web page. Operate the microscope in the Furnace workspace of the Lab Console:
+The microscope service has no web page. Operate the microscope in the Furnace workspace of the AI Chemistry Console:
 
 1. On the microscope card, select **Take control**. If another client holds the lease, the console cannot get control. It does not take over automation control.
 2. Open **Operate**. Read the selected profile, autofocus status, last rough-position observation, and motor power state.
@@ -403,7 +403,7 @@ Only a human operator creates, edits, uploads, or deletes turret profiles. An ag
 ## Supervised calibration
 
 These commands require a person at an interactive terminal. Both input and output must be TTYs.
-Do not run them from an agent, service contract, orchestrator, Lab Console, or unattended script.
+Do not run them from an agent, service contract, orchestrator, AI Chemistry Console, or unattended script.
 They do not stop other services automatically.
 An operator must release conflicting microscope and camera owners before starting them.
 Run them with `sudo labctl calibrate`. It runs the tool as UID `1000` with the `MG400_*` settings of the host.

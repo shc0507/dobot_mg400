@@ -4,7 +4,7 @@
 
 [Return to the project home page](../README.md)
 
-The `stage-panel` service controls 3 Arduino motors through USB serial at 115200 baud. The Arduino runs the encoder control loop. The Console sends targets in shaft rotations and reads measured positions. Use **Motion** in the Lab Console. The stage service has no separate web page.
+The `stage-panel` service controls 3 Arduino motors through USB serial at 115200 baud. The Arduino runs the encoder control loop. The Console sends targets in shaft rotations and reads measured positions. Use **Motion** in the AI Chemistry Console. The stage service has no separate web page.
 
 Use [Stage Controller v3](../firmware/stage-controller-v3/README.en.md). It connects AS5600 encoders through a TCA9548A multiplexer and reads upper/lower switches. Legacy pulse firmware can connect and stop. It cannot use the encoder motion controls.
 

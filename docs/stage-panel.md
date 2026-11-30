@@ -4,7 +4,7 @@
 
 [返回项目主页](../README.ch.md)
 
-`stage-panel` 服务通过 USB 串口控制 3 个 Arduino 电机，波特率为 115200。Arduino 执行编码器闭环控制。控制台按电机轴圈数发送目标并读取实测位置。请使用 Lab Console 的 **Motion** 工作区。位移台服务没有独立网页。
+`stage-panel` 服务通过 USB 串口控制 3 个 Arduino 电机，波特率为 115200。Arduino 执行编码器闭环控制。控制台按电机轴圈数发送目标并读取实测位置。请使用 AI Chemistry Console 的 **Motion** 工作区。位移台服务没有独立网页。
 
 使用 [Stage Controller v3](../firmware/stage-controller-v3/README.md)。它通过 TCA9548A 多路复用器连接 AS5600 编码器，并读取上下限开关。旧脉冲固件仍能连接和停止，但不能使用编码器移动控件。
 

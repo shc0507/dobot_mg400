@@ -21,25 +21,59 @@ Find the section for your change:
 ## Development checks
 
 Install Python 3.12+, uv, and Node.js 22+.
-Run these commands in the project root:
+Install dependencies from the project root:
 
 ```bash
 uv sync
+```
+
+By default, `uv sync` installs the dependency groups in `default-groups` in `pyproject.toml`: `dev`, `stage`, `vision`, `thermal`, `furnace`, `camera`, `orchestrator`, and `microscope`.
+`vision-gpu` and `notebook` are not default groups.
+The `stage` group contains Flask, waitress, pySerial, NumPy, and OpenCV for the stage service.
+The robot service uses only the standard library and does not require the `stage` group.
+
+### Minor changes
+
+For UI, documentation, and isolated maintenance changes, run checks for the affected area. This applies when the change does not alter underlying structure or device behavior.
+Use the [area map](../AGENTS.md#reading-the-codebase) to select tests. For example:
+
+```bash
+uv run pytest -q tests/test_doc_pairs.py
+node --test tests/test_console_turret.mjs
+```
+
+These are separate examples for documentation and turret UI changes. Run only the relevant example and any other affected tests.
+Check documentation links and bilingual pairs. For appearance-only work, inspect the changed views without rerunning unrelated functional tests.
+Use the existing [local Console preview](dashboard.en.md#run-offline). The [local Agent Portal](agent-connect.en.md#local-portal) is separate and can connect to live equipment.
+Run Ruff and format checks for changed Python code.
+
+### Major changes
+
+For major structural changes, shared interfaces, underlying device mechanics, or firmware code, retain the full validation workflow:
+
+```bash
 uv run pytest
 node --test tests/*.mjs
 uv run ruff check .
 uv run ruff format --check .
 ```
 
-By default, `uv sync` installs the dependency groups in `default-groups` in `pyproject.toml`: `dev`, `stage`, `vision`, `thermal`, `furnace`, `camera`, `orchestrator`, and `microscope`.
-`vision-gpu` and `notebook` are not default groups.
-The `stage` group contains Flask, waitress, pySerial, NumPy, and OpenCV for the stage service.
-The robot service uses only the standard library and do not require the `stage` group.
+Firmware code changes also require native tests and a build for the target board. Editing only a firmware guide remains a documentation change.
+Follow the [stage firmware guide](../firmware/stage-controller-v3/README.en.md#build-and-local-checks) or [microscope firmware guide](../firmware/microscope-motion-v2/README.en.md#build-and-manual-upload), as applicable.
+For another firmware target, follow its own guide. Compile checks do not authorize flashing or physical motion.
+If the PC lacks a required platform or compiler, use an isolated compatible environment with the same source revision.
+Record incomplete checks explicitly. Do not treat skipped hardware or platform checks as passed.
+
+### Validation timing and CI
+
+Run checks during implementation. A commit request alone does not trigger another test run. Reuse valid results from development.
+Push and PR publication require a separate request. Neither a commit nor a passing check deploys code to Olares.
 
 Tests do not connect to a robot or Arduino.
-For pull requests and pushes to `main`, GitHub Actions (`.github/workflows/ci.yml`) runs these checks on Python 3.12.
+For pull requests and pushes to `main`, GitHub Actions (`.github/workflows/ci.yml`) uses Python 3.12.
 A pull request runs only the pytest files that `scripts/select_tests.py` selects from the changed files. A push to `main` runs all tests.
-`pytest` runs Python tests. `node --test` runs the Lab Console JavaScript tests.
+CI also runs Ruff, JavaScript tests, and stage firmware native checks. CI selection does not replace full development validation for major changes.
+`pytest` runs Python tests. `node --test` runs the AI Chemistry Console JavaScript tests.
 Offline checks cannot replace physical robot verification.
 
 Shared test fixtures are in `tests/conftest.py`.
@@ -103,7 +137,7 @@ The repository has 4 layers. Each layer calls only the layer below it.
 | Backend | Device services (`apps/control_panel/`, `src/stage_controller/`, `src/thermal_cam/`, `src/furnace/`, `src/microscope/`, `src/vision/`) and `firmware/` | 1 process for each device. It listens only on `127.0.0.1`. Users and agents do not call the backend directly |
 | Orchestrator | `src/orchestrator/` | The device cache `devices.py` runs 1 reader thread for each device. The thread reads `api/state` every 250 ms, the events every 1 s, and `describe` when the instance changes. The console and `labctl` read device state only from this cache. Commands, leases, and recipe runs also go through the orchestrator |
 | Toolkit | `labctl` (`deploy/labctl`, device groups in `src/orchestrator/agent_cli.py`) | Agents use the device groups to operate the devices. Administrators use the service commands to start and stop the services, read the logs, make backups, and check the hardware |
-| Frontend | Lab Console (`src/orchestrator/web/`) | Browser page. It reaches the orchestrator through the proxy |
+| Frontend | AI Chemistry Console (`src/orchestrator/web/`) | Browser page. It reaches the orchestrator through the proxy |
 
 Exception: a `labctl` stop goes to the orchestrator and also directly to the device service.
 
@@ -125,7 +159,7 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 | `src/thermal_cam/` | [Thermal camera service](thermal.en.md) |
 | `src/furnace/` | [Furnace and gas service](furnace.en.md) |
 | `src/microscope/`, `src/toupcam_camera/` | [Microscope service](microscope.en.md) and the Toupcam camera |
-| `src/orchestrator/` | [Recipe service](orchestrator.en.md) and `labctl`. `web/` is the [Lab Console](dashboard.en.md) |
+| `src/orchestrator/` | [Recipe service](orchestrator.en.md) and `labctl`. `web/` is the [AI Chemistry Console](dashboard.en.md) |
 | `recipes/` | TOML recipes |
 | `config/trays/`, `config/proxy/`, `config/udev/` | Tray geometry, proxy template, and USB access rule templates |
 | `firmware/stage-controller-v3/` | Current stage firmware and [wiring guide](../firmware/stage-controller-v3/README.en.md) |
@@ -140,7 +174,7 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 Open the [layout editor](../apps/layout-studio/index.html) in a browser to edit and export interface layouts.
 
 `apps/control_panel/server.py` is the robot service. It provides the HTTP interface, without a web page.
-The Motion workspace of the Lab Console controls the robot and suction cup through this service.
+The Motion workspace of the AI Chemistry Console controls the robot and suction cup through this service.
 `websocket.py` uses the standard library for WebSocket frame encoding and decoding. The console control socket uses it.
 See [Robot service interface](#robot-service-interface) for interface details.
 
@@ -166,7 +200,7 @@ See [Stage service API](#stage-service-api) for interface details.
 ## Robot service interface
 
 After it takes the control lease, the robot service connects to the robot and holds the connection lock.
-The Lab Console and custom clients read state and send commands through the service.
+The AI Chemistry Console and custom clients read state and send commands through the service.
 `labctl mode` connects directly to the robot.
 It shares the connection lock with the service and cannot connect at the same time as the service.
 The service uses only the Python standard library.
@@ -341,7 +375,7 @@ They also record feedback mode and alarm flag changes, alarms, and keyboard clos
 The `keys` command body is `{"action":"keys","seq":<seq>,"held":[<key>]}`.
 `seq` shares one increasing sequence with the keyboard on and off commands. The service ignores a message that is not greater than the last value.
 `held` lists the keys that are held now: W, A, S, D, Q, E, R, F, Z, or X.
-While a key is held, the client must send it again within 0.4 seconds. The lab console sends it again every 150 ms.
+While a key is held, the client must send it again within 0.4 seconds. The AI Chemistry Console sends it again every 150 ms.
 If the service receives no update within 0.4 seconds, it stops the jog and disables keyboard control.
 The service log does not record `keys` requests.
 

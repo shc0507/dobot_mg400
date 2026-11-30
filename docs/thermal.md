@@ -5,7 +5,7 @@
 热像仪包为 Thermal Master P1 提供 Python 控制器和采集服务，USB ID 为 `3474:45C2`。
 原生温度数组为 160 × 120 像素。
 FastAPI 和 uvicorn 提供 HTTP API。服务没有网页。
-Lab Console 的 Cameras 工作区显示热像画面。Furnace 工作区显示坩埚区域读数。
+AI Chemistry Console 的 Cameras 工作区显示热像画面。Furnace 工作区显示坩埚区域读数。
 
 ## 主机托管服务
 
@@ -105,7 +105,7 @@ uv run thermal-cam --help
 
 ## 控制台热像画面
 
-在 Lab Console 的 Cameras 工作区选择热像画面。
+在 AI Chemistry Console 的 Cameras 工作区选择热像画面。
 
 | 控件或显示 | 行为 |
 | --- | --- |

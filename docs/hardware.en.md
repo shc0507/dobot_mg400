@@ -9,7 +9,7 @@ The robot service and the mode-switch tool connect directly to the controller th
 The [recipe orchestrator](orchestrator.en.md) provides the pick-and-place steps `robot.pick`, `robot.transfer`, and `vision.tray_transfer`.
 For routine operation, use the relevant guide:
 
-- [Robot service](control-panel.en.md): the hardware control service that the Motion workspace of the Lab Console uses.
+- [Robot service](control-panel.en.md): the hardware control service that the Motion workspace of the AI Chemistry Console uses.
 
 The robot service reads the robot address from the configuration.
 See `MG400_ROBOT_HOST` in [Configuration file](deploy.en.md#configuration-file).
@@ -132,7 +132,7 @@ To find the initial fault, investigate in this order:
 
 The controller address is in `config/robot.toml`. It is currently `192.168.1.6`.
 SMB uses TCP `445`, the `project` share, and the `/logs` directory.
-This path is independent of robot service queries. You do not need to release the robot in the Lab Console.
+This path is independent of robot service queries. You do not need to release the robot in the AI Chemistry Console.
 During read-only investigation, do not clear alarms, enable the robot, or send motion commands.
 
 | Path in the controller share | Purpose |
@@ -195,7 +195,7 @@ Keep these distinctions when interpreting the logs:
   Keep the original timestamps. First compare order and intervals within the same controller.
   Before aligning different logs, check time zones and clock offsets.
 
-To query current alarm codes, first disable and release the robot in the Lab Console.
+To query current alarm codes, first disable and release the robot in the AI Chemistry Console.
 Then connect separately to `29999` and call `GetErrorID()`.
 Service polling and external queries may disconnect each other's connections.
 

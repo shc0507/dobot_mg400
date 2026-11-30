@@ -54,7 +54,7 @@ Console 用明确编写的程序实现驱动、检查和操作。智能体是独
 让编程智能体能访问本仓库和外部智能体的仓库。
 
 ```text
-Adapt my external agent to this Lab Console in the external agent's own repository.
+Adapt my external agent to this AI Chemistry Console in the external agent's own repository.
 Read docs/agent-connect/project-knowledge.md first, then docs/agent-connect/communication-contract.md in the Console repository.
 Use the first file for operating context and the second for the required communication behavior.
 Include the relevant project rules in my agent's runtime instructions.
@@ -72,6 +72,8 @@ Report the changed files, supported interfaces, checks and remaining gaps. Never
 
 设备行为和可复用操作由 Console 实现。实验推理和规划由智能体实现。
 双方共同审核接口修改，再分别测试和发布。参见[开发](docs/development.md)、[部署](docs/deploy.md)和[设计指南](docs/system-design.md#双方持续开发)。
+
+开发者和编码智能体请阅读[产品范围](PRODUCT.md)、[界面约定](DESIGN.md)、[共用术语](GLOSSARY.md)和[工作说明](AGENTS.md)。
 
 | 位置 | 用途 |
 | --- | --- |

@@ -20,14 +20,10 @@
 ## 开发检查
 
 安装 Python 3.12+、uv 和 Node.js 22+。
-在项目根目录运行：
+在项目根目录安装依赖：
 
 ```bash
 uv sync
-uv run pytest
-node --test tests/*.mjs
-uv run ruff check .
-uv run ruff format --check .
 ```
 
 `uv sync` 默认安装 `pyproject.toml` 中 `default-groups` 列出的依赖组：`dev`、`stage`、`vision`、`thermal`、`furnace`、`camera`、`orchestrator` 和 `microscope`。
@@ -35,10 +31,48 @@ uv run ruff format --check .
 `stage` 组含位移台服务使用的 Flask、waitress、pySerial、NumPy 和 OpenCV。
 机器人服务只用标准库，不依赖 `stage` 组。
 
+### 小范围修改
+
+界面、文档和独立维护修改只运行受影响区域的检查。前提是修改不影响底层结构或设备行为。
+按[区域索引](../AGENTS.md#reading-the-codebase)选择测试，例如：
+
+```bash
+uv run pytest -q tests/test_doc_pairs.py
+node --test tests/test_console_turret.mjs
+```
+
+以上分别是文档和转盘界面修改的示例。只运行对应示例及其他受影响的测试。
+检查文档链接和双语配对。纯外观修改检查变化的界面，不重跑无关功能测试。
+使用现有的[本地 Console 预览](dashboard.md#离线运行)。[本地智能体门户](agent-connect.md#本地连接页)是独立程序，可以连接真机。
+修改 Python 代码时，运行 Ruff 和格式检查。
+
+### 重大修改
+
+重大结构、共用接口、底层设备机制或固件代码修改继续执行完整验证流程：
+
+```bash
+uv run pytest
+node --test tests/*.mjs
+uv run ruff check .
+uv run ruff format --check .
+```
+
+固件代码修改还须运行原生测试，并为目标开发板编译。只修改固件指南仍属于文档修改。
+按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v2/README.md#编译与手动上传)。
+其他固件按各自的指南检查。编译检查不授权刷写固件或执行真机运动。
+PC 缺少所需平台或编译器时，在兼容的隔离环境中检查相同版本的源码。
+明确记录未完成的检查。跳过的硬件或平台检查不能算通过。
+
+### 验证时机与 CI
+
+实现期间运行检查。单独的提交请求不触发重跑测试，提交时复用开发期间仍有效的结果。
+推送和发布 PR 需要单独请求。提交或检查通过都不会将代码部署到 Olares。
+
 测试不连接机械臂或 Arduino。
-拉取请求和推送到 `main` 时，GitHub Actions（`.github/workflows/ci.yml`）在 Python 3.12 上运行以上检查。
+拉取请求和推送到 `main` 时，GitHub Actions（`.github/workflows/ci.yml`）使用 Python 3.12。
 拉取请求只运行 `scripts/select_tests.py` 按改动文件选出的 pytest 文件。推送到 `main` 时运行全部测试。
-`pytest` 运行 Python 测试，`node --test` 运行实验室控制台的 JavaScript 测试。
+CI 还运行 Ruff、JavaScript 测试和位移台固件原生检查。CI 选出的测试不能替代重大修改所需的完整开发验证。
+`pytest` 运行 Python 测试，`node --test` 运行 AI Chemistry Console 的 JavaScript 测试。
 离线检查不能替代真机验证。
 
 测试共用的 fixture 位于 `tests/conftest.py`。
@@ -101,7 +135,7 @@ wait "$sim_pid"
 | 后端 | 设备服务（`apps/control_panel/`、`src/stage_controller/`、`src/thermal_cam/`、`src/furnace/`、`src/microscope/`、`src/vision/`）和 `firmware/` | 每台设备 1 个进程，只监听 `127.0.0.1`。用户和代理不直接调用后端 |
 | 编排器 | `src/orchestrator/` | 设备缓存 `devices.py` 为每台设备运行 1 个读取线程：每 250 ms 读 1 次 `api/state`，每 1 s 读 1 次事件，实例变化时读 `describe`。控制台和 `labctl` 只从这个缓存读设备状态。命令、租约和配方运行也经过编排器 |
 | 工具 | `labctl`（`deploy/labctl`，设备命令组在 `src/orchestrator/agent_cli.py`） | 代理用设备命令组操作设备。管理员用服务命令启停服务、查看日志、备份和检查硬件 |
-| 前端 | 实验室控制台（`src/orchestrator/web/`） | 浏览器页面，经代理访问编排器 |
+| 前端 | AI Chemistry Console（`src/orchestrator/web/`） | 浏览器页面，经代理访问编排器 |
 
 例外：`labctl` 的停止命令同时发给编排器和设备服务。
 
@@ -123,7 +157,7 @@ wait "$sim_pid"
 | `src/thermal_cam/` | [热像仪服务](thermal.md) |
 | `src/furnace/` | [炉温与气体服务](furnace.md) |
 | `src/microscope/`、`src/toupcam_camera/` | [显微镜服务](microscope.md)和 Toupcam 摄像头 |
-| `src/orchestrator/` | [配方服务](orchestrator.md)和 `labctl`。`web/` 是[实验室控制台](dashboard.md) |
+| `src/orchestrator/` | [配方服务](orchestrator.md)和 `labctl`。`web/` 是[AI Chemistry Console](dashboard.md) |
 | `recipes/` | TOML 配方 |
 | `config/trays/`、`config/proxy/`、`config/udev/` | 托盘几何、代理模板和 USB 访问规则模板 |
 | `firmware/stage-controller-v3/` | 当前位移台固件和[接线指南](../firmware/stage-controller-v3/README.md) |
@@ -138,7 +172,7 @@ wait "$sim_pid"
 用浏览器打开 [布局编辑器](../apps/layout-studio/index.html)，可编辑并导出界面布局。
 
 `apps/control_panel/server.py` 是机器人服务，提供 HTTP 接口，不提供网页。
-实验室控制台的 Motion 工作区通过该服务控制机械臂和吸盘。
+AI Chemistry Console 的 Motion 工作区通过该服务控制机械臂和吸盘。
 `websocket.py` 用标准库实现 WebSocket 帧编解码，供控制台控制套接字使用。
 接口说明见 [机器人服务接口](#机器人服务接口)。
 
@@ -164,7 +198,7 @@ TCP 协议参考与完成判定见 [真机控制接口](hardware.md)。
 ## 机器人服务接口
 
 机器人服务取得控制租约后连接机械臂，并持有连接锁。
-实验室控制台和自写客户端通过服务读取状态和发送命令。
+AI Chemistry Console 和自写客户端通过服务读取状态和发送命令。
 `labctl mode` 直接连接机械臂。
 它与服务共用连接锁，不能与服务同时连接。
 服务只使用 Python 标准库。
@@ -339,7 +373,7 @@ POST 请求遵循 [仪器服务契约](adr/0001-instrument-service-contract.md)�
 `keys` 命令的正文为 `{"action":"keys","seq":<seq>,"held":[<key>]}`。
 `seq` 与键盘开关命令共用一个递增序号，服务忽略不大于上次值的消息。
 `held` 列出当前按住的键，取值为 W、A、S、D、Q、E、R、F、Z、X。
-按住按键时，客户端必须在 0.4 秒内重发。实验室控制台每 150 ms 重发一次。
+按住按键时，客户端必须在 0.4 秒内重发。AI Chemistry Console 每 150 ms 重发一次。
 服务 0.4 秒内未收到更新时，停止点动并关闭键盘控制。
 服务日志不记录 `keys` 请求。
 

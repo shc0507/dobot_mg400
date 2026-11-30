@@ -283,7 +283,7 @@ def test_the_stored_encoder_mapping_places_the_calibrated_stage():
     }
     rows = {"stage": dict(twin._stage(raw), available=True)}
     joints = twin.joints(rows)
-    assert joints["stage_bottom"] == pytest.approx(-5.85, abs=0.01)
-    assert joints["stage_top"] == pytest.approx(-0.64, abs=0.01)
-    assert joints["insert"] == pytest.approx(4.6, abs=0.01)
+    assert joints["stage_bottom"] == pytest.approx(-3.88, abs=0.01)
+    assert joints["stage_top"] == pytest.approx(3.65, abs=0.01)
+    assert joints["insert"] == pytest.approx(2.6, abs=0.01)
     assert twin.signals(rows)["stage_calibrated"] is True

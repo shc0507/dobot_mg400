@@ -50,7 +50,7 @@ Service definitions are in `config/systemd/` and are installed in `/etc/systemd/
 | `mg400-microscope.service` | `microscope` | [Microscope service](microscope.en.md), loopback port `8770` | `dialout video` |
 | `mg400-vision.service` | `vision` | Optional [vision service](vision.en.md), loopback port `8771` | None |
 | `mg400-orchestrator.service` | `orch` | [Recipe service](orchestrator.en.md#http-service), port `8772`, console control socket port `8774` | None |
-| `mg400-proxy.service` | `proxy` | [Single-port proxy](olares.en.md#single-port-proxy), port `8080` | None |
+| `mg400-proxy.service` | `proxy` | [Single-port proxy](olares.en.md#single-port-proxy), ports `8080` and `8081` | None |
 
 The base installer does not enable these registry units for automatic startup. Start them manually.
 Separately installed test units can have a different startup policy, including the enabled emergency gateway below.
@@ -62,7 +62,7 @@ The table describes the main layout and the documented test layout. Inspect the 
 | Component | Unit and entry | Scope |
 | --- | --- | --- |
 | Main Console | `mg400-orchestrator.service`: HTTP `127.0.0.1:8772`, WebSocket `127.0.0.1:8774` | Main checkout `/opt/mg400` |
-| Main proxy | `mg400-proxy.service`: VPN port `8080`, `/etc/mg400/Caddyfile` | Routes main dashboard and cameras |
+| Main proxy | `mg400-proxy.service`: VPN ports `8080` and `8081`, `/etc/mg400/Caddyfile` | Routes main dashboard and cameras |
 | Test Console | `mg400-twin-test.service`: HTTP `127.0.0.2:8872`, WebSocket `127.0.0.2:8774` | Test checkout `/opt/mg400-twin-test` |
 | Test proxy | `mg400-twin-proxy.service`: VPN port `8082`, `/etc/mg400/twin-test.Caddyfile` | Routes test dashboard, cameras, and emergency fallback |
 | Emergency gateway | `mg400-agent-emergency-test.service`: `127.0.0.2:8874` | Independent fixed Stop and status routes |
@@ -516,7 +516,7 @@ Each time it runs, the installer restores this file's owner to `root:root` and p
 
 The file contains only hardware facts. Bind addresses, ports, and service URLs are fixed defaults in the code and the units.
 Data paths are defaults in the code. Some services still accept path overrides, for example `MG400_ORCH_TOOL_FILE`. Do not set path overrides in this file.
-The base device services listen on `127.0.0.1`. Their main VPN entry is proxy port `8080`.
+The base device services listen on `127.0.0.1`. Their main VPN entry is proxy port `8080` and camera port `8081`.
 The test Console and gateway use the separate [deployment targets](#main-test-and-shared-services).
 The VPN is the access boundary. Device services do not check tokens. Agent Connect session checks and browser origin checks still apply.
 The robot connection lock directory is `/var/lib/mg400/locks`. The AI Chemistry Console uses the base path `/lab/`.
@@ -524,7 +524,7 @@ The robot connection lock directory is `/var/lib/mg400/locks`. The AI Chemistry 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `MG400_PROXY_BIND` | `127.0.0.1` | Numeric proxy listen address |
-| `MG400_PROXY_PORT` | `8080` | Proxy port, from `1024` to `65535` |
+| `MG400_PROXY_PORT` | `8080` | Proxy port, from `1024` to `65534`. The camera port is this value plus 1 |
 | `MG400_OPTIONAL_SERVICES` | Empty | Optional service names from the registry, separated by commas |
 | `MG400_ROBOT_HOST` | Address in `config/robot.toml` | Robot address |
 | `MG400_CAMERA_DEVICES` | Empty | 1 to 5 distinct camera devices separated by commas. Empty disables cameras |

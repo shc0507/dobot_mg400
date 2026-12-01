@@ -598,6 +598,7 @@ The `run` and `fit` commands keep the stored value. Fit it again after a change 
 - Each board corner is a free point, so the board does not have to be flat. The measured length gives the scale.
 - The camera does not tilt during the board run, so the board does not give the principal point. The stored point comes from seal scans with the cup: from 1 pose, the mapping has the same error for holes on 2 surfaces with a height difference of 127 mm. A point that is 1 pixel off moves the result of `surface_points()` by 0.08 mm for each 100 mm of distance from the lens to the surface.
 - The fit uses the Z steps of the arm as true distances.
+- The camera place on the wrist is a part of the calibration. If the camera sits 2 mm from that place, each result of `surface_points()` is 2 mm off, on every surface. After work on the camera, its cable or its mount, do the touch fit again.
 - The arm terms are valid near the looks and the touches of the touch fit: look poses from X -79 to 41 and from Y -316 to -236, at Z 126 to 164, and touches near Z 23. There the result of `surface_points()` is within 0.5 mm of the place where the cup has a seal.
 - On the stage plate, the result is within 0.5 mm from a pose with the lens 200 mm or more above the surface.
 - The wrist camera weights know chips on the tray plate and on the bare stage plate. On a surface that the training did not get, `detect` can miss a chip or find a chip that is not there.

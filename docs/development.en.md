@@ -165,7 +165,7 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 | `firmware/stage-controller-v3/` | Current stage firmware and [wiring guide](../firmware/stage-controller-v3/README.en.md) |
 | `firmware/microscope-motion-v2/` | Current turret and focus firmware. See the [firmware guide](../firmware/microscope-motion-v2/README.en.md) |
 | `firmware/legacy-firmware/` | [Older stage and microscope controllers](../firmware/legacy-firmware/README.en.md) |
-| `scripts/` | Camera preview, control mode switching, console screenshots (`console_shots.py`), test selection (`select_tests.py`), document pair checks (`check_doc_pairs.py`), agent signals (`agent_signal.py`), detector evaluation (`vision_eval.py`), and the console font (`console_font.py`) |
+| `scripts/` | Camera preview, control mode switching, console screenshots (`console_shots.py`), test selection (`select_tests.py`), document pair checks (`check_doc_pairs.py`), detector evaluation (`vision_eval.py`), and the console font (`console_font.py`) |
 | `examples/` | Single-file tutorials and notebooks |
 | `tests/` | Python and JavaScript offline tests |
 | `docs/` | Operating, deployment, and development guides. `docs/agents/` contains agent procedures |

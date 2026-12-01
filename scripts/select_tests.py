@@ -176,6 +176,7 @@ AREAS = [
     ("config/cameras/*", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_camera_calibrate.py", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_chip_dataset.py", ["test_vision_wrist_dataset.py"]),
+    ("scripts/arm_calibrate.py", ["test_vision_arm_calibration.py"]),
     ("scripts/wrist_chip_shuffle.py", ["test_vision_wrist_shuffle.py"]),
     ("scripts/wrist_chip_train.py", ["test_vision_wrist_shuffle.py"]),
     ("scripts/wrist_chip_paste.py", ["test_vision_wrist_paste.py"]),

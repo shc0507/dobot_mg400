@@ -542,9 +542,9 @@ The wrist camera (`camera5`) is on the wrist bracket of the arm. This link stays
 
 - The camera matrix and the 8 distortion coefficients of the OpenCV rational model.
 - The mount: the camera position in the wrist link frame, as x and y from the tool axis, and the rotation from the link frame to the camera frame. The calibration does not give the height of the camera above the flange.
-- `arm_radial_scale` and `calibration_radius_mm`: the board run gives the reported radial moves of the arm this scale factor about this radius. The factor is valid only near the run poses, from X -79 to 41 and from Y -316 to -236. The mapping functions do not use it.
+- `arm_radial_scale` and `calibration_radius_mm`: the board run uses the real places of the flange, from `ERROR` in `src/mg400/kinematics.py`. It gives the radial moves that remain different from the board this scale factor about this radius. The factor is valid only near the run poses, from X -79 to 41 and from Y -316 to -236. The mapping functions do not use it.
 - `camera_above_tip_mm`: the height of the lens above the tip of the suction cup.
-- `arm`: along the reach, the arm reports a longer move than the real one between a look pose and a touch. In the link frame, the mapping multiplies the reach part of the vector from the flange to the point by `radial_scale`. It adds `radial_drift` times the flange radius of the look pose minus `radius_mm`. Sideways moves of the arm are true.
+- `arm`: along the reach, the arm reports a longer move than the real one between a look pose and a touch. In the link frame, the mapping multiplies the reach part of the vector from the flange to the point by `radial_scale`. It adds `radial_drift` times the flange radius of the look pose minus `radius_mm`. Sideways moves of the arm are true. These terms are the part of the arm error that `ERROR` in `src/mg400/kinematics.py` does not have.
 - `tool`: `offset_xy_mm` is the place of the cup centre from the flange axis, in the flange frame.
 - `touch_fit`: the data counts and the errors of the touch fit.
 - The fit error in pixels.
@@ -562,13 +562,14 @@ Calibrate again after a change of the lens focus, the camera mount, or the captu
 3. Attach the print to a stiff backing and put it on the tray table. The board must not move during the run. Do not move the stage during the run.
 4. Park the arm at X -39, Y -236, Z 163.8, within 5 mm. The board must be 160 to 190 mm below the camera. The script checks these 2 conditions and refuses to start if one is not met.
 5. Make sure that the space around the arm is clear. From the start pose, the arm moves from -40 to 80 mm in X, from 0 to -80 mm in Y, and from 0 to -38 mm in Z, at speed 15.
-6. Run `uv run python scripts/wrist_camera_calibrate.py run --board-mm 264` with the measured length. Monitor the arm. `sudo labctl robot stop` stops it.
+6. Run `uv run python scripts/wrist_camera_calibrate.py run --board-mm 264 --principal-point 1907.08,1151.67` with the measured length. Monitor the arm. `sudo labctl robot stop` stops it.
 7. Commit the new `config/cameras/wrist.json`.
 
 The script takes control of the robot with the session `wrist-calibration`. It records 50 poses, moves the arm back to the start pose, and releases the robot.
 It stores the result only if the fit error is at most 1 pixel.
 It writes the recorded poses and board corners to `work/wrist-camera/run.json`.
-To repeat the fit without motion, run `uv run python scripts/wrist_camera_calibrate.py fit work/wrist-camera/run.json --board-mm 264`.
+To repeat the fit without motion, run `uv run python scripts/wrist_camera_calibrate.py fit work/wrist-camera/run.json --board-mm 264 --principal-point 1907.08,1151.67`.
+`--principal-point` holds the principal point of the lens at the given pixel. The board does not give this point.
 
 ### Fit the cup offset and the arm scales with touches
 
@@ -595,12 +596,73 @@ The `run` and `fit` commands keep the stored value. Fit it again after a change 
 
 - The board points are in the middle of the image. The left edge and the area where the arm is in view have no points.
 - Each board corner is a free point, so the board does not have to be flat. The measured length gives the scale.
+- The camera does not tilt during the board run, so the board does not give the principal point. The stored point comes from seal scans with the cup: from 1 pose, the mapping has the same error for holes on 2 surfaces with a height difference of 127 mm. A point that is 1 pixel off moves the result of `surface_points()` by 0.08 mm for each 100 mm of distance from the lens to the surface.
 - The fit uses the Z steps of the arm as true distances.
 - The arm terms are valid near the looks and the touches of the touch fit: look poses from X -79 to 41 and from Y -316 to -236, at Z 126 to 164, and touches near Z 23. There the result of `surface_points()` is within 0.5 mm of the place where the cup has a seal.
 - On the stage plate, the result is within 0.5 mm from a pose with the lens 200 mm or more above the surface.
 - The wrist camera weights know chips on the tray plate and on the bare stage plate. On a surface that the training did not get, `detect` can miss a chip or find a chip that is not there.
 - `detect` can find a chip in an object that is not on the pick surface, such as a dark gap between cables. Use only the detections on the surface that the arm picks from.
 - The pad of the cup is 4 mm wide. A chip that is narrower than about 4 mm needs the cup within 0.2 mm of the middle of its width, so a pick routine must be able to touch again 0.5 mm to the side.
+
+## Arm kinematic error
+
+The controller calculates the flange pose from its joint angles. Its model has a rear arm (the link that J2 moves) of 174.208 mm and a forearm (the link that J3 moves) of 175.070 mm. The real arm is different from this model. `src/mg400/kinematics.py` stores the difference as `ERROR`:
+
+- `j3_zero_deg`: 0.37 degrees. The real J3 angle is the reported angle plus this value.
+- `j2_scale`: -0.0115. The real J2 angle is the reported angle multiplied by 0.9885.
+
+`true_pose()` gives the real place of the flange at a reported pose. `reported_pose()` gives the pose to command for a real place.
+The wrist camera mapping uses these functions. The camera is at the real place of the flange, and `surface_points()` and `locate()` return the pose to command.
+The robot service, `labctl robot move`, the stored positions and the recipes use the reported coordinates. They have no correction.
+
+The stored values come from contacts of the suction cup, not from the camera:
+
+- Touches on parts of a measured height, 10 to 127 mm above the table, give the height error.
+- Seal scans give the reach error. The cup finds the centre of 4 table holes. Then it finds the centre of 4 pockets of a part that stands on these holes, 127 mm above them. A second scan with the part turned 180 degrees removes the lean of the part.
+
+The tools for the contact measurements are not in the repository.
+
+### Check the arm error with the table holes
+
+The wrist camera takes views of the threaded holes of the optical table. The hole pitch of 25.4 mm is the length reference. The run makes no touch and needs no board. It is a check of the stored values at the look poses of the camera.
+
+1. Make sure that the tray table is at its usual place. Remove items from the tray that are higher than 20 mm.
+2. Park the arm at X -39, Y -236, Z 163.8, within 5 mm. The script refuses a different start pose. It also refuses to start if the camera sees fewer than 10 holes of the table.
+3. Make sure that the space above the tray is clear. The arm moves to 75 poses in a fan, at speed 10. The fan has J1 at -99, -91 and -83 degrees and a reach of 236 to 316 mm. The flange Z goes from 163.8 down to 50. At Z 50, the tip of the cup is 28 mm above the tray plate.
+4. Run `uv run python scripts/arm_calibrate.py run work/arm-calibration/run`. Monitor the arm or the camera views. `sudo labctl robot stop` stops it.
+5. Run `uv run python scripts/arm_calibrate.py fit work/arm-calibration/run/frames.json`.
+6. Compare the printed `ERROR` line with the stored `ERROR`. The values of the views agree with the stored values within 0.2 degrees for `j3_zero_deg` and within 0.5% for `j2_scale`.
+
+Do not store the values of the views. The views do not separate `j3_zero_deg` from the principal point of the wrist camera, and they do not separate a J2 angle scale from a short rear arm.
+After a change of `ERROR`, fit the wrist camera again: first the board fit, then the touch fit. Commit `src/mg400/kinematics.py` and `config/cameras/wrist.json` in the same change.
+
+The script takes control of the robot with the session `arm-calibration`. Each move goes through the collision check of `labctl robot move`.
+The script writes 1 still for each pose and `frames.json` to the output directory. Then it moves the arm back to the start pose and releases the robot.
+After a failed move or an alarm, the script sends no more moves and releases the robot. The release disables the arm, and the arm stays where it is.
+
+The `fit` command prints these values:
+
+- `error` and `sigma`: the fitted terms and their 1-sigma values.
+- `left_out`: the smallest and the largest value of each term when the fit does not use the views of 1 J1 direction.
+- `before` and `after`: the pixel error of the holes, and the camera shift that the views ask for along the reach, sideways and in height. `before` is without the fitted error, and `after` is with it.
+
+`--terms` selects the terms. The default is `j3_zero_deg,j2_scale`. The other terms are `j2_zero_deg`, `rear_arm_mm`, `forearm_mm` and `j3_scale`.
+The views give a term only if its value is more than 3 times its `sigma` and its `left_out` values have the same sign.
+The fit does not change with the stored `ERROR`: it matches the holes again with the fitted error.
+
+### Limits of the arm error
+
+- The contacts cover J2 from 37 to 83 degrees and J3 from 46 to 102 degrees, at a reach of 245 to 358 mm. There, the correction makes a height difference at 1 place correct within 0.4 mm, up to 127 mm above the table. Without the correction, a height difference is 2% too large.
+- With the correction, the reach of a point 127 mm above the table agrees within 0.4 mm with the reach of the point below it on the table.
+- With the correction, the real height of the table changes by 0.3 mm between a reach of 305 mm and a reach of 354 mm. Do not use the real places to compare touch heights at different reaches.
+- No contact covers the look poses of the wrist camera, with J2 from -16 to 43 degrees and J3 from -16 to 67 degrees. There, the views agree with the stored values within 0.2 degrees and 0.5%.
+- The views do not separate `j3_zero_deg` from the principal point of the wrist camera. An error of 1 pixel changes `j3_zero_deg` by 0.05 degrees.
+- The heights do not separate a J2 angle scale from a short rear arm. The seal scans do: a rear arm of -2.9 mm gives the same heights, but it puts a point 127 mm above the table 1.4 mm too far out.
+- The contacts do not give `j2_zero_deg`, `forearm_mm` and `j3_scale`.
+- The error has no constant part of the reach or of the height. Use the real places for the difference between 2 poses, for example a look pose and a touch pose. Do not use them as an absolute height.
+- J1 and the tool rotation have no correction.
+- A place outside the reach of the arm gets the error of the stretched arm that points at it.
+- A change of `ERROR` makes the board fit and the touch fit of the wrist camera invalid. Fit them again.
 
 ## Stop and shutdown
 

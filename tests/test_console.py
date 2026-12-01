@@ -253,6 +253,13 @@ def test_shell_and_apis_need_no_token(rig):
     assert 'href="/lab/chip"' in text and rig.client.get("/lab/chip").status_code == 200
     assert PRIVATE not in text and "lc-token" not in text
     assert "Access-Control-Allow-Origin" not in page.headers
+    # Only the proxy names a camera port; without it the streams use this origin.
+    assert "data-camera-port" not in text
+    proxied = rig.client.get("/lab/", headers={"X-MG400-Camera-Port": "8081"})
+    assert 'data-camera-port="8081"' in proxied.get_data(as_text=True)
+    for value in ("80", "8081 x", "99999", '8081"'):
+        page = rig.client.get("/lab/", headers={"X-MG400-Camera-Port": value})
+        assert "data-camera-port" not in page.get_data(as_text=True)
     assert rig.client.get("/lab/console-static/shell.js").status_code == 200
     font = rig.client.get("/lab/console-static/wulab-sans-sc-600.woff2")
     assert font.status_code == 200 and font.mimetype == "font/woff2"

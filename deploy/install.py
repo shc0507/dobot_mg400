@@ -492,7 +492,11 @@ def render_proxy(host, settings):
         "PROXY_BIND": f"[{address}]" if address.version == 6 else str(address),
         "PROXY_PORT": port("MG400_PROXY_PORT", ports.PORTS["proxy"], 1024),
     }
-    used = {values["PROXY_PORT"]}
+    # The camera streams use the next port. See the camera site in the Caddyfile.
+    values["CAMERA_PROXY_PORT"] = str(int(values["PROXY_PORT"]) + 1)
+    if int(values["CAMERA_PROXY_PORT"]) > 65535:
+        raise ValueError("MG400_PROXY_PORT must be an integer from 1024 to 65534.")
+    used = {values["PROXY_PORT"], values["CAMERA_PROXY_PORT"]}
     for prefix, value in PROXY_UPSTREAMS.items():
         if str(value) in used:
             raise ValueError("Proxy and upstream ports must be distinct.")

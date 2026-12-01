@@ -12,7 +12,7 @@
   {% if item.id == 'process' %}<link rel="stylesheet" href="{{ base_path }}/console-static/turret.css">{% endif %}
   {% endif %}{% endfor %}
 </head>
-<body data-base-path="{{ base_path }}" data-commit="{{ commit }}">
+<body data-base-path="{{ base_path }}" data-commit="{{ commit }}"{% if camera_port %} data-camera-port="{{ camera_port }}"{% endif %}>
   <div class="lc-top" id="lc-top">
     <header class="lc-header">
       <div class="lc-row1">

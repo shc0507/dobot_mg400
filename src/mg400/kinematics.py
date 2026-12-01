@@ -38,11 +38,11 @@ class ArmError(NamedTuple):
     j3_scale: float = 0.0
 
 
-# From `scripts/arm_calibrate.py fit`: views with J2 -16 to 15 degrees and J3 -16 to 24
-# degrees. The views do not separate a short rear arm from a J2 angle scale. Cup touches
-# at heights of 10 to 127 mm (J2 40 to 82 degrees) agree with the values for a height
-# difference at 1 place within 0.3 mm, but they fit a smaller J3 zero (0.3 degrees).
-ERROR = ArmError(j3_zero_deg=0.79, rear_arm_mm=-2.70)
+# From contacts of the cup: touches on parts of a known height (J2 37 to 83 degrees, J3 46
+# to 102 degrees), and seal scans of table holes and of pockets 127 mm above them. A short
+# rear arm gives the same heights, but it puts the pockets 1.4 mm away from the holes.
+# The views of `scripts/arm_calibrate.py fit` agree within 0.2 degrees and 0.5%.
+ERROR = ArmError(j3_zero_deg=0.37, j2_scale=-0.0115)
 
 
 def plane_from_joints(j2_deg, j3_deg, error=None):

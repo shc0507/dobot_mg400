@@ -220,7 +220,7 @@ def main():
     commands.add_parser("run").add_argument("out")
     fit_parser = commands.add_parser("fit")
     fit_parser.add_argument("frames")
-    fit_parser.add_argument("--terms", default="j3_zero_deg,rear_arm_mm")
+    fit_parser.add_argument("--terms", default="j3_zero_deg,j2_scale")
     arguments = parser.parse_args()
     if arguments.command == "run":
         collect(arguments.out)

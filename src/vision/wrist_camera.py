@@ -13,9 +13,15 @@ Each board corner is a free 3D point, so the paper does not need to be flat. Its
 size gives the real scale. The fit takes the reported z steps as true. Each pose gets a
 small position correction for the arm accuracy.
 
-The reported radial moves of the arm do not agree exactly with the board. The fit gives
-them 1 scale factor about the mean radius of the poses. The mapping functions do not use
-that factor: a scale about the base axis is 5 mm wrong away from those poses.
+The camera does not tilt between the poses. Thus the board does not give the principal
+point: a different point changes the fitted tilt of the board and not the pixel error. With
+a wrong point, the place of a surface in the picture moves with the distance of the surface.
+`fit` can hold the principal point at a known value.
+
+The fit uses the real places of the flange, from `mg400.kinematics`. The radial moves that
+remain different from the board get 1 scale factor about the mean radius of the poses. The
+mapping functions do not use that factor: a scale about the base axis is 5 mm wrong away
+from those poses.
 
 The board fit does not see the tool, so it cannot give the place of the cup against the
 camera. `fit_touch` gives that from picks: the flange places where the cup sealed on a
@@ -49,6 +55,7 @@ PIXEL_SIGMA = 0.5
 POSE_SIGMA_MM = 0.2
 SQUARE_SIGMA_MM = 0.05
 OUTLIER_PX = 2.5
+CENTRE_SIGMA_PX = 0.01  # holds a given principal point
 MAX_RMS_PX = 1.0
 # Without a touch fit: the arm moves as it reports and the cup is on the flange axis.
 NO_ARM = {"radial_scale": 1.0, "radial_drift": 0.0, "radius_mm": 0.0}
@@ -159,13 +166,17 @@ def _matrix(values):
     return np.array([[values[0], 0, values[2]], [0, values[1], values[3]], [0, 0, 1.0]])
 
 
-def fit(records, square_mm=SQUARE_MM):
+def fit(records, square_mm=SQUARE_MM, principal_point=None):
     """Fit the lens, the mount and the arm radial scale.
 
     records: [{"pose": [x, y, z, r], "board": {corner ID: [u, v]}}]. Discard the frame that
     follows an enable without a move: the arm is not at its reported position then.
+
+    The camera does not tilt between the poses, so the board does not give the principal
+    point: a different point changes the fitted tilt of the board and not the pixel error.
+    principal_point (u, v) holds it at a known value.
     """
-    flange = np.array([record["pose"][:3] for record in records], float)
+    flange = _real(np.array([record["pose"] for record in records], float))
     j1 = np.arctan2(flange[:, 1], flange[:, 0])
     rows = [
         (pose, int(corner), pixel)
@@ -228,10 +239,13 @@ def fit(records, square_mm=SQUARE_MM):
                 ((project(matrix, distortion, rotation, linked) - pixels) / PIXEL_SIGMA).ravel(),
                 (moved / POSE_SIGMA_MM).ravel(),
                 (spacing - square_mm) / SQUARE_SIGMA_MM,
+                [] if principal_point is None else (x[2:4] - principal_point) / CENTRE_SIGMA_PX,
             ]
         )
 
     x = np.concatenate([nominal, np.zeros(8), mount, np.zeros(3 * len(records)), [1.0]])
+    if principal_point is not None:
+        x[2:4] = principal_point
     for _ in range(2):  # the second pass runs without the outliers of the first pass
         x, residual = _minimize(error, x)
         errors = np.linalg.norm(residual[: 2 * len(pixels)].reshape(-1, 2), axis=1) * PIXEL_SIGMA

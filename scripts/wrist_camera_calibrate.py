@@ -134,8 +134,8 @@ def collect(square_mm):
     return records
 
 
-def fit(records, square_mm, out):
-    result = wrist_camera.fit(records, square_mm)
+def fit(records, square_mm, out, principal_point=None):
+    result = wrist_camera.fit(records, square_mm, principal_point)
     print(json.dumps({key: result[key] for key in ("rms_px", "max_px", "arm_radial_scale")}))
     if result["rms_px"] > wrist_camera.MAX_RMS_PX:
         raise RuntimeError("The fit error is above the limit. The calibration is not stored")
@@ -193,6 +193,11 @@ def main():
             help="measured long side of the printed pattern, 264 at 100%%",
         )
         command.add_argument("--out", type=Path, default=wrist_camera.CONFIG)
+        command.add_argument(
+            "--principal-point",
+            type=lambda text: tuple(float(value) for value in text.split(",")),
+            help="U,V in pixels: hold the principal point at this place",
+        )
     command = commands.add_parser("touch")
     command.add_argument("data", type=Path)
     command.add_argument("--out", type=Path, default=wrist_camera.CONFIG)
@@ -210,7 +215,7 @@ def main():
         RUN_DATA.write_text(json.dumps(records))
     else:
         records = json.loads(arguments.data.read_text())
-    fit(records, square_mm, arguments.out)
+    fit(records, square_mm, arguments.out, arguments.principal_point)
 
 
 if __name__ == "__main__":

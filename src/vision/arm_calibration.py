@@ -15,7 +15,9 @@ T is `mg400.kinematics.true_pose` of the reported pose. The fit gives the ArmErr
 grid, the camera place o and a small turn of R_cl. The lens stays as stored.
 
 Not in the result: a constant error of the reach (o hides it), the J1 zero, and the place
-of the cup. The height error comes from the lens height above the table only.
+of the cup. The height error comes from the lens height above the table only. The views do
+not separate j3_zero_deg from the principal point of the lens: an error of 1 pixel changes
+j3_zero_deg by 0.05 degrees.
 """
 
 import math

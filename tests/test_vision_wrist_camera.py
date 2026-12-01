@@ -32,8 +32,11 @@ def load_script():
     return module
 
 
-def simulated_records(scale, offset, yaw_deg):
-    """Frames of a flat 24 mm board from a camera on the wrist link, with 0.2 px noise."""
+def simulated_records(scale, offset, yaw_deg, error=None):
+    """Frames of a flat 24 mm board from a camera on the wrist link, with 0.2 px noise.
+
+    With an error, the real arm has this ArmError and no radial scale.
+    """
     rng = np.random.default_rng(3)
     matrix = np.array([[1235.0, 0, 1900], [0, 1232.0, 1140], [0, 0, 1]])
     distortion = np.array([0.22, 2.2, -0.0007, -0.0004, 0.03, 0.28, 2.1, 0.17])
@@ -54,6 +57,8 @@ def simulated_records(scale, offset, yaw_deg):
             for dy in ys:
                 reported = np.array([-39.0 + dx, -236.0 + dy, 163.8 + dz])
                 real = reported * [scale, scale, 1.0]
+                if error is not None:
+                    real = np.array(kinematics.true_pose(reported, error))
                 j1 = np.arctan2(reported[1], reported[0])
                 points = np.array(list(corners.values()))
                 linked = wrist_camera.link_points(points, real, np.full(len(points), j1), offset)
@@ -82,6 +87,20 @@ def test_fit_recovers_the_lens_the_mount_and_the_arm_scale():
     expected = [-42.0 - (1 - 0.9877) * radius, 43.0]
     assert result["mount"]["offset_xy_mm"] == pytest.approx(expected, abs=1.5)
     assert len(result["distortion"]) == 8 and result["poses"] == 18
+
+
+def test_fit_holds_a_given_principal_point_and_uses_the_real_flange_places(monkeypatch):
+    error = kinematics.ArmError(j3_zero_deg=0.6, j2_scale=-0.012)
+    records = simulated_records(1.0, (-42.0, 43.0), 179.6, error)
+    monkeypatch.setattr(kinematics, "ERROR", error)
+
+    result = wrist_camera.fit(records, principal_point=(1900.0, 1140.0))
+
+    matrix = np.array(result["camera_matrix"])
+    assert matrix[:2, 2] == pytest.approx([1900.0, 1140.0], abs=0.05)
+    assert result["rms_px"] < 0.5
+    # The fit knows the arm error, so no radial scale is left.
+    assert result["arm_radial_scale"] == pytest.approx(1.0, abs=0.002)
 
 
 def test_fit_refuses_too_few_poses():
@@ -405,7 +424,7 @@ def test_a_new_fit_keeps_the_stored_camera_height(tmp_path, monkeypatch, capsys)
     stored = wrist_camera.load(out)
     result = {**json.loads(out.read_text()), "rms_px": 0.4}
     del result["mount"]["camera_above_tip_mm"]
-    monkeypatch.setattr(script.wrist_camera, "fit", lambda records, square_mm: result)
+    monkeypatch.setattr(script.wrist_camera, "fit", lambda records, square_mm, point: result)
     script.fit([], 24.0, out)
     assert wrist_camera.load(out)["mount"]["camera_above_tip_mm"] == pytest.approx(
         stored["mount"]["camera_above_tip_mm"]

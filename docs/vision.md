@@ -543,7 +543,7 @@ cross_check_slots(location, *, taught_stations, chips,
 
 - 相机矩阵和 OpenCV 有理模型的 8 个畸变系数。
 - 安装位置：相机在腕部连杆坐标系中的位置，即相对工具轴的 x 和 y，以及连杆坐标系到相机坐标系的旋转。校准不给出相机相对法兰的高度。
-- `arm_radial_scale` 和 `calibration_radius_mm`：标定板运行给机械臂报告的径向移动定出的比例系数，以及该系数所围绕的半径。该系数只在运行位姿附近有效，即 X -79 到 41、Y -316 到 -236。映射函数不使用它。
+- `arm_radial_scale` 和 `calibration_radius_mm`：标定板运行使用法兰的真实位置，取自 `src/mg400/kinematics.py` 的 `ERROR`。径向移动与标定板仍有差别时，运行给它定出比例系数，以及该系数所围绕的半径。该系数只在运行位姿附近有效，即 X -79 到 41、Y -316 到 -236。映射函数不使用它。
 - `camera_above_tip_mm`：镜头高出吸盘尖端的距离。
 - `arm`：在观察位姿和接触点之间，机械臂沿伸展方向报告的移动比真实移动长。映射在连杆坐标系中把法兰到目标点的向量的伸展分量乘以 `radial_scale`，再加上 `radial_drift` 乘以观察位姿的法兰半径与 `radius_mm` 之差。机械臂的横向移动是准确的。这些项是 `src/mg400/kinematics.py` 的 `ERROR` 没有包含的那部分机械臂误差。
 - `tool`：`offset_xy_mm` 是吸盘中心相对法兰轴的位置，在法兰坐标系中表示。
@@ -563,13 +563,14 @@ cross_check_slots(location, *, taught_stations, chips,
 3. 把打印件固定在硬底板上，放到托盘台上。运行期间不得移动标定板，也不得移动位移台。
 4. 把机械臂停在 X -39、Y -236、Z 163.8，偏差在 5 mm 内。标定板必须在相机下方 160 到 190 mm 处。脚本检查这 2 个条件，有一个不满足就拒绝启动。
 5. 确认机械臂周围没有障碍物。机械臂从起始位姿出发，X 方向移动 -40 到 80 mm，Y 方向移动 0 到 -80 mm，Z 方向移动 0 到 -38 mm，速度为 15。
-6. 运行 `uv run python scripts/wrist_camera_calibrate.py run --board-mm 264`，填入测得的长度。看住机械臂。`sudo labctl robot stop` 使它停止。
+6. 运行 `uv run python scripts/wrist_camera_calibrate.py run --board-mm 264 --principal-point 1907.08,1151.67`，填入测得的长度。看住机械臂。`sudo labctl robot stop` 使它停止。
 7. 提交新的 `config/cameras/wrist.json`。
 
 脚本用会话 `wrist-calibration` 取得机器人的控制权。它记录 50 个位姿，把机械臂移回起始位姿，再释放机器人。
 拟合误差不超过 1 像素时，脚本才保存结果。
 脚本把记录的位姿和标定板角点写入 `work/wrist-camera/run.json`。
-如果不移动机械臂而重新拟合，运行 `uv run python scripts/wrist_camera_calibrate.py fit work/wrist-camera/run.json --board-mm 264`。
+如果不移动机械臂而重新拟合，运行 `uv run python scripts/wrist_camera_calibrate.py fit work/wrist-camera/run.json --board-mm 264 --principal-point 1907.08,1151.67`。
+`--principal-point` 把镜头的主点固定在给定的像素上。标定板不能确定主点。
 
 ### 用接触拟合吸盘偏移和机械臂比例
 
@@ -596,6 +597,7 @@ cross_check_slots(location, *, taught_stations, chips,
 
 - 标定板的点位于图像中部。图像左边缘和机械臂入镜的区域没有点。
 - 每个标定板角点都是自由点，因此标定板不必平整。测得的长度确定比例。
+- 标定板运行中相机不倾斜，因此标定板不能确定主点。已保存的主点来自吸盘的密封扫描：从 1 个位姿看，高度相差 127 mm 的 2 个表面上的孔，映射的误差相同。主点偏 1 像素，镜头到表面的距离每 100 mm，`surface_points()` 的结果偏 0.08 mm。
 - 拟合把机械臂的 Z 步长当作真实距离。
 - 机械臂的各项只在接触拟合的观察和接触附近有效：观察位姿 X -79 到 41、Y -316 到 -236、Z 126 到 164，接触在 Z 23 附近。在该范围内，`surface_points()` 的结果与吸盘密封的位置相差不超过 0.5 mm。
 - 在位移台台面上，镜头高出表面 200 mm 或更多时，结果的偏差在 0.5 mm 内。
@@ -607,25 +609,33 @@ cross_check_slots(location, *, taught_stations, chips,
 
 控制器用关节角计算法兰位姿。它的模型中，大臂（J2 带动的连杆）长 174.208 mm，小臂（J3 带动的连杆）长 175.070 mm。真实机械臂与该模型不同。`src/mg400/kinematics.py` 把差值保存为 `ERROR`：
 
-- `j3_zero_deg`：0.79 度。真实的 J3 角等于报告的角加上该值。
-- `rear_arm_mm`：-2.70 mm。真实的大臂比模型短。
+- `j3_zero_deg`：0.37 度。真实的 J3 角等于报告的角加上该值。
+- `j2_scale`：-0.0115。真实的 J2 角等于报告的角乘以 0.9885。
 
 `true_pose()` 给出报告位姿下法兰的真实位置。`reported_pose()` 给出到达某个真实位置要下发的位姿。
 腕部相机的映射使用这两个函数。相机位于法兰的真实位置，`surface_points()` 和 `locate()` 返回要下发的位姿。
 机器人服务、`labctl robot move`、已保存的位置和配方使用报告坐标，不带修正。
 
-### 用台面孔测量机械臂误差
+已保存的值来自吸盘的接触测量，不来自相机：
 
-腕部相机拍摄光学平台的螺纹孔。孔距 25.4 mm 是长度基准。运行不接触任何表面，也不用标定板。
+- 吸盘接触已量过高度的零件，零件高出台面 10 到 127 mm。这些接触给出高度误差。
+- 密封扫描给出伸展误差。吸盘先找出 4 个台面孔的中心，再找出 1 个零件上 4 个凹孔的中心。该零件立在这些孔上，凹孔高出孔 127 mm。把零件转 180 度后再扫描 1 次，可以消除零件的倾斜。
+
+接触测量的工具不在仓库中。
+
+### 用台面孔检查机械臂误差
+
+腕部相机拍摄光学平台的螺纹孔。孔距 25.4 mm 是长度基准。运行不接触任何表面，也不用标定板。它在相机的观察位姿上检查已保存的值。
 
 1. 确认托盘台在平时的位置。拿走托盘上高于 20 mm 的物品。
 2. 把机械臂停在 X -39、Y -236、Z 163.8，偏差在 5 mm 内。起始位姿不同时，脚本拒绝启动。相机看到的台面孔少于 10 个时，脚本也拒绝启动。
 3. 确认托盘上方没有障碍物。机械臂按扇形移动到 75 个位姿，速度为 10。扇形的 J1 为 -99、-91 和 -83 度，伸展 236 到 316 mm，法兰 Z 从 163.8 降到 50。Z 为 50 时，吸盘尖端高出托盘台面 28 mm。
 4. 运行 `uv run python scripts/arm_calibrate.py run work/arm-calibration/run`。看住机械臂或相机画面。`sudo labctl robot stop` 使它停止。
 5. 运行 `uv run python scripts/arm_calibrate.py fit work/arm-calibration/run/frames.json`。
-6. 把输出的 `ERROR` 行写入 `src/mg400/kinematics.py`。
-7. 用接触数据重新拟合腕部相机：`uv run python scripts/wrist_camera_calibrate.py touch work/wrist-camera/touch.json`。
-8. 在同一次修改中提交 `src/mg400/kinematics.py` 和 `config/cameras/wrist.json`。
+6. 把输出的 `ERROR` 行与已保存的 `ERROR` 比较。画面给出的值与已保存的值一致：`j3_zero_deg` 相差在 0.2 度内，`j2_scale` 相差在 0.5% 内。
+
+不要保存画面给出的值。这些画面不能区分 `j3_zero_deg` 和腕部相机的主点，也不能区分 J2 角度比例误差和大臂偏短。
+改动 `ERROR` 后，重新拟合腕部相机：先做标定板拟合，再做接触拟合。在同一次修改中提交 `src/mg400/kinematics.py` 和 `config/cameras/wrist.json`。
 
 脚本用会话 `arm-calibration` 取得机器人的控制权。每次移动都经过 `labctl robot move` 的碰撞检查。
 脚本把每个位姿的 1 张画面和 `frames.json` 写入输出目录。然后它把机械臂移回起始位姿，再释放机器人。
@@ -637,21 +647,23 @@ cross_check_slots(location, *, taught_stations, chips,
 - `left_out`：去掉 1 个 J1 方向的画面后，每一项的最小值和最大值。
 - `before` 和 `after`：孔的像素误差，以及各画面要求的相机偏移，分为沿伸展方向、横向和高度。`before` 不带拟合出的误差，`after` 带该误差。
 
-`--terms` 选择要拟合的项。默认值是 `j3_zero_deg,rear_arm_mm`。其他项是 `j2_zero_deg`、`forearm_mm`、`j2_scale` 和 `j3_scale`。
-一项的值大于其 `sigma` 的 3 倍，并且 `left_out` 的两个值同号时，才保存该项。
+`--terms` 选择要拟合的项。默认值是 `j3_zero_deg,j2_scale`。其他项是 `j2_zero_deg`、`rear_arm_mm`、`forearm_mm` 和 `j3_scale`。
+一项的值大于其 `sigma` 的 3 倍，并且 `left_out` 的两个值同号时，画面才能确定该项。
 拟合结果不随已保存的 `ERROR` 改变：它用拟合出的误差重新匹配孔。
 
 ### 机械臂误差的限制
 
-- 画面覆盖的 J2 为 -16 到 15 度，J3 为 -16 到 24 度。已保存的值来自这些画面。
-- 在同 1 个位置上，吸盘接触测量与已保存的值在高度差上一致。接触测量覆盖高出台面 10 到 127 mm 的高度，J2 为 40 到 82 度。加上修正后，高度差的偏差在 0.3 mm 内。不加修正时，高度差偏大 2%。
-- 吸盘接触测量拟合出的 J3 零位误差为 0.3 度，小于已保存的值。加上修正后，台面的真实高度在伸展 305 mm 和伸展 354 mm 之间相差 0.6 mm。不得用真实位置比较不同伸展上的接触高度。
-- 这些画面不能区分大臂偏短和 J2 角度比例误差。在台面附近，这 2 种原因给出的误差不同。
-- 这些画面不能确定 `j2_zero_deg` 和 `forearm_mm`。去掉 1 个 J1 方向后，它们的值会变。
+- 接触测量覆盖的 J2 为 37 到 83 度，J3 为 46 到 102 度，伸展为 245 到 358 mm。在这个范围内，加上修正后，同 1 个位置上的高度差偏差在 0.4 mm 内，高度最多高出台面 127 mm。不加修正时，高度差偏大 2%。
+- 加上修正后，高出台面 127 mm 的点与它正下方台面上的点相比，伸展的偏差在 0.4 mm 内。
+- 加上修正后，台面的真实高度在伸展 305 mm 和伸展 354 mm 之间相差 0.3 mm。不得用真实位置比较不同伸展上的接触高度。
+- 腕部相机的观察位姿没有接触测量，那里的 J2 为 -16 到 43 度，J3 为 -16 到 67 度。在这些位姿上，画面与已保存的值一致，相差在 0.2 度和 0.5% 内。
+- 这些画面不能区分 `j3_zero_deg` 和腕部相机的主点。主点偏 1 像素，`j3_zero_deg` 改变 0.05 度。
+- 高度不能区分 J2 角度比例误差和大臂偏短。密封扫描可以区分：大臂取 -2.9 mm 时高度相同，但高出台面 127 mm 的点会向外偏 1.4 mm。
+- 接触测量不能确定 `j2_zero_deg`、`forearm_mm` 和 `j3_scale`。
 - 该误差不含伸展和高度的常数部分。真实位置只用于 2 个位姿之差，例如观察位姿和接触位姿。不要把它当作绝对高度。
 - J1 和工具旋转不带修正。
 - 机械臂够不到的位置，取伸直并指向该位置时的误差。
-- 改动 `ERROR` 后，腕部相机的接触拟合失效。重新拟合。
+- 改动 `ERROR` 后，腕部相机的标定板拟合和接触拟合失效。重新拟合。
 
 ## 停止与退出
 

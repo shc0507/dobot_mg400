@@ -60,7 +60,7 @@ Mutations return `202` and a `command_id` after admission. Poll `/api/state` and
 Admission does not prove completion. Only 1 run or recovery session can be active.
 The complete recipe and its required zone services are validated before device leases are acquired.
 
-The contract route `POST /api/command` accepts `hold` and `abort` with an empty object. `hold` holds the active run and cancels recovery. `abort` aborts the active run. `/api/stop` accepts `wait_s` from 0 to 15 and returns `confirmed`, `unconfirmed`, or `pending`. For the console and dashboard routes, see the [Lab Console](dashboard.en.md).
+The contract route `POST /api/command` accepts `hold` and `abort` with an empty object. `hold` holds the active run and cancels recovery. `abort` aborts the active run. `/api/stop` accepts `wait_s` from 0 to 15 and returns `confirmed`, `unconfirmed`, or `pending`. For the console and dashboard routes, see the [AI Chemistry Console](dashboard.en.md).
 
 Live resumption uses the manual-completion and drain checks described below. It advances to the next step without replaying the failed step.
 Recovery of an ended run is separate. Its first request creates fresh client identities and holds the required leases during manual checks.
@@ -310,7 +310,7 @@ All station commands, and the station, tray, pick, and crucible steps below, nee
 
 `robot.move` uses `tool.toml` to convert the flange target to a fingertip pose. If the fingertip pose is outside the bounds, the step refuses and sends no motion. The robot service also checks joint limits and inverse kinematics. A rehearsal robot uses its own synthetic tool file with the offset `[0, 0, 146]`.
 
-An operator first positions the robot in the Motion workspace of the Lab Console. The console, or another controller, must retain control while teaching. Teaching requires fresh measured feedback, an idle robot, no lock, and no unconfirmed stop. The teaching command reads discovery and state only. It never acquires or releases a lease, changes controller tools, or sends motion.
+An operator first positions the robot in the Motion workspace of the AI Chemistry Console. The console, or another controller, must retain control while teaching. Teaching requires fresh measured feedback, an idle robot, no lock, and no unconfirmed stop. The teaching command reads discovery and state only. It never acquires or releases a lease, changes controller tools, or sends motion.
 
 ```sh
 labctl station save tray-pick --approach 20 --zone tray

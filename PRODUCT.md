@@ -2,75 +2,108 @@
 
 <!-- impeccable:product-schema 1 -->
 
-## Platform
+## Platform and users
 
-web
+Web. **AI Chemistry Console** is the lab's shared operator interface.
 
-## Users
+The lab owner and lab members operate and test equipment, usually from a laptop beside the bench. Remote monitoring uses the lab VPN. Laptop use is the primary layout target.
 
-- **Primary:** the lab owner and the lab members. They operate the devices by hand and test them, usually from a laptop next to the devices.
-- **Long-term:** the same people monitor runs, cameras and the furnace remotely over the VPN. Remote monitoring is a goal, not the current main use.
-- The users know the lab and its devices. Some lab members know the devices less well than the owner.
+## Purpose and boundaries
 
-## Product Purpose
+The system supports chip handling, positioning, heating, imaging, and records. Olares hosts the Console and device services.
+Humans supervise equipment tests at the current stage. The broader goal combines chip transfer, crucible insertion, heating under gas, and microscope imaging into coordinated experiments.
 
-WuLab is a lab automation stack on one host (Olares). The **WuLab Console** is the only operator web page. It controls and shows the Dobot MG400 arm and suction cup, the 3-axis stage, camera1 to camera4, the thermal camera, the furnace and gas, and the microscope (Toupcam).
+| Component | Responsibility |
+| --- | --- |
+| Console | Provide hardware access, native checks, reusable operations, dashboard controls, Agent Connect, and records. Reviewed code defines operation behavior. |
+| Agent operator | Interpret the human's request, select supported actions, supply parameters, and interpret results. It runs as a separate application on a PC or Olares. |
+| Human | Define the experiment, prepare the physical setup, calibrate equipment, grant control, supervise physical work, and assess results. |
 
-- **Current stage:** a test bench. The owner brings each device up and tests it freely.
-- **Next stage:** automated experiments. The robot moves a chip from a tray into the crucible, the stage carries the crucible into the furnace, the furnace heats it under gas, and the microscope images the chip through the furnace window. Each run records its steps, chip identities, samples and artifacts.
-- **Success:** an operator can see the state of every device at once, take control of 1 device, operate it, and stop all motion at any time without doubt about the result.
+The Console's tools use defined execution rules. Calibration profiles, operating settings, and live limits remain configurable. Vision models can extract observations.
+The separate agent can combine deterministic code, a language model, and human choices. Its model provider and planning method are not part of the Console interface.
+The local Agent Portal is one client implementation, even though its source shares this repository.
 
-## Positioning
+The current portal executes 1 catalog action per instruction, including an existing composite action, and follows its command status.
+General multi-step planning and generic physical outcome verification remain future work in the portal. Native recipes exist, but Agent Connect does not dispatch recipes.
 
-- One console for all lab devices, built on 1 shared service contract (`api/describe`, leases, events). It is not a set of separate vendor panels.
-- Control is explicit and per device: 1 controller per device through a lease, and the console never takes a lease from another holder.
-- Stops need no control and are never blocked. The console reports each stop target result separately and never infers that all motion stopped.
-- Each chip has a passport that shows only the records saved for that exact chip.
+## Operator surface
 
-## Operating Context
+| Workspace | Current purpose |
+| --- | --- |
+| Overview | Device state, current run, events, and separate heat and gas Stop controls. |
+| Motion | Dobot MG400 arm, vacuum suction, bench cameras, keyboard jog, and encoder stage controls. |
+| Cameras | Bench camera, thermal camera, and Toupcam previews. |
+| Furnace | Furnace and gas operation, microscope operation, recordings, and human calibration. |
+| Sample Transfer | Encoder stage moves and saved positions. It implements neither chip recognition nor robot transfer. |
+| Twin | A read-only 3D bench view. Encoder rotations have no calibrated mapping to its stage geometry. |
+| Agent Connect | Invitations, connected agents, operator control, and test views. |
+| Optional | Position Finder (legacy), disabled by default. Its image measurements do not drive Motion or Sample Transfer. |
 
-- Access is over the VPN at `http://100.64.0.1:8080/` (the console is at `/lab/`). The VPN is the access boundary. The console checks no token.
-- The physical emergency stop must stay within reach during hardware operation. A web button is not a safety interlock.
-- Workspaces: **Overview** (run, events, safety), **Motion** (robot arm, cameras, stage, keyboard jog), **Cameras** (6 views), **Furnace + microscope**.
-- Demo mode runs the console offline with simulated devices.
-- Shell agents on Olares operate devices with `labctl` device groups through the console ([agent CLI](docs/agent-cli.en.md)). The services keep their protections.
-- Other pages: the chip passport (`/chip`). Instrument services also have their own panels.
+The chip passport at `/chip` shows saved records for the exact chip identifier. Historical records do not establish a chip's current location.
+Some instrument services provide separate panels. Demo mode uses simulated devices. Simulation results must remain distinct from physical readings.
 
-## Capabilities and Constraints
+English is the primary UI language. English and Chinese use the same layout and existing fonts or system fallbacks. The browser retains the selected language.
+Use short labels and omit descriptions that the layout makes unnecessary. Keep Stop controls and device state visible.
 
-- **Language:** every UI string is in English and 中文. The browser keeps the selected language. Both languages must fit the same layout.
-- **Screen:** laptop is the real-use screen. The Motion workspace stacks at phone width, but phones and tablets are not a target.
-- **Test stage rules:** keep changes minimal. Do not add settings, tokens, access checks, task cards or review processes. Use fixed defaults in code.
-- **Protections to keep:**
-  - Stop and STOP ALL work at any time, need no control and are never blocked.
-  - 1 controller per device at a time, through the lease.
-  - Furnace: the maximum temperature and ramp caps, heat off and gas off.
-  - Robot: the speed cap, and no move while the controller reports an alarm.
-  - Microscope: the focus limits, and full turret switches only at the clearance position.
-  - Stage: soft limits, when they are configured.
-- **Outcomes:** a command is sent 1 time. An unknown outcome shows as unknown and is not retried. Status older than 3 seconds shows as stale.
-- **Implementation:** server-rendered Flask pages with plain JavaScript and CSS (`src/orchestrator/web/`). Workspace CSS is prefixed `#ws-<id>` and uses the shell classes and colors from `shell.css`. See `docs/agents/console-design/CONTRACT.md`.
-- **Not built yet:** console controls to hold, abort or recover a run.
-- **Terminology:** use the terms in `GLOSSARY.md` (for example chip, not wafer; lease; station; clearance position).
+## Access and control
 
-## Brand Commitments
+- LarePass VPN provides access to Olares at `100.64.0.1`. The main Console opens at `http://100.64.0.1:8080/lab/`.
+- Agent Connect development uses the test Console on `8082`. Its operator grant covers that Console, not the whole lab. Mark coordinates access to shared equipment.
+- Console management trusts access through the lab network. It requires no owner sign-in, password, owner code, or SSH tunnel.
+- A valid short, single-use invitation grants agent connection access. The connection starts as an observer session. Normal commands require an explicit operator grant.
+- Only 1 agent operator holds a Console grant at a time. Per-device leases still permit only 1 controller for each device. The Console does not take another client's lease.
+- Connection, reconnection, profile selection, and an operator grant start no equipment. Supported catalog actions define agent access to Console functions.
+- Agent Connect uses HTTP and WebSocket interfaces. Shell agents on Olares also have the separate [`labctl` device interface](docs/agent-cli.en.md).
 
-- Name: **WuLab Console** (`console.name`). The header shows a line-drawn robot-arm mark and the deployed commit.
-- UI copy: avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
-- English copy follows Simplified Technical English. Chinese copy follows 简明中文.
-- Safety labels stay literal and visible, for example **STOP ALL MOTION**, **Stop heat and gas** and **Stop all gas**.
+## Operating rules
 
-## Evidence on Hand
+| Area | Current rule |
+| --- | --- |
+| Stop | Stop uses an independent path and requires no operator grant or device lease. Report each target's result separately. |
+| STOP ALL MOTION | Direct targets are the robot, stage, and microscope. Heat and gas have separate Stop controls. The dashboard also holds an active run and cancels recovery. Native run-hold behavior can stop outputs acquired by that run. |
+| Robot | Preserve the speed cap. Refuse movement while the robot reports an alarm. The robot service does not check obstacles. `labctl robot move` uses the separate collision check. |
+| Stage | The active stage measures shaft rotations: X is Top, Y is Bottom, and Insert carries the crucible. Preserve configured soft limits. Absolute motion requires calibration, valid bounds, and fresh healthy encoder feedback. |
+| Furnace | Preserve temperature and ramp caps, fixed gas channels, and explicit heat and gas Stop. Command completion can precede thermal sequence completion. |
+| Agent control loss | Revoke the grant, cancel further agent work, release its device leases, and show a warning. Preserve native device recovery. Do not add automatic furnace shutdown or change cooling or gas policy. |
 
-- Console design: `DESIGN.md` and the shipped pages in `src/orchestrator/web/static/console/`.
-- Operator docs: `docs/dashboard.en.md` (console and passport), `docs/orchestrator.en.md` (recipes and runs).
-- Recipes: `recipes/tray-transfer.toml`, `recipes/example-rehearsal.toml`.
-- Real experiment results, images or chip records for display are not in the repository. Do not invent them.
+Microscope objective selection permits any lens in any order at the current focus height, without prior autofocus. Selection aligns recorded X and starts no autofocus.
+The operator must establish physical clearance. Image sharpness does not measure clearance. The current Console requires no user-set focus zero.
+Separate autofocus remains available. The optional 5x, 10x, 20x, 50x sequence advances only after verified autofocus.
 
-## Product Principles
+A human records each lens's X alignment and 1 separate focused 5x initial image. Both motors remain released during calibration.
+Only the initial 5x Y reference guides coarse positioning. Fine focus uses microscope-image sharpness.
 
-1. **Safety reads first.** Stop controls and device state are always visible and never depend on control or a lease.
-2. **Show the truth, including uncertainty.** Show pending, unconfirmed, stale and unknown as they are. Never imply success that a service did not confirm.
-3. **Explicit control.** The operator always sees which devices this page controls, and takes control on purpose.
-4. **Minimal at the test stage.** Prefer fixed defaults and few controls over settings and process.
-5. **Ready for remote use.** The state of a device must be clear without a view of the bench, so that remote monitoring works later.
+Agents can select saved profiles and change supported per-lens search ranges and manual/rough travel limits. Agents cannot create, capture, edit, upload, or delete turret calibration.
+Search range and cumulative movement budget are separate values. These relative pulse bounds are not physical end stops.
+
+The physical emergency stop must stay within reach during hardware operation. A web button is not a safety interlock.
+
+## State and evidence
+
+The machine-readable digital twin reports device state, samples, and active work with units, timestamps, faults, and availability. It is separate from the visual Twin workspace.
+Reported state does not prove a physical outcome or path clearance. Sample claims distinguish observed, reported, inferred, and unknown evidence.
+
+Show pending, unconfirmed, stale, and unknown results explicitly. Console service cards become stale 3 seconds after their last read.
+Do not automatically repeat a physical command after an unknown result. Query its original request identity where the interface supports it.
+
+Command acceptance, command completion, and experiment completion are separate facts. Missing gas readings remain unknown.
+Show only actual records and artifacts. Do not invent experiment results or chip history.
+
+## Development model
+
+Console development improves drivers, diagnostics, native operations, and interfaces. Agent development improves action selection, reasoning, and use of evidence.
+Each side develops and releases independently. Contract compatibility connects the two development cycles.
+
+The repository has CI checks and deployment tools. Successful CI does not trigger automatic deployment. Separate automated delivery pipelines remain a design direction.
+
+Before operation, the human directs the external developer to read project knowledge and the communication contract. The developer adapts and tests the connector.
+The operating agent reads current capabilities and live state. It does not rewrite its connector during an experiment.
+Use simulations and read-only checks for development validation. During supervised portal trials, Mark chooses and sends the first physical commands.
+
+## Related context
+
+- [System design](docs/system-design.en.md): responsibilities, communication, and independent development.
+- [Project knowledge](docs/agent-connect/project-knowledge.md) and [communication contract](docs/agent-connect/communication-contract.md): external agent integration and operating rules.
+- [Console guide](docs/dashboard.en.md), [microscope guide](docs/microscope.en.md), and [Agent Connect](docs/agent-connect.en.md): current interfaces.
+- [DESIGN.md](DESIGN.md) and [console contract](docs/agents/console-design/CONTRACT.md): UI structure and implementation.
+- [GLOSSARY.md](GLOSSARY.md): project terms, including chip rather than wafer.

@@ -125,7 +125,11 @@ def hint(device, code, state=None):
     if device == "robot" and (state.get("alarms") or state.get("stop_unconfirmed")):
         # clear-alarm is Recover: it also clears an unconfirmed stop without an alarm.
         return "labctl robot clear-alarm"
-    if device == "microscope" and state.get("focus_zero_known") is False:
+    if (
+        device == "microscope"
+        and state.get("focus_reference") != "relative_command"
+        and state.get("focus_zero_known") is False
+    ):
         # Never hint `zero`: FOCUS ZERO at an arbitrary height shifts the focus limits.
         return "labctl microscope state"
     return {

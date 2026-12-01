@@ -56,7 +56,7 @@ Command-line options override environment settings. Empty environment values use
 | `MG400_VISION_CALIBRATION_RMS_MM` | None | `1`. Calibration acceptance limit, in mm RMS. Must be greater than 0 and at most 1 |
 | `MG400_VISION_CACHE_DIR` | None | `/var/lib/mg400/vision/yolo`. Used as the Ultralytics `YOLO_CONFIG_DIR` |
 
-The wrist camera has weights of its own: `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`, with a 1280x1280 model input.
+The wrist camera has weights of its own: `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`, with a 1280x1280 model input.
 When a wrist camera is configured and this file is there, startup also loads it, and `detect` uses it for the wrist camera.
 Without the file, `detect` uses the main weights for all cameras. The `weights` field of a `detect` result shows the file that the service used.
 The file is the `vision-wrist-weights` asset. To install it, run `install.py --fetch-assets` (see [External assets](deploy.en.md#external-assets)).
@@ -121,6 +121,7 @@ A read route waits for the running operation and does not make the service busy.
 | `GET api/state` | Model, device, connection, busy state, fault, lease, and latest result summary |
 | `GET api/describe` | Contract version and command parameter descriptions |
 | `GET api/events?since=0` | Service events, also written to the journal |
+| `GET api/results/<job_id>?instance=...` | Result for the specified service process and job, without starting inference |
 
 Read routes need no lease and no request headers.
 Supply `camera` exactly once and no other query parameter on the 3 inference routes.
@@ -169,10 +170,27 @@ A successful command includes full JSON metadata in `last_command.output`.
 Metadata must contain finite JSON values and fit within 256 KiB when encoded as compact ASCII JSON.
 Invalid or oversized metadata fails with 503 and is not published.
 Failed or stopped commands have `output=null`.
-`last_result` holds `camera`, `action`, `count`, and `finished_at` of the latest successful operation.
+`last_result` holds `instance`, `job_id`, `camera`, `action`, `count`, and `finished_at` of the latest successful operation.
 A live service reports `connected=false` until its first successful frame operation.
 Each failed command sets `fault`. The next successful command or read clears it. Only a command failure with 503 sets `connected` to `false`. A failed read returns its error and changes no state.
 While `fault` is set, the calibration skill and the drift check refuse to run. First complete 1 successful read, for example `GET api/detect`.
+
+### Final events and result lookup
+
+`state.instance` identifies the current service process and matches `instance` in events and results. A service restart changes this value. Identify a job by `(instance, job_id)`. For asynchronous commands, `job_id` equals the response `command_id`.
+
+Each accepted job, including inference reads, generates exactly 1 final event after completion and the cancellation decision. Event `result` and `status` both contain `ok`, `failed` or `stopped`. Cancelled jobs publish no successful result. Event fields also include `instance`, `job_id`, `source`, `action`, `camera` and `finished_at`, without images or full detection arrays. `source` is `vision`. `finished_at` records job completion in Unix seconds, and `observed_at` is `null` when capture time is unknown.
+
+Result lookup requires exactly 1 `instance` query parameter and accepts no other query parameters. It requires no lease. Responses are:
+
+| HTTP status | Lookup result |
+| --- | --- |
+| 200 | `available=true`, with `status` equal to `ok`, `failed` or `stopped`. Successful results contain `output`. Failed or stopped results have `output=null`. |
+| 202 | `available=false`, `status=pending`, `reason=pending`. |
+| 404 | `available=false`, `status=unavailable`, `reason=not_found`. |
+| 410 | `available=false`, `status=unavailable`. Expiration or eviction gives `reason=expired_or_evicted`. A process mismatch gives `reason=restarted`. |
+
+The cache retains at most 100 results for at most 600 s each, with at most 8 MiB of compact ASCII JSON records. It retains no images. If a result is missing, lookup never substitutes the latest result from another job. In unavailable responses, `instance` identifies the current process and `requested_instance` preserves the query value.
 
 ## Camera-to-robot calibration
 
@@ -580,7 +598,8 @@ The `run` and `fit` commands keep the stored value. Fit it again after a change 
 - The fit uses the Z steps of the arm as true distances.
 - The arm terms are valid near the looks and the touches of the touch fit: look poses from X -79 to 41 and from Y -316 to -236, at Z 126 to 164, and touches near Z 23. There the result of `surface_points()` is within 0.5 mm of the place where the cup has a seal.
 - On the stage plate, the result is within 0.5 mm from a pose with the lens 200 mm or more above the surface.
-- The wrist camera weights know chips only on the tray plate. On the bare stage plate, `detect` does not find a chip.
+- The wrist camera weights know chips on the tray plate and on the bare stage plate. On a surface that the training did not get, `detect` can miss a chip or find a chip that is not there.
+- `detect` can find a chip in an object that is not on the pick surface, such as a dark gap between cables. Use only the detections on the surface that the arm picks from.
 - The pad of the cup is 4 mm wide. A chip that is narrower than about 4 mm needs the cup within 0.2 mm of the middle of its width, so a pick routine must be able to touch again 0.5 mm to the side.
 
 ## Arm kinematic error
@@ -699,3 +718,53 @@ python scripts/wrist_chip_dataset.py OUT LAYOUT [LAYOUT ...] --shapes SHAPES --s
 - A chip is an object that is at the same place on the tray in 60% of the frames of a layout or more. Use 3 views or more from different sides. The top face of a chip is the area that 80% of the views have in common.
 - The script does not write a frame that has an object which is not a known chip. It also does not write a frame that has a chip in view without an object. It prints the counts and the place of each chip in each layout.
 - An object must be 3 mm or more from the edge of the tray and from the corner tiles. Its color must be different from the grey of the tray.
+
+### New chip layouts with the arm
+
+`scripts/wrist_chip_shuffle.py` moves the chips on the tray to new places with the arm and takes the frames of each layout. No person moves a chip.
+
+```bash
+uv run python scripts/wrist_chip_shuffle.py OUT --layouts N --move K
+```
+
+- Before the run, put the chips flat on the tray plate, not on the corner tiles. Move the arm to the tray look pose: X `-39`, Y `-236`, Z `163.8`, R `-25.2`.
+- For each layout, the script moves `K` chips. Then it takes 16 frames from look poses at the height of the tray look pose. `OUT` gets 1 folder for each layout, `L000`, `L001` and so on, with the frames and `frames.json`. Each folder is 1 `LAYOUT` for `scripts/wrist_chip_dataset.py`. `OUT/shuffle.json` is the record of the picks.
+- The pick point of a chip is `robot_mm` from `labctl vision locate chips 5 TOUCH_Z`. `--chip-mm` sets the chip thickness and defaults to `0.51`.
+- The cup touches the chip with suction off. Then the script sets suction on and reads the line pressure. If there is no full seal, the cup touches the chip again at steps of 0.5 mm across the chip width, to 1.5 mm on each side.
+- The script puts the chip at a random free place on the tray and turns the tool by 60 degrees or less. Before a pick, the script checks the full path against the collision world and the joint ranges. It keeps J4 at 130 degrees or less.
+- `--world` sets the collision world file. The default is the installed `twin-collision` asset. If your account cannot read that file, give a copy.
+- The moves in the last 14 mm above the tray plate use `--no-collision-check`, because `labctl robot move` refuses a move that near to the tray. The owner must monitor the run.
+- The script stops and sends no further move after an alarm, a refused or failed move, a chip that is not found, a chip that moved without a pick, or 2 failed picks in a row. If the cup holds a chip at that time, suction stays on.
+- To stop a run, make a file with the name `STOP` in `OUT`. The run stops before the next chip.
+- `--no-looks` takes no frames from the look poses, for a pick test. `--sim` uses a simulated bench and sends no command to the arm.
+
+### Pasted chips on frames of other surfaces
+
+`scripts/wrist_chip_paste.py` makes labeled frames of a surface that has no labeled frames. It cuts the labeled chips out of tray frames and pastes them onto frames that show no chip. No person marks a chip.
+
+```bash
+python scripts/wrist_chip_paste.py OUT --chips DATASET [DATASET ...] --empty DIR [DIR ...]
+```
+
+- Each `DATASET` is a labeled set of the tray that `scripts/wrist_chip_dataset.py` made. Each `DIR` contains `3840x2160` wrist camera frames that show no chip.
+- `OUT` gets `images/` and `labels/`. Each label is the outline of 1 pasted chip. The script pastes each chip fully in the region that the detector gets.
+- For each frame, the script changes the brightness of the frame and pastes 10 chips or fewer. The place, turn, size and brightness of each chip are random.
+- `--scale MIN MAX` sets the size of a pasted chip against its size on the tray and defaults to `0.55 1.15`. `--bare SHARE` sets the share of frames with no chip and defaults to `0.15`.
+- `--count` sets the number of frames and defaults to `600`. `--prefix` sets the start of each file name. `--seed` makes a run repeatable.
+- Take the frames that show no chip from the look poses of a pick. Keep the lens 170 mm to 270 mm above the surface. A chip that is smaller than 0.6 of its size on the tray looks like a scratch.
+- Pasted frames alone are not sufficient. Weights that get only pasted frames of a bright surface miss many real chips on that surface. Add real frames of the surface to the training set. Measure new weights only on real frames.
+
+### Training of the wrist camera weights
+
+`scripts/wrist_chip_train.py` trains the wrist camera weights further on labeled sets.
+
+```bash
+python scripts/wrist_chip_train.py DATASET OUT --weights WEIGHTS --val PREFIX [PREFIX ...] [--add DATASET ...]
+```
+
+- `DATASET` contains `images/` and `labels/`. `OUT/data` gets each frame as the detector gets it: the centered 4:3 region, stretched to 1280x1280. The labels move with the frame. The script does not keep a label that is not fully in that region.
+- A frame goes to the validation part if its file name starts with a `PREFIX`. The other frames go to the training part. A file name starts with the name of its layout folder, so use the names of layouts as `PREFIX`.
+- `--add` adds more labeled sets, for example pasted frames or frames of a different surface. Each set must have file names of its own. `PREFIX` applies to all sets.
+- The training starts from `WEIGHTS` and keeps the 2 classes Chip and Robotic Arm. `OUT/runs/weights/` gets the new weights. `--epochs` defaults to `60` and `--batch` to `4`. `--prepare-only` writes `OUT/data` and does not train.
+- You must run the script in an environment that has `ultralytics` and a GPU, such as the vision environment.
+- To measure the new weights, run `scripts/vision_eval.py` with `--input-size 1280` on layouts that the training did not get.

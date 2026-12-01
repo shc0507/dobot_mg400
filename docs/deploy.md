@@ -2,7 +2,7 @@
 
 # 主机部署
 
-[项目首页](../README.md) · [安装](#安装与更新) · [配置](#配置文件) · [日常命令](#日常命令) · [连接锁](#面板连接锁) · [迁移](#迁移到新主机)
+[项目首页](../README.ch.md) · [安装](#安装与更新) · [配置](#配置文件) · [日常命令](#日常命令) · [连接锁](#面板连接锁) · [迁移](#迁移到新主机)
 
 本页说明如何在 Linux 主机上安装、更新和运行本项目的服务。
 部署不依赖特定平台。Olares 的网络、代码获取和 USB 排障见 [Olares 配置与维护](olares.md)。
@@ -52,7 +52,42 @@
 | `mg400-orchestrator.service` | `orch` | [配方服务](orchestrator.md#http-服务)，端口 `8772`，控制台控制套接字端口 `8774` | 无 |
 | `mg400-proxy.service` | `proxy` | [单端口代理](olares.md#单端口代理)，端口 `8080` | 无 |
 
-服务手动启动，不开机自启。
+基础安装器不会将这些清单单元设为自动启动。请手动启动。
+单独安装的测试单元可以采用不同策略，包括下方已启用开机启动的紧急网关。
+
+### 主控制台、测试控制台与共享服务
+
+下表说明主部署和文档中的测试部署。维护前，检查已安装的单元。
+
+| 组件 | 单元和入口 | 范围 |
+| --- | --- | --- |
+| 主 Console | `mg400-orchestrator.service`：HTTP `127.0.0.1:8772`，WebSocket `127.0.0.1:8774` | 主检出目录 `/opt/mg400` |
+| 主代理 | `mg400-proxy.service`：VPN 端口 `8080`，`/etc/mg400/Caddyfile` | 转发主面板和摄像头 |
+| 测试 Console | `mg400-twin-test.service`：HTTP `127.0.0.2:8872`，WebSocket `127.0.0.2:8774` | 测试检出目录 `/opt/mg400-twin-test` |
+| 测试代理 | `mg400-twin-proxy.service`：VPN 端口 `8082`，`/etc/mg400/twin-test.Caddyfile` | 转发测试面板、摄像头和紧急备用路径 |
+| 紧急网关 | `mg400-agent-emergency-test.service`：`127.0.0.2:8874` | 独立的固定 Stop 和状态路由 |
+
+两个 Console 共用上方清单中的设备和摄像头服务。共享后端修改可能影响两个面板。
+测试单元不在该清单中。`labctl start all`、`labctl stop all` 和 `labctl status` 不管理或报告它们。
+[紧急网关指南](agent-connect.md#独立-stop-网关)说明开机启动、代理路由、检查和单独重启流程。
+更新测试 Console 不会重启该网关、测试代理或共享设备服务。
+仅当所需测试覆盖配置通过验证时，更新器才可能重启共享摄像头预览。
+
+### 确认实际后端
+
+修改共享服务前，检查单元、覆盖文件、可执行程序、工作目录和 `PYTHONPATH`。例如：
+
+```sh
+systemctl cat mg400-microscope.service
+systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecStart -p WorkingDirectory -p Environment
+```
+
+使用服务的解释器和导入环境检查模块位置，不打开设备。
+候选目录或 Git 版本本身不能确定服务实际加载的源码。
+已安装的 `mark-service-identity.conf` 可以替换 `mark-motion-v2.conf` 中的 `PYTHONPATH`。
+它也可以独立于 `twin-transfer.conf` 中的工作目录选择位移台导入路径。机械臂覆盖文件可以替换 `ExecStart`。
+分别检查每个受影响单元。保持其源码、共用 `labkit` 和接口要求兼容。
+部署前保存生效配置及其引用的文件。恢复时，还原相互匹配的配置和运行目录。
 
 ## 前提条件
 
@@ -138,7 +173,7 @@
 
 安装器不启动、不停止，也不重启服务。
 更新代码前必须停止服务。运行中的服务可能读取新旧混合的文件。
-更新后，启动服务，再重新加载已打开的实验室控制台。
+更新后，启动服务，再重新加载已打开的 AI Chemistry Console。
 不要在 `/opt/mg400` 修改文件。修改的文件可能让 `git switch` 中止更新。
 
 ## 从 Windows 更新控制台测试实例
@@ -147,12 +182,14 @@
 运行前，用 LarePass 开启 VPN。
 电脑必须有 SSH 密钥 `~/.ssh/olares_ed25519`，项目内必须有 `work/olares-known_hosts`。
 
-先运行所改区域的测试。
+先完成[按修改影响范围要求的验证](development.md#开发检查)。
 在项目根目录的 PowerShell 中预览更新：
 
 ```powershell
 .\.venv\Scripts\python.exe deploy/twin.py --check
 ```
+
+此命令预览新更新。远程状态步骤可能恢复之前中断的事务，因此它不属于严格只读操作。
 
 不加 `--check` 时，脚本部署更新：
 
@@ -248,51 +285,59 @@ systemctl restart mg400-twin-test.service
 
 ### 显微镜测试后端
 
-测试转盘校准后端时，复用 `mg400-microscope.service`，保持 1 个设备所有者。
-原控制台和测试控制台共用端口 `8770` 的显微镜 API。
+使用 `mg400-microscope.service`，保持 1 个显微镜设备所有者。
+端口 `8080` 的主控制台和端口 `8082` 的测试控制台共用其端口 `8770` 的 API。
+图像高度后端请使用 `8082` 的显微镜界面。旧版 `8080` 显微镜控件不提供此校准流程。
+
+下方显微镜专用覆盖配置选择 `/opt/mg400-microscope-v2-20261125`，并使用 `/opt/mg400/.venv/bin/python -m microscope`。
+其他覆盖文件可以选择不同的导入路径。更新或恢复前，先[确认实际后端](#确认实际后端)。
+先复制当前运行源码作为候选目录，再应用经过检查的显微镜修改。保留运行基线中其他开发者的修改。
+主机配置仍位于 `/etc/mg400/mg400.env`。保留所选后端保存的操作设置和校准配置。
+配置文件仍保存在 `/var/lib/mg400/calibration/microscope/turret_profiles`。重启清除调焦参考和未保存草稿，但保留已保存配置。
+此显微镜专用流程不更新其他设备服务。保留并核对已有的服务身份覆盖配置。
+
 仅在显微镜空闲、无有效控制租约且未录像时重启。
-重启保留 `/var/lib/mg400/calibration/microscope`，但清除对焦参考和未保存草稿。
-
-测试后端从环境变量读取显微镜运动参数。
-主机环境文件未提供这些参数时，在覆盖文件中保留下面这些现有后端的固定值。
-
-先部署测试代码。
-由 root 安装覆盖文件 `/etc/systemd/system/mg400-microscope.service.d/twin-turret.conf`：
+手动上传固件前，停止 `mg400-microscope.service`，释放串口。
+启动服务前，连接使用兼容固件的控制板，并完成接线。
+准备候选目录后，由 root 安装 `/etc/systemd/system/mg400-microscope.service.d/mark-motion-v2.conf`：
 
 ```ini
 [Service]
-WorkingDirectory=/opt/mg400-twin-test
-Environment=MG400_MICROSCOPE_FOCUS_LIMITS=0,10000
-Environment=MG400_MICROSCOPE_SWITCH_FOCUS=0
-Environment=MG400_MICROSCOPE_HOME_SWITCH=0
-Environment=MG400_MICROSCOPE_NUDGE_STEPS=20
-ExecStart=
-ExecStart=/opt/mg400-twin-test/.venv/bin/python -m microscope
+WorkingDirectory=/opt/mg400-microscope-v2-20261125
+Environment=PYTHONPATH=/opt/mg400-microscope-v2-20261125/src
 ```
 
-安装后，重新加载 systemd 并重启服务：
+保持基础单元的 `ExecStart` 不变。按上述空闲条件，重新加载 systemd 并重启：
 
 ```sh
 systemctl daemon-reload
 systemctl restart mg400-microscope.service
 ```
 
-轮询 `http://127.0.0.1:8770/` 的 `GET /api/state` 和 `GET /api/turret-calibration`，直到两者返回成功。
+启动后，检查 `http://127.0.0.1:8770/` 的 `GET /api/state` 和 `GET /api/turret-calibration`。
 确认状态中的 `connected` 为 `true`，且 `fault` 为 `null`。
+启动失败时，先检查服务日志和控制板连接，再重新启动。
 
-当前 `deploy/twin.py` 不管理显微镜服务及此覆盖文件。
-使用此覆盖时，后续更新测试实例后端或依赖前，先运行 `systemctl stop mg400-microscope.service`。
-更新结束或脚本回滚后，运行 `systemctl start mg400-microscope.service`。
-再次检查上述 API。
+`deploy/twin.py` 更新测试控制台，不更新此显微镜候选目录，也不管理其覆盖文件。
+更新候选代码或共享依赖前，先按上述空闲条件停止显微镜。
+更新后启动服务，重复 API 检查。控制台回滚不会回滚此共享后端。
 
-恢复原后端时，仅删除此覆盖文件。
-按上述空闲条件重启服务：
+恢复之前的后端时，还原保存的覆盖文件和运行目标。保留无关覆盖文件和配置数据。
+仅当原配置没有 `mark-motion-v2.conf` 时才删除它。如果另有覆盖文件选择源码，仅删除此文件不会恢复基础导入路径。
+恢复文件后，先重新加载 systemd，再读取生效配置：
 
 ```sh
-rm /etc/systemd/system/mg400-microscope.service.d/twin-turret.conf
 systemctl daemon-reload
+systemctl show mg400-microscope.service -p ExecStart -p WorkingDirectory -p Environment
+```
+
+检查这些属性是否选择预期的运行目录。再按上述空闲条件重启：
+
+```sh
 systemctl restart mg400-microscope.service
 ```
+
+移动前，检查恢复后的 API 和配置兼容性。旧后端可能要求旧版配置格式。
 
 ## Toupcam 库
 
@@ -366,7 +411,7 @@ systemctl restart mg400-microscope.service
 服务 `orch` 在 `/opt/mg400/.venv` 中使用 `orchestrator` 依赖组。
 此组含 Flask、waitress，以及自有演示服务所需的 `stage`、`thermal` 和 `furnace` 组。
 安装器准备 `runs` 和 `zones` 目录。它不会生成区域配置，也不会启动服务。
-同一服务还提供[实验室控制台](dashboard.md#实验室控制台)。它是唯一的操作网页，含 Overview、Motion、Cameras、Furnace、Sample Transfer、Twin 和 Position Finder (legacy) 工作区，以及独立的运动、加热和气体停止操作。
+同一服务还提供主操作面板 [AI Chemistry Console](dashboard.md#ai-chemistry-console)。工作区包括 Overview、Motion、Cameras、Furnace、Sample Transfer、Twin、Agent Connect 和 Optional。Optional 包含 Position Finder (legacy)。运动、加热和气体各有停止操作。
 控制台没有配方运行控制。启动、终止和恢复运行使用[配方服务接口](orchestrator.md#http-服务)。
 
 服务 `proxy` 不增加 Python 依赖组。首次安装时通过 `--caddy PATH` 提供 Caddy 2，并配置[单端口入口](olares.md#单端口代理)。
@@ -404,9 +449,9 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 清单按 Roboflow 声明记录许可证 `AGPL-3.0`。
 发布中没有文件时，下载会失败。
 
-`vision-wrist-weights` 对应本仓库 `vision-wrist-model-v1` 发布中的 `chip-wrist-yolo26s-seg-v1.pt`。它是腕部相机的检测权重。
-大小为 23,501,597 字节，SHA-256 为 `1683fca75712b6ae0675d23599dcff0e737a33b1a4ac3ba1c3918e71c2d9598b`。
-目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`，权限为 `0640`。该资源属于 `vision`。
+`vision-wrist-weights` 对应本仓库 `vision-wrist-model-v2` 发布中的 `chip-wrist-yolo26s-seg-v2.pt`。它是腕部相机的检测权重。
+大小为 23,492,765 字节，SHA-256 为 `6edc5c963bd8c9cc3a3e8734d68dd4ae8d8c46535c8f779d4e40b65911fb03fc`。
+目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`，权限为 `0640`。该资源属于 `vision`。
 安装不必包含它。没有它时，视觉服务对腕部相机使用 `vision-weights`。见[配置](vision.md#配置)。
 
 `twin-model` 对应本仓库 `twin-model-v2` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
@@ -414,8 +459,8 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 目标为 `/var/lib/mg400/twin/twin.glb`，权限为 `0640`。该资源属于 `orch`。
 安装不必包含它。没有它时，实时台面工作区显示无法加载模型。
 
-`twin-collision` 对应本仓库 `twin-collision-v1` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
-大小为 3,043,062 字节，SHA-256 为 `e37df1804b57607bfc556b593025b3e131c173990a8f6380387abe1b97a511bd`。
+`twin-collision` 对应本仓库 `twin-collision-v2` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
+大小为 3,164,921 字节，SHA-256 为 `5ce043aadb397e2da3237a026c540963a9082fe7f9f524c2034209e651dcc6ef`。
 目标为 `/var/lib/mg400/twin/collision.json`，权限为 `0640`。该资源属于 `orch`。
 没有它时，`labctl robot move` 拒绝每个不带 `--no-collision-check` 的移动。见[碰撞检查](agent-cli.md#碰撞检查)。
 
@@ -471,8 +516,10 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 
 该文件只含硬件事实。监听地址、端口和服务 URL 是代码和单元中的固定默认值。
 数据路径使用代码中的默认值。部分服务仍接受路径覆盖，例如 `MG400_ORCH_TOOL_FILE`。不要在此文件中设置路径覆盖。
-所有服务监听 `127.0.0.1`。VPN 上只开放代理端口 `8080`。VPN 是访问边界，服务不检查令牌。
-机械臂连接锁目录为 `/var/lib/mg400/locks`。实验室控制台使用基础路径 `/lab/`。
+基础设备服务监听 `127.0.0.1`，主 VPN 入口为代理端口 `8080`。
+测试 Console 和网关使用独立的[部署目标](#主控制台测试控制台与共享服务)。
+VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查和浏览器来源检查仍然生效。
+机械臂连接锁目录为 `/var/lib/mg400/locks`。AI Chemistry Console 使用基础路径 `/lab/`。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -562,7 +609,7 @@ GPU 输出不能单独证明视觉服务选择了 CUDA。请检查 `labctl logs 
 控制器只保留最新的 `29999` 连接。此停止会断开持锁程序的 `29999` 连接。
 正常断开后，机器人服务等待反馈线程和命令任务结束，再释放锁。
 停止状态无法确认时，机器人服务停止常规坐标查询，保留反馈和锁，并显示警告。
-检查机械臂，再点击 Recover。重新加载实验室控制台不会清除警告。
+检查机械臂，再点击 Recover。重新加载 AI Chemistry Console 不会清除警告。
 
 所有程序必须使用相同的机械臂地址和锁目录 `/var/lib/mg400/locks`。
 此目录固定在代码中。它必须支持操作系统文件锁。
@@ -578,6 +625,25 @@ GPU 输出不能单独证明视觉服务选择了 CUDA。请检查 `labctl logs 
 `labctl backup FILE.tar` 归档 `/etc/mg400/mg400.env` 和 `/var/lib/mg400`，保留数字属主和文件权限。
 它排除存放进程连接锁的 `/var/lib/mg400/locks`，以及测试控制台部署状态 `/var/lib/mg400/twin-test`。
 它也保留 `/var/lib/mg400/furnace` 下的炉控状态和 `.state.json.lock`。
+
+仅凭该归档无法重建测试部署或单独选择的共享后端。请另行保存：
+
+| 额外恢复材料 | 保存内容 |
+| --- | --- |
+| `/var/lib/mg400/twin-test` | 测试运行、Agent Connect 访问/命令/Stop 数据库、紧急历史、部署清单、更新事务、运行快照和恢复副本 |
+| 当前源码和运行目标 | `/opt` 下的检出和候选目录、环境定义、本地修改以及运行链接的目标 |
+| `/etc/systemd/system` 中的项目单元和覆盖文件 | 生效源码选择、服务参数、启动策略和覆盖文件 |
+| 代理与摄像头配置 | `/etc/mg400` 下的两个 Caddyfile 和生成的 go2rtc 配置 |
+| 部署记录 | 对应源码版本和 `/home/olares` 下的恢复记录 |
+
+常规归档会包含已存在的 `/var/lib/mg400/calibration/sample-transfer` 和 `/var/lib/mg400/calibration/twin`。
+运行链接与目标必须匹配。常规备份拒绝符号链接，不会自动归档已排除的测试运行目录。
+备份须保持私有。访问数据库和主机配置可能包含凭据。不要提交到 Git 或作为 PR 附件。
+
+另行复制数据前，停止所有写入这些数据的进程。`labctl stop all` 不会停止测试 Console 或紧急网关。
+停止服务仍须遵循现有设备和炉控策略。备份请求不能证明设备空闲。
+恢复后，读取最新进程标识、Console 控制标识和位移台参考。按设备当前状态核对保留的记录。
+已存命令历史不得用于重放命令或恢复操作授权。Console 回滚不会恢复物理位置或独立后端。
 
 备份前，按下方迁移步骤停止服务和其他数据写入程序。
 备份命令不会代为停止它们。

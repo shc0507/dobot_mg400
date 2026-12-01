@@ -47,8 +47,7 @@ Use the area map below to select code, tests, and detailed guides. Do not read t
 - When Mark asks for a commit, write the commit message and commit to the current branch. Do not rerun tests at commit time.
 - Push or publish a PR only when requested. A commit request alone does not authorize either action.
 - Keep changes minimal. Do not add unrequested settings, credentials, approval layers, or process documents. Preserve the configured features and access rules described here.
-- Coordinator sessions use [coordinator guidance](docs/agents/coordinator.md) and `work/board.md`. Dispatched workers read [worker guidance](docs/agents/worker.md).
-- Use the available session tools. Herdr-specific instructions apply when the session runs in Herdr.
+- Use the available session tools.
 
 ### Host access and deployment
 
@@ -205,7 +204,6 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Vision localizer | `src/vision/localizer.py` | `test_vision_localizer.py` | Module docstrings |
 | Console screenshots | `scripts/console_shots.py` | `test_console_shots.py` | Module docstring |
 | Repository checks: CI test selection, doc pairs, file limits | `scripts/select_tests.py`, `scripts/check_doc_pairs.py` | `test_select_tests.py`, `test_doc_pairs.py`, `test_repo_files.py` | This section, [ADR 0007](docs/adr/0007-bilingual-documentation.en.md), [ADR 0004](docs/adr/0004-large-files-and-assets.en.md) |
-| Agent coordination signals | `scripts/agent_signal.py`, `.claude/settings.json` | `test_agent_signal.py` | [coordinator.md](docs/agents/coordinator.md) |
 | Detector evaluation | `scripts/vision_eval.py` | `test_vision_eval.py` | [vision.md](docs/vision.md#检测模型评估) |
 | Vision service | `src/vision/service.py`, `frames.py`, `__main__.py` | `test_vision_service.py`, `contract_helpers.py` | [vision.md](docs/vision.md#路由与命令) |
 | 3D Twin | `src/orchestrator/web/workspaces/twin.py`, `src/orchestrator/web/static/console/twin.*`, `config/assets.toml` | `test_console_twin.py`, `test_console_twin.mjs` | [dashboard.md](docs/dashboard.md#实时台面工作区) |

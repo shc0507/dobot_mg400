@@ -48,7 +48,7 @@ from .aruco_switch import (
     full_steps_to_pulses,
     select_objective,
 )
-from .autofocus import AutofocusCancelled, AutoFocuser, NoFocusPeak
+from .autofocus import AutofocusCancelled, AutoFocuser, NoFocusPeak, validate_focus_roi
 from .focus_travel import (
     DEFAULT_AUTOFOCUS_RANGES,
     DEFAULT_FOCUS_TRAVEL,
@@ -71,9 +71,10 @@ OBJECTIVE_NAMES = {0: "5x", 1: "10x", 2: "20x", 3: "50x"}
 NUDGE_SPEED = 40
 # A learned turn between 2 objectives stays within this many full steps of the default.
 PAIR_STEPS_RANGE = 25
-# The MJPEG preview of the 2592x1944 Toupcam frame is 1296x968. go2rtc encodes it to H.264.
-# Single frames, recordings and the device jobs keep the full frame.
+# Legacy previews are reduced. Native microscope previews retain every pixel.
+# The shared microscope encode budget does not change acquisition or recording.
 PREVIEW_SIZE = (1296, 972)
+MICROSCOPE_PREVIEW_INTERVAL = 1 / 15
 # A crash before VideoWriter.release() loses the open segment: keep segments short.
 RECORDING_SEGMENT_MINUTES = 10
 MAX_RECORDING_SEGMENTS = 1024
@@ -736,10 +737,13 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
         # The newest preview of each camera. Its viewers share 1 encode of each frame.
         self._preview_lock = threading.Lock()
         self._previews = {}
+        self._microscope_preview_due = float("-inf")
         self._lease = Lease(self.config.lease_seconds, clock=clock, on_expire=self.on_lease_expired)
         self.lease = _ContractLease(self)
         self._handoff_deadline = None
         self.events = EventLog()
+        self._camera_session = None
+        self._stop_epoch = 0
         self._readings = readings or FurnaceReadings(
             _NoFurnace() if self.demo else FurnaceReadingsClient(self.config.furnace_url),
             self.events,
@@ -1138,11 +1142,29 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 )
             },
             "objective_nudge": {"steps": parameter("integer", enum=list(NUDGE_STEPS))},
-            "autofocus": {"mode": parameter("string", enum=["full", "local"])},
+            "autofocus": {
+                "mode": parameter("string", enum=["full", "local"]),
+                "current_height": parameter("boolean", default=False),
+                "focus_roi": parameter(
+                    "object",
+                    properties={
+                        key: parameter("number", minimum=0, maximum=1)
+                        for key in ("x", "y", "width", "height")
+                    },
+                    required=["x", "y", "width", "height"],
+                    additionalProperties=False,
+                ),
+            },
             "focus_move": {"steps": parameter("integer", minimum=-(2**31), maximum=2**31 - 1)},
             "rough_focus_5x": {},
             "autofocus_sequence": {},
-            "snapshot": {"path": parameter("string", minLength=1)},
+            "snapshot": {
+                "path": parameter("string", minLength=1),
+                "raw": parameter("boolean", default=False),
+                "after_id": parameter("integer", minimum=0),
+                "expected_instance": parameter("string", minLength=1),
+                "expected_camera_session": parameter("string", minLength=1),
+            },
             "start_recording": self._recording_parameters(),
             "stop_recording": {"recording_id": parameter("string", pattern="^[0-9a-f]{32}$")},
             "record_with_sequence": dict(
@@ -1150,6 +1172,9 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             ),
             "set_stabilization": {"enabled": parameter("boolean")},
         }
+        for name in ("select_objective", "autofocus", "snapshot"):
+            specifications[name]["expected_instance"] = parameter("string", minLength=1)
+            specifications[name]["expected_stop_epoch"] = parameter("integer", minimum=0)
         return describe(
             service="microscope",
             version="1",
@@ -1168,6 +1193,10 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                         required=(
                             []
                             if name == "snapshot"
+                            else ["id"]
+                            if name == "select_objective"
+                            else ["mode"]
+                            if name == "autofocus"
                             else ["recording_id"]
                             if name == "start_recording"
                             else ["recording_id", "enabled"]
@@ -1206,6 +1235,8 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             return dict(
                 service="microscope",
                 instance=self.events.instance,
+                camera_session=self._camera_session,
+                stop_epoch=self._stop_epoch,
                 seq=self._seq,
                 ts_unix=self._wall_clock(),
                 demo=self.demo,
@@ -1273,16 +1304,52 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 },
             )
 
-    def read_frame(self, camera, *, after_id=None, timeout=0.5, preview=False, png=False):
+    def camera_diagnostics(self):
+        """Read capture diagnostics without changing acquisition or control state."""
+        with self._frame_condition:
+            if self._closed or not self._started:
+                raise ServiceError(503, "Microscope service is closed")
+            owner = self._camera
+            if owner is None or not owner.is_open:
+                raise ServiceError(503, "Microscope camera is unavailable")
+            if self._frame_reads >= 4:
+                raise ServiceError(503, "Microscope frame readers are busy")
+            self._frame_reads += 1
+            camera_session = self._camera_session
+        try:
+            diagnostics = getattr(owner, "get_diagnostics", None)
+            if diagnostics is None:
+                raise ServiceError(503, "Microscope camera diagnostics are unavailable")
+            return {
+                "instance": self.events.instance,
+                "camera_session": camera_session,
+                "demo": self.demo,
+                "camera": diagnostics(),
+                "native_preview_max_fps": 1 / MICROSCOPE_PREVIEW_INTERVAL,
+            }
+        except ServiceError:
+            raise
+        except Exception as error:
+            raise ServiceError(503, "Microscope camera diagnostics failed") from error
+        finally:
+            with self._frame_condition:
+                self._frame_reads -= 1
+                self._frame_condition.notify_all()
+
+    def read_frame(
+        self, camera, *, after_id=None, timeout=0.5, preview=False, png=False, native_preview=False
+    ):
         """Read and encode one bounded copy from an already owned camera.
 
         ``png=True`` encodes a lossless full-size PNG still instead of a JPEG.
 
         Frame IDs and timestamp domains are unchanged: the main camera uses its
         capture wall time and the side camera uses its monotonic receive time.
-        A preview is the newest frame, at most PREVIEW_SIZE. Its viewers share
-        1 encode of each frame.
+        Native microscope previews retain resolution and share a 15 fps encode
+        budget. Legacy previews fit PREVIEW_SIZE. Viewers share encoded frames.
         """
+        if native_preview and (camera != "microscope" or png or not preview):
+            raise ValueError("Native preview requires the microscope preview mode")
         if not isinstance(camera, str) or camera not in ("microscope", "side"):
             raise ValueError("Unknown microscope camera")
         if after_id is not None and (type(after_id) is not int or not 0 <= after_id < 2**63):
@@ -1334,7 +1401,11 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             if png:
                 frame = PreviewFrame(frame_id, float(captured_at), _png(pixels))
             elif preview:
-                frame = self._preview(camera, frame_id, float(captured_at), pixels)
+                frame = self._preview(
+                    camera, frame_id, float(captured_at), pixels, native=native_preview
+                )
+                if after_id is not None and frame.frame_id <= after_id:
+                    return None
             else:
                 frame = PreviewFrame(frame_id, float(captured_at), _jpeg(pixels))
             with self._frame_condition:
@@ -1350,15 +1421,32 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 self._frame_reads -= 1
                 self._frame_condition.notify_all()
 
-    def _preview(self, camera, frame_id, captured_at, pixels):
-        """Encode 1 frame at most PREVIEW_SIZE, once for all viewers of that frame."""
+    def _preview(self, camera, frame_id, captured_at, pixels, *, native=False):
+        """Share encoded frames, with a global 15 fps budget for the microscope."""
         with self._preview_lock:
-            cached = self._previews.get(camera)
+            key = (camera, "native") if native else camera
+            cached = self._previews.get(key)
             # The ID and the time identify 1 frame, also after the side camera opens again.
             if cached and cached.frame_id == frame_id and cached.captured_at == captured_at:
                 return cached
-            frame = PreviewFrame(frame_id, captured_at, _jpeg(_reduced(pixels)))
-            self._previews[camera] = frame
+            if (
+                native
+                and cached
+                and frame_id < cached.frame_id
+                and captured_at <= cached.captured_at
+            ):
+                # A concurrent reader can reach this lock with an older packet.
+                return cached
+            now = time.monotonic()
+            if native:
+                if cached and now < self._microscope_preview_due:
+                    return cached
+                self._microscope_preview_due = now + MICROSCOPE_PREVIEW_INTERVAL
+                output = pixels
+            else:
+                output = _reduced(pixels)
+            frame = PreviewFrame(frame_id, captured_at, _jpeg(output))
+            self._previews[key] = frame
             return frame
 
     def _side_camera(self):
@@ -1411,6 +1499,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 self._motor.set_microstep(4)
                 self._status = self._motor.read_status()
                 self._camera.open()
+                self._camera_session = uuid.uuid4().hex
                 with self._lock:
                     if self._closed or self._quit.is_set():
                         raise RuntimeError("Microscope startup was cancelled")
@@ -1550,9 +1639,24 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             "autofocus": {"mode"},
             "focus_move": {"steps"},
         }
-        allowed = required.get(action, {"path"} if action == "snapshot" else set())
+        allowed = set(required.get(action, set()))
+        if action == "snapshot":
+            allowed = {"path", "raw", "after_id", "expected_instance", "expected_camera_session"}
+        elif action == "autofocus":
+            allowed |= {"current_height", "focus_roi"}
+        if action in ("select_objective", "autofocus", "snapshot"):
+            allowed |= {"expected_instance", "expected_stop_epoch"}
         if set(args) - allowed or not required.get(action, set()) <= set(args):
             raise ValueError("Unexpected or missing microscope command parameters")
+        if "expected_stop_epoch" in args and (
+            type(args["expected_stop_epoch"]) is not int or args["expected_stop_epoch"] < 0
+        ):
+            raise ValueError("expected_stop_epoch must be a nonnegative integer")
+        if "expected_instance" in args and (
+            not isinstance(args["expected_instance"], str)
+            or not 1 <= len(args["expected_instance"]) <= 128
+        ):
+            raise ValueError("expected_instance must be a bounded nonempty string")
         if action == "select_objective" and (
             type(args["id"]) is not int or args["id"] not in OBJECTIVE_ORDER
         ):
@@ -1563,6 +1667,26 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             raise ValueError("Nudge steps must be -10, -1, 1 or 10 full steps")
         if action == "autofocus" and args["mode"] not in ("full", "local"):
             raise ValueError("Autofocus mode must be full or local")
+        if action == "autofocus":
+            if "current_height" in args and type(args["current_height"]) is not bool:
+                raise ValueError("current_height must be a boolean")
+            if "focus_roi" in args:
+                validate_focus_roi(args["focus_roi"])
+        if action == "snapshot":
+            if "raw" in args and type(args["raw"]) is not bool:
+                raise ValueError("raw must be a boolean")
+            if "after_id" in args and (type(args["after_id"]) is not int or args["after_id"] < 0):
+                raise ValueError("after_id must be a nonnegative integer")
+            for key in ("expected_instance", "expected_camera_session"):
+                if key in args and (
+                    not isinstance(args[key], str) or not 1 <= len(args[key]) <= 128
+                ):
+                    raise ValueError(f"{key} must be a bounded nonempty string")
+            if not args.get("raw", False) and set(args) & {
+                "after_id",
+                "expected_camera_session",
+            }:
+                raise ValueError("Snapshot frame fences require raw=true")
         if action == "focus_move" and (
             type(args["steps"]) is not int or not -(2**31) <= args["steps"] < 2**31
         ):
@@ -1594,6 +1718,10 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             action == "record_with_sequence" and not args["enabled"]
         )
         with self._lock:
+            if args.get("expected_instance", self.events.instance) != self.events.instance:
+                raise ServiceError(409, "Microscope process identity changed")
+            if args.get("expected_stop_epoch", self._stop_epoch) != self._stop_epoch:
+                raise ServiceError(409, "Microscope Stop revision changed")
             if not self._started or self._closed:
                 raise ServiceError(503, "Microscope is not connected")
             # Ending a recording uses only the camera, so a lock or a motor stop permits it.
@@ -1989,6 +2117,8 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 precision_frames_per_position=1,
                 backlash_steps=min(200, 2 * half_range),
             )
+        if "focus_roi" in job.args:
+            options["focus_roi"] = job.args["focus_roi"]
         focuser = self._autofocus_factory(self._camera, motor, **options)
         if job.args.get("mode", "full") == "local":
             result = focuser.run_local(
@@ -2018,6 +2148,10 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
         return {"measurement": asdict(result), "focus_position_pulses": status.focus.position}
 
     def _save_snapshot(self, job):
+        if job.args.get("raw", False):
+            from .raw_snapshot import save_raw_snapshot
+
+            return save_raw_snapshot(self, job)
         first = self._camera.get_frame_packet(wait=False)
         packet = self._camera.get_frame_packet(after_id=first[0] if first else None, timeout=2.0)
         self._check_job(job)
@@ -2054,7 +2188,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             elif job.action == "objective_nudge":
                 result = self._nudge(job)
             elif job.action == "autofocus":
-                if self._objective_id == 0:
+                if self._objective_id == 0 and not job.args.get("current_height", False):
                     self._rough_position_5x(job)
                 result = self._autofocus(job, motor)
                 self._remember_autofocus(job, result)
@@ -2069,6 +2203,10 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             self._check_job(job)
             if job.action in VISUAL_ACTIONS:
                 self._finish_visual(job, "ok")
+                if job.action == "autofocus" and (
+                    "current_height" in job.args or "focus_roi" in job.args
+                ):
+                    result["focus_evidence"] = copy.deepcopy(self._focus_verified)
         except (SideCaptureCancelled, AutofocusCancelled) as error:
             outcome, message = "stopped", str(error)
             self.stop("command-cancel", 0, keep_recording=True)
@@ -2143,6 +2281,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
         ):
             raise ValueError("Stop wait must be within 0..15 seconds")
         with self._lock:
+            self._stop_epoch += 1
             if self._owners_closing:
                 # All accepted work and the current motor cleanup have drained.
                 # Teardown owns the devices now; Stop cannot reopen dispatch.

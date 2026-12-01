@@ -122,12 +122,13 @@ A robot service with no syncing client cannot confirm a stop. It sends `ResetRob
 The robot service checks the joint range, the speed and the alarms. It does not check obstacles. Thus `robot move` checks the move against the bench twin before it sends the command.
 
 - The move is a straight line of the flange from the current `actual` pose to the target. The check samples it at intervals of 2 mm.
-- The check uses the `twin-collision` asset at `/var/lib/mg400/twin/collision.json` (see [External assets](deploy.en.md#external-assets)). It puts the stage at the position that the Twin workspace reports. If that position is unknown, it uses the stage position of the model.
-- The CLI refuses the move with `error.code` `collision` when the twin shows contact or a clearance below 10 mm. No command is sent. The `collision` object gives `obstacle`, `group`, `arm_part`, `clearance_mm`, `along_mm` (the distance along the line), `pose` (the flange pose at that point) and `start_clearance_mm`.
+- The check uses the `twin-collision` asset at `/var/lib/mg400/twin/collision.json` (see [External assets](deploy.en.md#external-assets)). It puts the stage at the position that the Twin workspace reports. If the position of a stage axis is unknown, each part that the axis moves becomes a box that holds the part over the full travel of the axis. The travel is the switch-to-switch range of **Auto calibrate**. The check never uses the model position for an unknown axis. A move that starts inside such a box is refused.
+- The CLI refuses the move with `error.code` `collision` when the twin shows contact or a clearance below 10 mm. No command is sent. The `collision` object gives `obstacle`, `group`, `arm_part`, `clearance_mm`, `along_mm` (the distance along the line), `pose` (the flange pose at that point), `start_clearance_mm` and `swept` (`true` when the obstacle is a stage part at an unknown position).
+- The check also applies the MG400 joint guards of `src/mg400/joint_limits.py` to the joint solution of each point after the start. The guards are the manufacturer ranges, J3-J2 in [-60, 60] and J2 at -19 degrees or more while J3 is 0 or less (the parallel-linkage zone). At the target, the ranges have the 1.05 degree margin. In the linkage zone, the controller can raise alarm -2 "Collision detected" with no contact, and each enable can raise it again. The CLI refuses the move at the first point that breaks a guard. The `collision` object then gives `guard` (the broken guard), `along_mm`, `pose` and `joints` (J1 to J4 at that point). Plan the path at a larger reach or a different height. `--no-collision-check` does not skip the joint guards.
 - An obstacle that is nearer than 10 mm at the start is a near obstacle. The move must not go closer to it. `start_clearance_mm` is then a number. A move away from it is permitted.
 - A move that starts in contact with an obstacle is not checked against that obstacle. The twin does not give the depth of an overlap.
 - The CLI also refuses the move when the check cannot run: the asset is missing, or a point of the line has no joint solution.
-- `--no-collision-check` sends the move without the check. Use it only for a taught move that a person monitors. A move that ends in a touch, such as a pick, needs it.
+- `--no-collision-check` skips the obstacle check. The joint guards stay. If the asset is missing, the move is sent without the joint guards, and the robot service checks only the target joints. Use the flag only for a taught move that a person monitors. A move that ends in a touch, such as a pick, needs it.
 - Only `robot move` does the check. `robot home`, `robot call execute`, recipes, the keyboard jog and the web panels do not. Stops never do it.
 
 A refusal:
@@ -143,7 +144,7 @@ The twin does not show all of the bench:
 - The tray table is in the collision world as an empty flat plate. Its legs, its plate thickness and its corner tiles are estimates.
 - Each shape is a convex hull. A hull fills the hollows of its part, so the check can refuse a move that is free on the bench.
 - The focus and the turret of the microscope stay at their model positions.
-- The Twin workspace gives no stage position for an encoder stage. The check then keeps the stage at its model position. This fallback stage geometry is uncalibrated.
+- An encoder stage axis has a known position only after **Auto calibrate** (see [Twin workspace](dashboard.en.md#twin-workspace)). Until then, the check refuses moves near the stage parts anywhere in their travel. To move there, calibrate the stage, or use `--no-collision-check` for a taught move that the owner monitors.
 
 To plan a move, use the collision tool of the twin authoring folder, outside the repository: `tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`, `descend X Y R --top Z` (the flange Z of the first contact) and `pose X Y Z R`.
 

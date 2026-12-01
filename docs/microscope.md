@@ -199,15 +199,19 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 | 预览路由 | 结果 |
 | --- | --- |
 | `GET /api/camera/microscope/mjpeg`, `GET /api/camera/side/mjpeg` | 从已有相机所有者读取的 MJPEG 视图。按相机帧率发送每个新帧。图像按整数倍缩小到 `1296x972` 以内，再把每边裁到 8 的倍数。`2592x1944` 的画面变为 `1296x968`。 |
+| `GET /api/camera/microscope/full.mjpeg` | 供压缩视频使用的原尺寸 MJPEG，最高 15 fps。配置的帧尺寸为 `2592x1944`。从已有相机所有者读取，不缩放或裁剪。 |
+| `GET /api/camera/microscope/diagnostics` | 只读相机时序和 SDK 设置。不接受查询参数，不获取控制权，也不改变相机设置。 |
 | `GET /api/camera/microscope/frame.jpg`, `GET /api/camera/side/frame.jpg` | 相机原尺寸的单张 JPEG，没有更新的帧时返回 `204`。 |
 | `GET /api/camera/microscope/still.png`, `GET /api/camera/side/still.png` | 最新帧的原尺寸无损 PNG，没有帧时返回 `204`。不接受查询参数。 |
+
+诊断信息包括曝光、增益、相机速度、SDK 帧率、采集帧数和处理耗时。不支持的读数保持未知，并附错误说明。排查性能问题时读取此路由；常规仪表盘状态轮询不查询 SDK。预览限制是上限，不保证相机达到该帧率。编码耗时计入帧间隔。
 
 侧视读取线程在物镜切换、图像调焦和校准采集期间工作。其他时间，侧视路由可能返回 `503`。
 预览请求接受可选的非负 `after_id` 游标。
 每张 JPEG 带 `X-Frame-Id` 和 `X-Captured-At` 响应头。主相机时间戳使用主机墙上时间，侧视相机使用单调接收时间。
 不得跨相机比较时间戳，也不得将其作为传感器曝光时间。
 MJPEG 视图的所有观看者共用每帧的 1 次 JPEG 编码。
-go2rtc 读取 `/api/camera/microscope/mjpeg`，为控制台的显微镜画面编码 H.264。参见[摄像头](olares.md#摄像头)。
+go2rtc 通过 HTTP 读取 `/api/camera/microscope/full.mjpeg`，供两个控制台使用。H.264 码率上限为 3 Mbit/s，使用 NVENC 的 H.265 上限为 2 Mbit/s。缩小的 `/api/camera/microscope/mjpeg` 回退保持不变。视频帧率上限不改变全分辨率采集、自动对焦或录像。参见[摄像头](olares.md#摄像头)。
 最多同时保留 4 个 MJPEG 响应。额外的流返回 `503`，关闭其他预览后再连接。
 该限制为控制请求保留工作线程，但不保证停止响应时间。
 预览读取不会取得或续期控制权。关闭相机所有者前，服务等待已接受的读取完成。
@@ -384,11 +388,15 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 
 打开 **Furnace → Microscope → Calibration** 并取得显微镜控制权。物镜标记使用 `DICT_4X4_50`，边长约为 `8 mm`：`0` = 5x、`1` = 10x、`2` = 20x、`3` = 50x。
 
-1. 输入配置名称，选择 **Start calibration**。服务释放两个电机，并检查它们已禁用。全部校准调整都用手完成。
+1. 选择 **New profile**。保留带日期的默认名称，或输入其他名称。选择 **Start calibration**。服务释放两个电机，并检查它们已禁用。全部校准调整都用手完成。
 2. 在页面中选择任意物镜，再用手把该物镜转入定位点。用 Camera3 检查标记。选择 **Record**，服务检查一组新帧后保存转盘 X，不移动电机。
 3. 为全部 4 个物镜重复操作，每个物镜记录 1 次 X。重拍只替换该物镜的转盘记录。
 4. 放好 5x，查看显微镜实时画面，用手对焦样品。选择 **Record 5× starting point**。这张独立图像只提供粗略相机 Y。选择 **Finish calibration**，再选择 **Save & use**。
-5. 提前结束时，选择 **End session**，再选择 **Save profile**。用 **Load draft** 继续记录。用 **Upload JSON**、**Download** 和 **Delete** 管理配置。上传必须符合格式，且不超过 `2 MiB`。每次接受上传都会生成新的配置 ID。
+5. 提前结束时，选择 **End session**，再选择 **Save profile**。用 **Load for editing** 继续记录。用 **Upload JSON**、**Download** 和 **Delete** 管理配置。上传必须符合格式，且不超过 `2 MiB`。每次接受上传都会生成新的配置 ID。
+
+要修改已存配置，在 **Saved profiles** 中找到它，选择 **Load for editing**。此操作加载全部记录，不改变当前选用的配置。选择要更新的物镜，再选择 **Start calibration**。只重拍该物镜的 X 或 **5× starting point**，其余记录保持不变。选择 **Finish calibration**，再选择 **Save & use**，更新同一配置并选用它。保存前，加载和重拍都不改变已存文件。也可以只修改名称并保存，不必开始校准。
+
+新配置名称使用浏览器的本地日期。如果已存列表中有同名配置，名称会加编号后缀。默认名称可以修改。
 
 服务把配置保存在 `/var/lib/mg400/calibration/microscope/turret_profiles`。可用配置必须包含全部 4 个转盘记录和独立的 5x 初始图像。每次记录检查 3 帧新图像，并保存标记角点和预览。所选配置在重启后保留。
 
@@ -396,7 +404,7 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 
 保持摄像头位置、朝向、对焦和变焦不变。改变任一项后，重做全部 4 个转盘记录和 5x 初始图像。配置不能证明机械避让安全。操作员必须检查机构是否允许自动对焦搜索和所选物镜切换。
 
-格式使用 `schema_version: 5` 和 `dictionary: "DICT_4X4_50"`。`captures` 保存转盘记录；`initial_5x_capture` 保存独立的初始图像。每条记录包含 `shape`、`objective_corners` 和 `preview_jpeg`。参考坐标的宽度为 `3840` 像素。X 和 Y 都按图像宽度缩放，因此参考高度随实际宽高比变化。旧配置仍可读取和上传。**Load draft** 把旧转盘 X 记录复制到新配置 ID，要求重新记录 5x 初始图像。它不修改旧保存文件，也不把其他物镜的 Y 作为对焦目标。
+格式使用 `schema_version: 5` 和 `dictionary: "DICT_4X4_50"`。`captures` 保存转盘记录；`initial_5x_capture` 保存独立的初始图像。每条记录包含 `shape`、`objective_corners` 和 `preview_jpeg`。参考坐标的宽度为 `3840` 像素。X 和 Y 都按图像宽度缩放，因此参考高度随实际宽高比变化。旧配置仍可读取和上传。**Load for editing** 把旧转盘 X 记录复制到新配置 ID，要求重新记录 5x 初始图像。它不修改旧保存文件，也不把其他物镜的 Y 作为对焦目标。
 
 只有人工操作员可以创建、编辑、上传或删除转盘配置。代理可以选择已保存且完整的配置，并使用 **Operate** 中的命令。选择配置不会启动运动。
 

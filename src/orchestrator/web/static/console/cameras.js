@@ -1,6 +1,6 @@
 /* Lab Console Cameras workspace and the shared camera tile (window.LabCameras).
- * camera1 to camera5 and the microscope play H.265 or H.264 from the proxy at /camera/<view>.mp4.
- * They fall back to MJPEG at /camera/<view>.mjpeg. camera1 to camera5 take snapshots at
+ * camera1 to camera5 and the microscope play H.265 or H.264 from the proxy camera port at
+ * /camera/<view>.mp4. They fall back to MJPEG at /camera/<view>.mjpeg. camera1 to camera5 take snapshots at
  * /camera/<view>.full.jpg, the microscope at /camera/microscope.png. The console relays the thermal frame. */
 (function (root, factory) {
   const api = factory(root);
@@ -286,6 +286,13 @@
     return [mode, rate, ...extra].filter(Boolean).join(" · ");
   }
 
+  /** The origin of the camera port, which the proxy names in data-camera-port. Videos on that
+   * port leave the console port its 6 browser connections. Without the attribute, "" (this origin). */
+  function cameraOrigin(location, port) {
+    if (!location || !/^[0-9]{1,5}$/.test(port || "")) return "";
+    return `${location.protocol}//${location.hostname}:${port}`;
+  }
+
   /** The snapshot URL: a full-resolution JPEG for camera1 to camera5, a full-size PNG for the microscope. */
   function snapshotUrl(view) {
     return CAMERAS.has(view) ? `/camera/${view}.full.jpg` : `/camera/${view}.png`;
@@ -442,6 +449,7 @@
   function lang() { return engine.api?.lang?.() || root.LabConsole?.shell?.lang || "en"; }
   function t(key, vars) { return translate(lang(), key, vars); }
   function base() { return doc()?.body?.dataset?.basePath || ""; }
+  function streams() { return cameraOrigin(root.location, doc()?.body?.dataset?.cameraPort); }
   function nowMs() { return root.performance?.now ? root.performance.now() : Date.now(); }
 
   function request(path, data) {
@@ -667,14 +675,14 @@
         this.played = false;
         this.img.hidden = true;
         this.video.hidden = false;
-        this.hevc = hevcSupported();
-        this.stopVideo = playH264(this.video, videoUrl(this.view, this.hevc), unplayable => { if (generation === this.generation) this.failed(unplayable); });
+        this.hevc = this.options.preferH264 !== true && hevcSupported();
+        this.stopVideo = playH264(this.video, streams() + videoUrl(this.view, this.hevc), unplayable => { if (generation === this.generation) this.failed(unplayable); });
         this.videoRate = meter();
         this.stopCount = countFrames(this.video, this.videoRate);
       } else {
         if (this.video) this.video.hidden = true;
         this.img.hidden = false;
-        this.img.src = streamUrl(this.view, this.large);
+        this.img.src = streams() + streamUrl(this.view, this.large);
       }
       pollStatus();
     }
@@ -939,7 +947,7 @@
   }
 
   /** A live camera tile for any workspace. view: camera1–camera5, thermal or microscope.
-   * options: {api, large, onSelect(view), onExpand(view), buttons}. The tile streams only while it is visible. */
+   * options: {api, large, preferH264, onSelect(view), onExpand(view), buttons}. The tile streams only while it is visible. */
   function tile(view, options = {}) {
     if (!VIEWS.includes(view)) throw new Error("Unknown camera view: " + view);
     if (options.api && !engine.api) engine.api = options.api;
@@ -1246,6 +1254,6 @@
 
   return {
     tile, install, VIEWS, i18n, engine, Tile,
-    logic: { translate, badge, thermalRow, paletteTable, convert, toCelsius, formatTemp, scaleRange, thermalPixels, thermalTemperatures, thermalCsv, probeReading, regionFrom, containRect, backoff, stamp, streamUrl, snapshotUrl, videoUrl, fallbackFor, chase, frameRate, meter, measure, current, modeLine, rowFor },
+    logic: { translate, badge, thermalRow, paletteTable, convert, toCelsius, formatTemp, scaleRange, thermalPixels, thermalTemperatures, thermalCsv, probeReading, regionFrom, containRect, backoff, stamp, streamUrl, cameraOrigin, snapshotUrl, videoUrl, fallbackFor, chase, frameRate, meter, measure, current, modeLine, rowFor },
   };
 });

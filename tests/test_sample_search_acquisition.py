@@ -1,0 +1,279 @@
+"""Raw acquisition identity and evidence checks with no device I/O."""
+
+import copy
+import io
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator.sample_search import acquisition
+
+
+@pytest.fixture
+def harness(monkeypatch, tmp_path):
+    monkeypatch.setattr("microscope.paths.RUNS_ROOT", tmp_path / "runs")
+    microscope = {
+        "instance": "microscope-1",
+        "stop_epoch": 0,
+        "camera_session": "camera-1",
+        "objective_id": 0,
+        "turret_profile": {"id": "profile-1", "digest": "digest-1", "ready": True},
+        "autofocus_run": {"verified": True, "phase": "complete"},
+    }
+    result = {
+        "instance": "microscope-1",
+        "stop_epoch": 0,
+        "camera_session": "camera-1",
+        "objective_id": 0,
+        "objective_id_after": 0,
+        "image_space": "raw",
+        "width": 100,
+        "height": 80,
+        "frame_id": 11,
+        "sequence_fence": 10,
+        "captured_at": 1234.5,
+        "timestamp_kind": "frame_received",
+        "timestamp_clock": "unix",
+        "camera_settings": {"crop": None, "binning": None},
+        "camera_settings_before": {"crop": None, "binning": None},
+        "camera_settings_after": {"crop": None, "binning": None},
+        "settings_stable": True,
+        "settings_sampling": "around_frame_receipt",
+    }
+    completed = copy.deepcopy(microscope)
+    stage = {"instance": "stage-1", "reference_revision": 1, "stop_epoch": 2}
+    calls = []
+    writes = []
+    live = acquisition.LiveAcquisition(SimpleNamespace())
+    monkeypatch.setattr(live, "stage", lambda: copy.deepcopy(stage))
+    monkeypatch.setattr(live, "microscope", lambda: copy.deepcopy(microscope))
+    monkeypatch.setattr(acquisition, "stationary", lambda state: {"x": 1, "y": 2, "insert": 3})
+    monkeypatch.setattr(acquisition, "unchanged", lambda before, after: None)
+    monkeypatch.setattr(acquisition.time, "sleep", lambda seconds: None)
+
+    def command(page, action, params, check):
+        calls.append((page, action, params))
+        return copy.deepcopy(result), copy.deepcopy(completed)
+
+    def writer(path, mode):
+        writes.append(path)
+        return io.BytesIO()
+
+    monkeypatch.setattr(live, "command", command)
+    monkeypatch.setattr("microscope.paths.private_open", writer)
+    return SimpleNamespace(
+        live=live,
+        microscope=microscope,
+        completed=completed,
+        result=result,
+        calls=calls,
+        writes=writes,
+    )
+
+
+def test_capture_pins_identities_and_labels_prior_focus_unverified(harness):
+    value = harness.live.capture("page-1", lambda: None)
+    params = harness.calls[0][2]
+    assert params["expected_instance"] == "microscope-1"
+    assert params["expected_camera_session"] == "camera-1"
+    assert value["bindings"]["camera_session"] == "camera-1"
+    assert value["focus"]["status"] == "unverified"
+    assert value["focus"]["prior_operation"]["verified"] is True
+    assert len(harness.writes) == 1
+
+
+@pytest.mark.parametrize(
+    "state,key,value",
+    [
+        ("result", "instance", "new"),
+        ("result", "camera_session", "new"),
+        ("completed", "instance", "new"),
+        ("completed", "camera_session", "new"),
+        ("result", "objective_id", 2),
+        ("result", "objective_id_after", 2),
+        ("completed", "objective_id", 2),
+        ("result", "frame_id", 10),
+        ("result", "sequence_fence", None),
+        ("result", "frame_id", True),
+        ("result", "captured_at", float("nan")),
+        ("result", "timestamp_kind", "exposure"),
+    ],
+)
+def test_capture_rejects_invalid_or_changed_evidence(harness, state, key, value):
+    getattr(harness, state)[key] = value
+    with pytest.raises(ValueError):
+        harness.live.capture("page-1", lambda: None)
+    assert not harness.writes
+
+
+@pytest.mark.parametrize("key", ["id", "digest", "ready"])
+def test_capture_rejects_turret_profile_changes(harness, key):
+    harness.completed["turret_profile"][key] = False if key == "ready" else "new"
+    with pytest.raises(ValueError, match="profile changed"):
+        harness.live.capture("page-1", lambda: None)
+    assert not harness.writes
+
+
+@pytest.mark.parametrize("key", ["instance", "camera_session"])
+def test_capture_refuses_missing_identity_before_command(harness, key):
+    harness.microscope[key] = None
+    with pytest.raises(ValueError, match="identity"):
+        harness.live.capture("page-1", lambda: None)
+    assert not harness.calls
+
+
+def test_command_pins_native_stop_revision_and_rechecks_before_dispatch():
+    calls = []
+    state = {
+        "instance": "scope",
+        "stop_epoch": 4,
+        "busy": False,
+        "last_command": {"id": "job", "client": "owner", "action": "autofocus", "result": "ok"},
+    }
+
+    def send(device, page, action, params):
+        calls.append(params)
+        return {"outcome": "accepted", "command_id": "job", "instance": "scope", "client": "owner"}
+
+    live = acquisition.LiveAcquisition(SimpleNamespace(console=SimpleNamespace(command=send)))
+    live.microscope = lambda: copy.deepcopy(state)
+    checks = []
+    live.command("page", "autofocus", {"mode": "local"}, lambda: checks.append(True))
+    assert calls == [{"mode": "local", "expected_instance": "scope", "expected_stop_epoch": 4}]
+    assert len(checks) == 3
+
+    calls.clear()
+    checks.clear()
+
+    def stopped():
+        checks.append(True)
+        if len(checks) == 2:
+            raise ValueError("stopped")
+
+    with pytest.raises(ValueError, match="stopped"):
+        live.command("page", "autofocus", {"mode": "local"}, stopped)
+    assert not calls
+
+
+def test_camera_bindings_keep_geometry_and_preserve_variable_exposure_evidence(harness):
+    before = {
+        "crop": None,
+        "binning": [1, 1],
+        "exposure_us": 10000,
+        "gain": 1,
+        "auto_exposure": True,
+        "preview_stabilization": True,
+    }
+    after = before | {
+        "exposure_us": 11000,
+        "gain": 2,
+        "auto_exposure": False,
+        "preview_stabilization": False,
+    }
+    harness.result.update(
+        camera_settings=before,
+        camera_settings_before=before,
+        camera_settings_after=after,
+        settings_stable=False,
+    )
+    result = harness.live.capture("page-1", lambda: None)
+    assert result["bindings"]["camera_settings"] == {"crop": None, "binning": [1, 1]}
+    assert result["camera_settings_before"] == before
+    assert result["camera_settings_after"] == after
+    assert result["settings_stable"] is False
+    assert result["settings_sampling"] == "around_frame_receipt"
+
+
+@pytest.mark.parametrize("field", ["crop", "binning"])
+def test_camera_geometry_change_is_rejected(harness, field):
+    harness.result["camera_settings_after"][field] = [2, 2]
+    with pytest.raises(ValueError, match="geometry changed"):
+        harness.live.capture("page-1", lambda: None)
+    assert not harness.writes
+
+
+def test_move_forwards_expected_stop_revision_without_legacy_fallback(monkeypatch):
+    calls = []
+
+    def guarded(page, target, stop_epoch=None):
+        calls.append((page, target, stop_epoch))
+        return {"id": "move-a"}
+
+    transfer = SimpleNamespace(
+        start_coordinates=guarded,
+        operation_state=lambda page: {"id": "move-a", "status": "completed", "settling": False},
+    )
+    monkeypatch.setattr(
+        "orchestrator.web.sample_transfer.get_sample_transfer", lambda service: transfer
+    )
+    live = acquisition.LiveAcquisition(SimpleNamespace())
+    monkeypatch.setattr(live, "stage", lambda: {"stop_epoch": 8})
+    monkeypatch.setattr(live, "microscope", lambda: {"busy": False})
+    monkeypatch.setattr(acquisition, "stationary", lambda stage: {})
+    live.move("page", {"x": 1, "y": 2}, lambda: None)
+    assert calls == [("page", {"x": 1, "y": 2}, 8)]
+    calls.clear()
+    checks = []
+
+    def stopped():
+        checks.append(True)
+        if len(checks) == 2:
+            raise ValueError("stopped")
+
+    with pytest.raises(ValueError, match="stopped"):
+        live.move("page", {"x": 1, "y": 2}, stopped)
+    assert not calls
+
+    def legacy(page, target):
+        raise AssertionError("An unfenced stage move must never be dispatched")
+
+    transfer.start_coordinates = legacy
+    with pytest.raises(ValueError, match="caller-supplied Stop"):
+        live.move("page", {"x": 1, "y": 2}, lambda: None)
+
+
+def test_registration_arrival_uses_whole_encoder_counts():
+    from orchestrator.sample_search.stage_checks import reached
+
+    assert reached({"position_rotations": 4 / 4096, "tolerance": 4 / 4096}, 0)
+    assert not reached({"position_rotations": 5 / 4096, "tolerance": 4 / 4096}, 0)
+    assert reached({"position_rotations": 2 / 4096, "tolerance": 1 / 4096}, 0.5 / 4096)
+    assert not reached({"position_rotations": None, "tolerance": 4 / 4096}, 0)
+    assert not reached({"position_rotations": 0, "tolerance": 0}, 0)
+
+
+def test_owned_cleanup_attempts_microscope_despite_stage_ownership_failure():
+    stopped = []
+    scope = SimpleNamespace(adapter=SimpleNamespace(state=lambda: {}, owned=lambda state: True))
+
+    def owned(device, page):
+        if device == "stage":
+            raise OSError("stage state unavailable")
+        return scope
+
+    def stop(device):
+        stopped.append(device)
+        return {"device": device, "outcome": "confirmed"}
+
+    live = acquisition.LiveAcquisition(
+        SimpleNamespace(console=SimpleNamespace(_owned=owned, stop=stop))
+    )
+    assert live.stop_owned("page") == [
+        {"device": "stage", "outcome": "unknown"},
+        {"device": "microscope", "outcome": "confirmed"},
+    ]
+    assert stopped == ["microscope"]
+
+
+def test_owned_cleanup_does_not_stop_another_holder():
+    def stop(device):
+        raise AssertionError("Stop must not be sent without verified ownership")
+
+    item = SimpleNamespace(adapter=SimpleNamespace(state=lambda: {}, owned=lambda state: False))
+    live = acquisition.LiveAcquisition(
+        SimpleNamespace(console=SimpleNamespace(_owned=lambda device, page: item, stop=stop))
+    )
+    assert live.stop_owned("page") == [
+        {"device": "stage", "outcome": "not-owned"},
+        {"device": "microscope", "outcome": "not-owned"},
+    ]

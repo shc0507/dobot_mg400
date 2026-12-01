@@ -110,6 +110,9 @@ The lab is a development bench. Preserve existing protections and expose request
 - The optional 5x/10x/20x/50x sequence advances only after verified autofocus at each lens.
 - Preserve bounded pulse travel and separate search ranges for all 4 lenses. Show search range separately from cumulative movement budget.
 - Relative pulse limits are not physical end stops or absolute height measurements.
+- Sample Search XY calibration uses human stage movements and at least 4 marked raw images per lens. Fit both axes together at 5x, 20x, and 50x; do not move the stage automatically during calibration.
+- Keep the Insert position fixed during calibration. Bind measurements to camera/service identities, stage references, and the selected turret profile.
+- Sample Search autofocus can start at the current height with a selected raw-image region. Preserve the existing autofocus default.
 
 ## Agent Connect control
 
@@ -213,9 +216,10 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Sample Transfer and named positions | `src/orchestrator/transfer_profiles.py`, `transfer_motion.py`, `src/orchestrator/web/sample_transfer.py`, `sample_transfer_preview.py`, `workspaces/sample_transfer.py`, `static/console/sample-transfer.*` | `test_transfer_profiles.py`, `test_console_sample_transfer.py`, `test_console_sample_transfer.mjs`, `test_console_preview.py`, `test_stage_contract.py` | [dashboard.md](docs/dashboard.md) |
 | Turret image-coordinate calibration | `src/microscope/turret_calibration.py`, `src/microscope/service.py`, `src/orchestrator/web/turret.py`, `turret_preview.py`, `static/console/turret.*` | `test_microscope_turret.py`, `test_microscope_turret_service.py`, `test_console_turret.py`, `test_console_turret.mjs`, `test_console_preview.py` | [microscope.md](docs/microscope.md) |
 | Camera-to-robot calibration | `src/vision/calibration.py`, `src/orchestrator/skills/calibrate.py`, `src/orchestrator/rehearsal.py` | `test_vision_calibration.py`, `test_orchestrator_rehearsal.py` | [vision.md](docs/vision.md#相机到机器人校准) |
+| Sample Search acquisition and calibration | `src/orchestrator/sample_search/`, `src/orchestrator/web/sample_search.py`, `workspaces/sample_search.py`, `static/console/sample-search.*`, `src/microscope/raw_snapshot.py` | `test_sample_search*.py`, `test_console_sample_search.py`, `test_console_sample_search.mjs`, `test_microscope_sample_search.py` | [Operating manual](docs/sample-search.en.md) |
 | Calibration drift check | `src/vision/calibration.py`, `service.py`, `src/orchestrator/skills/vision.py` | `test_vision_drift.py` | [vision.md](docs/vision.md#校准漂移检查) |
 | Wrist camera calibration | `src/vision/wrist_camera.py`, `scripts/wrist_camera_calibrate.py`, `config/cameras/wrist.json` | `test_vision_wrist_camera.py` | [vision.md](docs/vision.md#腕部相机校准) |
-| Wrist camera chip dataset | `src/vision/wrist_dataset.py`, `scripts/wrist_chip_dataset.py` | `test_vision_wrist_dataset.py` | [vision.md](docs/vision.md#腕部相机的带标注画面) |
+| Wrist camera chip dataset, chip shuffle, pasted frames and training | `src/vision/wrist_dataset.py`, `scripts/wrist_chip_dataset.py`, `scripts/wrist_chip_shuffle.py`, `scripts/wrist_chip_paste.py`, `scripts/wrist_chip_train.py` | `test_vision_wrist_dataset.py`, `test_vision_wrist_shuffle.py`, `test_vision_wrist_paste.py` | [vision.md](docs/vision.md#腕部相机的带标注画面) |
 | Tray geometry and slot cross-checks | `src/vision/tray.py`, `config/trays/`, `src/vision/service.py` (`observe_slots`), `src/orchestrator/skills/vision.py` | `test_vision_tray.py`, `test_recipe_tray_transfer.py` | [vision.md](docs/vision.md#托盘几何与交叉检查) |
 | Thermal camera | `src/thermal_cam/` | `test_thermal_*.py` | [thermal.md](docs/thermal.md) |
 | Toupcam capture and recording | `src/toupcam_camera/camera.py`, `capture.py` | `test_toupcam_camera.py` | Module docstrings. Keep vendor `toupcam.py` unchanged |

@@ -130,6 +130,11 @@ main { max-width: 1440px; margin: 0 auto; padding: 24px; }
 /* The top band on the console page, in the bright look of DESIGN.md. The passport header keeps the rules above.
  * Header grid: brand, page tabs and actions in row 1, the status strip in row 2, and STOP ALL MOTION as one tall block beside both.
  * Row 1 wraps: when the window is too narrow, the actions and then the tabs move to a new line. */
+.lc-message-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.lc-message-text { min-width: 0; flex: 1 1 200px; overflow-wrap: anywhere; }
+.lc-message-dismiss { flex: 0 0 auto; min-height: 32px; padding: 6px 12px; font-size: 13px; }
+.lc-message-row[hidden], .lc-message-dismiss[hidden] { display: none; }
+
 #lc-top {
   --h-card: var(--lc-card); --h-surface: var(--lc-surface); --h-fill: var(--lc-fill); --h-fill-hover: var(--lc-fill-hover); --h-line: var(--lc-line);
   --h-text: var(--lc-text); --h-text-2: var(--lc-text-2); --h-count: var(--lc-count);

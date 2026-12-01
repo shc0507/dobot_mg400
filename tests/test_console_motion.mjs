@@ -100,6 +100,53 @@ function calibratedStage() {
     positioning_ready: true, lower_limit_set: true, upper_limit_set: true, lower_limit_rotations: min, upper_limit_rotations: max, tolerance: 0.001 })) };
 }
 
+test("clearing repeated command messages preserves controls and new failures reappear", async () => {
+  const page = await mounted({ robot: { ...ROBOT, last_command: { action: "move", result: "error", message: "Outside limits", id: "c1" } } });
+  const refs = page.ws._test.refs();
+  const before = refs.execute.disabled, calls = page.calls.length;
+  assert.equal(refs.armLastBox.hidden, false);
+  refs.armLastClear.click();
+  page.ws._test.update();
+  assert.equal(refs.armLastBox.hidden, true);
+  assert.equal(refs.execute.disabled, before);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot.last_command = { action: "move", result: "error", message: "Outside limits", id: "c2" };
+  page.ws._test.update();
+  assert.equal(refs.armLastBox.hidden, false);
+});
+
+test("clearing alarm details preserves fault and recovery controls", async () => {
+  const page = await mounted({ robot: { ...ROBOT, robot_mode: 9, robot_error: true, locked: true, recoverable: true } });
+  const refs = page.ws._test.refs(), calls = page.calls.length;
+  refs.alarmDismiss.click();
+  assert.equal(refs.alarms.hidden, true);
+  assert.equal(refs.alarmHelp.hidden, false);
+  assert.equal(refs.alarmNote.hidden, false);
+  assert.equal(refs.clear.hidden, false);
+  assert.equal(refs.home.disabled, true);
+  assert.equal(page.ws._test.data.robot.locked, true);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot = { ...ROBOT };
+  page.ws._test.update();
+  page.ws._test.data.robot = { ...ROBOT, robot_mode: 9, robot_error: true, locked: true };
+  page.ws._test.update();
+  assert.equal(refs.alarmDismiss.hidden, false);
+});
+
+test("unknown command results retain their summary and pending results cannot be cleared", async () => {
+  const page = await mounted({ robot: { ...ROBOT, last_command: { action: "move", result: "unknown", message: "Response lost", id: "c1" } } });
+  const refs = page.ws._test.refs(), calls = page.calls.length;
+  refs.armLastClear.click();
+  assert.equal(refs.armLastBox.hidden, false);
+  assert.match(refs.armLast.textContent, /unknown/);
+  assert.doesNotMatch(refs.armLast.textContent, /Response lost/);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot.last_command = { action: "move", result: "pending", id: "c2" };
+  page.ws._test.update();
+  assert.equal(refs.armLastClear.hidden, true);
+  assert.match(refs.armLast.textContent, /pending/);
+});
+
 function pickTarget(page, kind = "xy", clientX = 160, clientY = 80) {
   const position = page.ws._test.refs().stagePosition, surface = position[kind === "xy" ? "xyMap" : "insertMap"];
   surface.getBoundingClientRect = () => ({ left: 60, top: 30, width: 200, height: 100 });
@@ -321,6 +368,8 @@ test("reference badges and the activity list", () => {
 
 test("both languages define the same strings", () => {
   assert.deepEqual(Object.keys(i18n.zh).sort(), Object.keys(i18n.en).sort());
+  assert.equal(i18n.en["view.camera5"], "Wrist");
+  assert.equal(i18n.zh["view.camera5"], "腕部");
 });
 
 test("stage charts read live encoder rotations without loading Position Finder", async () => {
@@ -528,7 +577,7 @@ test("the arm card shows joints, alarms and the service message; Stop arm needs 
   const note = page.root.all().find(node => node.className === "mo-alarm");
   assert.equal(note.hidden, false);
   assert.equal(note.getAttribute("role"), "alert");
-  assert.match(note.textContent, /^Alarm.*Alarm 22: Joint 2 limit.*Clear alarm$/);
+  assert.match(note.textContent, /^Alarm.*Alarm 22: Joint 2 limit.*Clear alarmClear message$/);
   assert.ok(texts.includes("Robot stop is confirmed. Disable the robot before recovery."));
   assert.equal(page.find("Home…").disabled, true);
   assert.equal(page.find("Suction: Suck").disabled, true);
@@ -543,7 +592,7 @@ test("an unconfirmed stop shows in the alarm note with Recover; a quiet arm has 
   const locked = await mounted({ robot: { ...ROBOT, locked: true, stop_unconfirmed: true, recoverable: true } });
   const note = locked.root.all().find(node => node.className === "mo-alarm");
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /^Stop not confirmed.*Check the arm, then press Recover\..*Recover$/);
+  assert.match(note.textContent, /^Stop not confirmed.*Check the arm, then press Recover\..*RecoverClear message$/);
   assert.equal(clearButton(locked).hidden, false);
   assert.equal(clearButton(locked).disabled, false);
   assert.doesNotMatch(locked.root.all().find(node => node.ownText.startsWith("Enabled")).ownText, /Stop not confirmed|Alarm/);
@@ -603,8 +652,8 @@ test("Disable stays offered while the arm jogs; Enable needs a disabled arm and 
 test("each station switches its view with the tabs inside the frame", async () => {
   const page = await mounted();
   for (const [station, labels] of [
-    ["stage", ["Microscope", "Stage", "Microscope side", "Insert rail", "Tray", "Thermal"]],
-    ["arm", ["Insert rail", "Tray", "Microscope side", "Stage", "Microscope", "Thermal"]],
+    ["stage", ["Microscope", "Stage", "Microscope side", "Insert rail", "Tray", "Wrist", "Thermal"]],
+    ["arm", ["Insert rail", "Tray", "Microscope side", "Stage", "Wrist", "Microscope", "Thermal"]],
   ]) {
     const frame = page.root.all().find(node => node.className === "mo-view mo-view-" + station);
     const tabs = frame.all().filter(node => node.className.startsWith("mo-tab") && node.tagName === "BUTTON");

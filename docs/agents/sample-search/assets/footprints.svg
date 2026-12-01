@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1254" height="918" viewBox="0 0 1254 918" role="img" aria-labelledby="title desc">
 <title id="title">Nested physical footprints for Sample Search</title>
-<desc id="desc">A chip contains a saved 5x footprint. That footprint contains a confirmed 20x footprint, which contains the final 50x target view. A 20x fallback is restricted to the saved 5x footprint. A 50x fallback is restricted to the confirmed 20x footprint. Only 5x searches the whole chip. Sizes and positions are illustrative rather than exact magnification ratios.</desc>
+<desc id="desc">The window opening contains a saved 5x footprint. That footprint contains a confirmed 20x footprint, which contains the final 50x target view. The chip can be larger or smaller than the opening. A 20x fallback is restricted to the saved 5x footprint. A 50x fallback is restricted to the confirmed 20x footprint. Only 5x explores the whole opening, mapping its rim and matching during acquisition. Sizes and positions are illustrative rather than exact magnification ratios.</desc>
 <style>
 :root { color-scheme: light dark; }
 .ink { fill: #173044; }
@@ -38,10 +38,10 @@
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" class="arrow"/></marker></defs>
 <g font-family="Arial, Helvetica, sans-serif">
 <text x="36" y="43" font-size="29" class="ink" font-weight="700" text-anchor="start">Each higher objective searches a smaller saved area.</text>
-<text x="36" y="80" font-size="21" class="muted" font-weight="400" text-anchor="start">A footprint is the physical chip area captured by an image.</text>
+<text x="36" y="80" font-size="21" class="muted" font-weight="400" text-anchor="start">A footprint is the physical area captured by an image.</text>
 <path d="M90 140 H699 L749 190 V748 L699 798 H90 L40 748 V190 Z" class="paper" stroke-width="2"/>
-<text x="73" y="190" font-size="18" class="muted" font-weight="700" text-anchor="start">CHIP OUTLINE</text>
-<text x="73" y="225" font-size="21" class="muted" font-weight="400" text-anchor="start">Whole-chip search uses 5x only.</text>
+<text x="73" y="190" font-size="18" class="muted" font-weight="700" text-anchor="start">WINDOW OPENING</text>
+<text x="73" y="225" font-size="21" class="muted" font-weight="400" text-anchor="start">Chip may be larger or smaller.</text>
 <rect x="125" y="277" width="548" height="441" rx="10" class="blue" stroke-width="1.5"/>
 <text x="151" y="316" font-size="25" class="blue-ink" font-weight="700" text-anchor="start">Saved 5x footprint</text>
 <text x="151" y="350" font-size="20" class="blue-ink" font-weight="400" text-anchor="start">Boundary for the 20x fallback</text>

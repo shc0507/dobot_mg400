@@ -21,6 +21,12 @@ def _page():
     return validate_client(value)
 
 
+def _camera_port():
+    """The proxy camera port from X-MG400-Camera-Port, or None without the proxy."""
+    value = request.headers.get("X-MG400-Camera-Port", "")
+    return value if re.fullmatch(r"[0-9]{4,5}", value) and int(value) <= 65535 else None
+
+
 def _device(name):
     if name not in SERVICES:
         raise ServiceError(404, "Unknown console device.")
@@ -55,6 +61,7 @@ def console_blueprints(service, prefix):
             base_path=prefix,
             commit=getattr(getattr(service, "console", None), "commit", "unknown"),
             workspaces=workspaces,
+            camera_port=_camera_port(),
         )
 
     @blueprint.get("/console-static/<name>")

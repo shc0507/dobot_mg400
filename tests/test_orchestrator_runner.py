@@ -364,8 +364,10 @@ def test_inflight_helper_drains_and_is_stopped_before_any_next_step(tmp_path, sk
 
     registry.register("first", first, services=("robot",))
     registry.register("next", next_step, services=("robot",))
+    # The step deadline starts before the skill thread runs. It must outlast
+    # thread startup on a loaded runner so that the command reaches the service.
     with running(
-        tmp_path, registry, ["first", "next"], {"robot": service}, timeout=0.05, gates=(finish,)
+        tmp_path, registry, ["first", "next"], {"robot": service}, timeout=0.5, gates=(finish,)
     ) as (runner, store):
         assert entered.wait(1)
         assert runner.wait() == "held"
@@ -417,7 +419,9 @@ def test_hung_stop_does_not_block_another_services_final_stop(tmp_path):
         registry,
         ["blocked"],
         {"a": a, "b": b},
-        timeout=0.04,
+        # The step deadline starts before the skill thread runs. It must outlast
+        # thread startup on a loaded runner so that the skill reaches the write.
+        timeout=0.5,
         gates=(finish_stop, finish_write),
     ) as (runner, store):
         assert entered.wait(1)

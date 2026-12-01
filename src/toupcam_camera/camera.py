@@ -356,6 +356,12 @@ class MicroscopeCamera:
         self._latest_raw_frame = None
         self._frame_id = 0
         self._captured_at = None
+        self._diagnostic_started_at = None
+        self._published_at = None
+        self._last_read_wait_ms = None
+        self._last_processing_ms = None
+        self._processing_total_ms = 0.0
+        self._processing_max_ms = None
         self._error = None
         self._recording = None
         self._recording_error = None
@@ -380,6 +386,12 @@ class MicroscopeCamera:
             self._latest_frame = self._latest_raw_frame = None
             self._frame_id = 0
             self._captured_at = None
+            self._diagnostic_started_at = time.monotonic()
+            self._published_at = None
+            self._last_read_wait_ms = None
+            self._last_processing_ms = None
+            self._processing_total_ms = 0.0
+            self._processing_max_ms = None
         self._source = self._capture_factory(
             self.camera_index, self.resolution, camera_serial=self.camera_serial
         )
@@ -479,6 +491,41 @@ class MicroscopeCamera:
     # Return the exception that stopped background acquisition, if one occurred.
     def last_error(self):
         return self._error
+
+    def get_diagnostics(self):
+        """Read capture and publication diagnostics without opening a camera.
+
+        SDK reads occur only on this explicit request. Processing time includes
+        stabilization (or the raw-frame copy) and waiting for its lock.
+        """
+        with self._lifecycle_lock:
+            source = self._source
+            with self._frame_condition:
+                now = time.monotonic()
+                publication = {
+                    "frames": self._frame_id,
+                    "elapsed_s": (
+                        None
+                        if self._diagnostic_started_at is None
+                        else now - self._diagnostic_started_at
+                    ),
+                    "frame_age_ms": (
+                        None if self._published_at is None else (now - self._published_at) * 1000
+                    ),
+                    "last_read_wait_ms": self._last_read_wait_ms,
+                    "last_processing_ms": self._last_processing_ms,
+                    "mean_processing_ms": (
+                        self._processing_total_ms / self._frame_id if self._frame_id else None
+                    ),
+                    "max_processing_ms": self._processing_max_ms,
+                }
+            return {
+                "is_open": source is not None,
+                "stabilization_enabled": self.stabilization_enabled,
+                "frame_size": None if source is None else [source.width, source.height],
+                "publication": publication,
+                "capture": None if source is None else source.get_diagnostics(),
+            }
 
     def get_frame(self, wait=True, timeout=2.0, raw=False, copy=True):
         """Get the newest BGR frame; use wait=False from a GUI refresh timer."""
@@ -714,18 +761,27 @@ class MicroscopeCamera:
                 source = self._source
                 if source is None:
                     break
+                read_started = time.monotonic()
                 success, raw = source.read(timeout=0.5)
+                read_finished = time.monotonic()
                 if not success or self._stop_event.is_set() or source is not self._source:
                     continue
                 # Receive time, before stabilization adds its processing time.
                 captured_at = time.time()
                 with self._stabilization_lock:
                     frame = self._stabilize(raw) if self.stabilization_enabled else raw.copy()
+                processed_at = time.monotonic()
+                processing_ms = (processed_at - read_finished) * 1000
                 with self._frame_condition:
                     self._latest_raw_frame = raw
                     self._latest_frame = frame
                     self._frame_id += 1
                     self._captured_at = captured_at
+                    self._published_at = processed_at
+                    self._last_read_wait_ms = (read_finished - read_started) * 1000
+                    self._last_processing_ms = processing_ms
+                    self._processing_total_ms += processing_ms
+                    self._processing_max_ms = max(self._processing_max_ms or 0.0, processing_ms)
                     self._frame_condition.notify_all()
                 with self._recording_lock:
                     session = self._recording

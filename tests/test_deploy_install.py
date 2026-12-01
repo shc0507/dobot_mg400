@@ -1333,6 +1333,9 @@ def test_proxy_dry_run_checks_without_any_host_mutation(host):
         {"MG400_PROXY_PORT": "8080;shutdown"},
         {"MG400_PROXY_PORT": "65536"},
         {"MG400_PROXY_PORT": "8772"},
+        # The camera port, the proxy port plus 1, must be free and valid too.
+        {"MG400_PROXY_PORT": "8771"},
+        {"MG400_PROXY_PORT": "65535"},
     ],
 )
 def test_proxy_invalid_configuration_refuses_before_host_mutation(host, settings):
@@ -1400,11 +1403,21 @@ def test_proxy_rendering_keeps_verified_origins_and_upgrade_defaults(host, modul
     assert "header_up X-Forwarded-Host {http.request.hostport}" in config
     assert "header_up X-Forwarded-For {http.request.remote.host}" in config
     assert "header_up -Forwarded" in config and "header_up -X-Real-IP" in config
-    assert "Authorization" not in config and "Origin" not in config
+    # The camera port answers cross-origin video reads; no route rewrites Origin.
+    assert "Authorization" not in config
+    assert "Origin" not in config.replace("Access-Control-Allow-Origin", "")
     assert "versions 1.1" in config and "read_timeout 60s" in config
     assert "response_header_timeout 60s" in config
     assert "Upgrade" not in config and "Connection" not in config  # Caddy forwards upgrades itself.
-    assert config.count("handle_path ") == 1 and "handle_path /camera/*" in config
+    assert config.count("handle_path /camera/*") == 2
+    # The videos have a port of their own, so they cannot use up the console connections.
+    camera_site = config.index("http://:8081 {")
+    assert "bind [::1]" in config[camera_site:]
+    assert config.index("import instrument 127.0.0.1:1985", camera_site) > camera_site
+    assert "header >Access-Control-Allow-Origin *" in config[camera_site:]
+    lab_route = config[config.index("handle /lab/*") : camera_site]
+    assert "request_header X-MG400-Camera-Port 8081" in lab_route
+    assert "/lab" not in config[camera_site:]
     # Only the Lab Console, its control socket and the camera streams are proxied.
     assert config.count("handle /") == 1 and "handle /lab/*" in config
     from orchestrator.__main__ import SOCKET_PORT
@@ -1640,7 +1653,7 @@ def test_nvenc_previews_keep_fast_start_and_use_3_mbit(module):
     assert "libx264" not in rendered
     for number in range(1, 4):
         assert f"  camera{number}_h264: ffmpeg:camera{number}#video=h264#bitrate=3M\n" in rendered
-    assert "  microscope_h264: ffmpeg:microscope#video=h264#bitrate=3M\n" in rendered
+    assert f"  microscope_h264: {module.microscope_preview_source(nvenc=True)}\n" in rendered
 
 
 def test_nvenc_adds_h265_previews_without_sei_at_2_mbit(module):
@@ -1655,9 +1668,49 @@ def test_nvenc_adds_h265_previews_without_sei_at_2_mbit(module):
     assert "  camera1_h265: ffmpeg:camera1#video=h265#bitrate=2M\n" in rendered
     assert "  camera2_h265: ffmpeg:camera2#video=h265#bitrate=2M\n" in rendered
     assert "  camera3_h265: ffmpeg:camera3#video=h265#bitrate=2M\n" in rendered
-    assert "  microscope_h265: ffmpeg:microscope#video=h265#bitrate=2M\n" in rendered
+    assert (
+        f"  microscope_h265: {module.microscope_preview_source(nvenc=True, hevc=True)}\n"
+        in rendered
+    )
     assert "_h265" not in module.render_go2rtc(DEVICES, modes=modes)
     assert "hevc_nvenc" not in module.render_go2rtc(DEVICES, modes=modes)
+
+
+@pytest.mark.parametrize(
+    "nvenc,hevc,codec,rate",
+    [
+        (False, False, "libx264", "3M"),
+        (True, False, "h264_nvenc", "3M"),
+        (True, True, "hevc_nvenc", "2M"),
+    ],
+)
+def test_microscope_native_encoder_is_isolated_and_rate_bounded(module, nvenc, hevc, codec, rate):
+    source = module.microscope_preview_source(nvenc=nvenc, hevc=hevc)
+    assert source.startswith("ffmpeg:http://127.0.0.1:8770/api/camera/microscope/full.mjpeg#input=")
+    # go2rtc NewProducer defers any URL containing {input}, before ffmpeg sees it.
+    assert "{input}" not in source
+    assert "#input=microscope_mjpeg#" in source
+    assert f"#video={'h265' if hevc else 'h264'}/microscope#" in source
+    assert source.endswith(f"#bitrate={rate}")
+    templates = module.microscope_preview_templates(nvenc=nvenc)
+    assert "-f mpjpeg" in templates and "-i {input}" in templates
+    assert "setpts=(RTCTIME-RTCSTART)/1000" in templates
+    assert "-enc_time_base:v 1/1000" in templates
+    assert f"-c:v {codec}" in templates
+    assert "-level:v 4.1" not in templates and "scale=" not in templates
+    assert "-fps_mode passthrough" in templates
+    rendered = module.render_go2rtc(DEVICES, nvenc=nvenc)
+    assert templates in rendered
+    assert "  microscope: http://127.0.0.1:8770/api/camera/microscope/mjpeg\n" in rendered
+    shared = module.H264_NVENC if nvenc else module.H264_X264
+    assert shared in rendered and "-level:v 4.1" in shared
+    for number in range(1, len(DEVICES) + 1):
+        assert (
+            f"camera{number}_h264: ffmpeg:camera{number}#video=h264#bitrate={3 if nvenc else 4}M\n"
+            in rendered
+        )
+        if nvenc:
+            assert f"camera{number}_h265: ffmpeg:camera{number}#video=h265#bitrate=2M\n" in rendered
 
 
 def test_nvenc_gives_a_large_camera_an_h265_preview_with_arrival_timestamps(module):
@@ -1707,7 +1760,7 @@ def test_camera_configuration_renders_exact_device_count(module, count):
     # go2rtc reads the microscope preview only for an H.264 viewer: it is not preloaded.
     assert rendered.endswith(
         "  microscope: http://127.0.0.1:8770/api/camera/microscope/mjpeg\n"
-        "  microscope_h264: ffmpeg:microscope#video=h264#bitrate=3M\n"
+        f"  microscope_h264: {module.microscope_preview_source()}\n"
     )
     assert "microscope: video" not in rendered
 

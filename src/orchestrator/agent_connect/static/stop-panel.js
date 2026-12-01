@@ -31,12 +31,19 @@
     constructor({ request, changed = () => {}, createId = () => root.crypto.randomUUID() }) {
       Object.assign(this, { request, changed, createId, source: "live", status: null, items: [], audit: null, sourceStatus: null, error: "", generation: 0, reading: false });
       this.details = new Map(); this.detailLoading = new Set();
+      this.messages = new Map(); this.messageAttempt = 0;
     }
     setContext(source, status) {
       if (source !== this.source) { this.generation++; this.source = source; this.items = []; this.details.clear(); this.detailLoading.clear(); this.audit = null; this.sourceStatus = null; this.error = ""; this.reading = false; }
       this.status = status; this.changed();
     }
     get enabled() { return ["mock", "live"].includes(this.source); }
+    messageVisible(slot, text, identity = "") {
+      const key = text ? JSON.stringify([this.source, this.status?.command_boot_id, this.status?.boot_id, identity, text]) : "";
+      if (this.messages.get(slot)?.key !== key) this.messages.set(slot, { key, dismissed: false });
+      return Boolean(key) && !this.messages.get(slot)?.dismissed;
+    }
+    clearMessage(slot) { const message = this.messages.get(slot); if (message) message.dismissed = true; this.changed(); }
     save(record, origin = record?.relay_source || "console") {
       if (!record?.request_id) return;
       if (record.relay_sources) { for (const [source, item] of Object.entries(record.relay_sources)) this.save(item, source); return; }
@@ -47,6 +54,7 @@
     }
     async send(target) {
       if (!this.enabled || !targets.includes(target)) return;
+      this.messageAttempt++;
       const source = this.source, generation = this.generation;
       const body = { request_id: this.createId(), target };
       this.save({ ...body, requested_at: Date.now() / 1000, status: "pending", sender: null }, "pending"); this.changed();
@@ -69,6 +77,7 @@
     }
     async loadDetails(id) {
       if (this.detailLoading.has(id)) return;
+      this.messageAttempt++;
       const generation = this.generation, source = this.source; this.detailLoading.add(id);
       try { const item = await this.request("stops/" + encodeURIComponent(id), undefined, source); if (generation === this.generation) { this.save(item); this.details.set(id, item); } }
       catch { if (generation === this.generation) this.error = "Detailed Stop results are unavailable."; }
@@ -77,20 +86,37 @@
     start() { if (!this.timer) { this.refresh(); this.timer = setInterval(() => this.refresh(), 1500); } }
     stop() { this.generation++; clearInterval(this.timer); this.timer = null; this.reading = false; }
   }
-  function mount(container, { request }) {
+  function mount(container, { request, dismissMessages = false, clearMessageLabel = () => "Clear message" }) {
     const make = (tag, text, className) => { const node = document.createElement(tag); if (text) node.textContent = text; if (className) node.className = className; return node; };
     const title = make("h3", "Device Stop"), note = make("p", "", "section-note aoc-help"), buttons = make("div", "", "stream-actions aoc-actions"), error = make("p", "", "live-error aoc-error"), audit = make("p", "", "section-note aoc-help");
     error.setAttribute("role", "alert"); audit.setAttribute("role", "status");
+    const errorRow = make("div", "", "aoc-message"), auditRow = make("div", "", "aoc-message"), resultSummary = make("p", "", "section-note aoc-help");
+    resultSummary.setAttribute("role", "status");
+    const clearError = make("button", clearMessageLabel(), "lc-button lc-message-dismiss"), clearAudit = make("button", clearMessageLabel(), "lc-button lc-message-dismiss");
+    clearError.type = clearAudit.type = "button";
+    clearError.onclick = () => client.clearMessage("error"); clearAudit.onclick = () => client.clearMessage("audit");
+    errorRow.append(error, clearError); auditRow.append(audit, clearAudit);
     const history = make("details", "", "stop-history"), summary = make("summary", "Stop history"), rows = make("div", "", "stop-rows"); history.append(summary, rows);
     const buttonNodes = targets.map(target => { const button = make("button", "Stop " + labels[target], "aoc-stop"); button.type = "button"; button.dataset.stopTarget = target; button.onclick = () => client.send(target); buttons.append(button); return button; });
-    const refresh = make("button", "Refresh Stop history"); refresh.type = "button"; refresh.onclick = () => client.refresh(); history.append(refresh);
-    container.append(title, note, buttons, error, audit, history);
+    const refresh = make("button", "Refresh Stop history"); refresh.type = "button"; refresh.onclick = () => { client.messageAttempt++; client.messages.clear(); client.refresh(); }; history.append(refresh);
+    container.append(title, note, buttons, errorRow, auditRow, resultSummary, history);
     let displayed = null;
     function render() {
       note.textContent = client.source === "mock" ? "Stops local simulated devices. Operator control is not required." : "Stops physical equipment. Connection access and operator control are not required.";
       buttonNodes.forEach(button => { button.disabled = !client.enabled; });
-      error.hidden = !client.error; error.textContent = client.error;
-      audit.textContent = [auditMessage(client.audit), sourceMessage(client.sourceStatus)].filter(Boolean).join(" "); audit.hidden = !audit.textContent;
+      const errorVisible = client.messageVisible("error", client.error, client.messageAttempt);
+      error.hidden = !client.error || (dismissMessages && !errorVisible); error.textContent = client.error;
+      errorRow.hidden = error.hidden; clearError.hidden = !dismissMessages || !errorVisible;
+      const auditText = [auditMessage(client.audit), sourceMessage(client.sourceStatus)].filter(Boolean).join(" ");
+      const auditVisible = client.messageVisible("audit", auditText, JSON.stringify([client.audit, client.sourceStatus]));
+      audit.textContent = auditText;
+      if (dismissMessages && auditText && !auditVisible) audit.textContent = /unavailable|could not/.test(auditText) ? "Stop history: incomplete." : "Stop history: saving.";
+      audit.hidden = !auditText; auditRow.hidden = audit.hidden; clearAudit.hidden = !dismissMessages || !auditVisible;
+      clearError.textContent = clearAudit.textContent = clearMessageLabel();
+      const latest = new Map();
+      for (const item of client.items) if (!latest.has(item.target)) latest.set(item.target, item.status);
+      resultSummary.textContent = [...latest].map(([target, status]) => `${labels[target] || target}: ${status}`).join(" · ");
+      resultSummary.hidden = !dismissMessages || !latest.size;
       const signature = JSON.stringify([client.items, [...client.details]]);
       if (signature === displayed) return; displayed = signature;
       const open = new Set([...rows.children].filter(row => row.open).map(row => row.dataset.requestId));

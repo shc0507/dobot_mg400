@@ -41,6 +41,7 @@
       "target.gas": "Gas {n}",
       "outcome.unknown": "The outcome is unknown. Check the device before you continue.",
       "control.lost": "Control of {device} ended: {message}",
+      "message.clear": "Clear message",
     },
     zh: {
       "console.name": "WuLab 控制台",
@@ -67,6 +68,7 @@
       "target.gas": "气体 {n}",
       "outcome.unknown": "结果未知。继续前请检查设备。",
       "control.lost": "{device} 的控制已结束：{message}",
+      "message.clear": "清除消息",
     },
   };
 
@@ -168,7 +170,7 @@
     base: "", page: "", lang: "en", snapshot: null, stateAt: -Infinity,
     stateListeners: new Set(), languageListeners: new Set(), mounted: new Set(),
     active: "", beatTimer: null, pollTimer: null, beatBusy: false, polling: false,
-    knownControl: new Map(), doc: null, band: null,
+    knownControl: new Map(), doc: null, band: null, notice: null,
   };
   // current: the stop that the band shows. known: operation ids that this page has seen.
   const stops = { current: null, known: new Set(), primed: false };
@@ -188,6 +190,7 @@
   function isStop(path, data) {
     if (["/api/stop", "/api/dashboard/motion", "/api/dashboard/heat", "/api/dashboard/gas",
       "/api/console/ws/process/gas-stop", "/api/console/ws/sample-transfer/stop",
+      "/api/console/ws/sample-search/stop",
       "/api/console/ws/motion/stage/release"].includes(path)) return true;
     if (path.startsWith("/api/console/stop/")) return SERVICES.includes(path.slice("/api/console/stop/".length));
     return path === "/api/console/ws/motion/keys" && data && Object.keys(data).length === 2 &&
@@ -349,11 +352,20 @@
   }
 
   function notify(text, level = "info") {
+    shell.notice = text ? { text: clean(text), level } : null;
+    renderNotice();
+  }
+
+  function renderNotice() {
     const box = $("lc-notice");
     if (!box) return;
-    box.textContent = clean(text);
-    box.className = "lc-notice " + level;
-    box.hidden = !text;
+    const notice = shell.notice;
+    box.replaceChildren(...(notice ? [
+      el("span", { class: "lc-message-text", text: notice.text }),
+      el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"), onclick: () => notify("") }),
+    ] : []));
+    box.className = "lc-notice lc-message-row " + (notice?.level || "info");
+    box.hidden = !notice;
   }
 
   function deviceName(id) { return t("service." + id); }
@@ -490,6 +502,7 @@
     renderControls();
     renderStrip();
     renderBand();
+    renderNotice();
     for (const listener of shell.languageListeners) { try { listener(shell.lang); } catch (error) { console.error(error); } }
   }
 
@@ -718,6 +731,6 @@
     register, start, strings, shell, setAuthority,
     logic: { translate, pickLanguage, serviceChip, runsChip, chips, filterEvents, latestOperation, stopView, isStop },
     STALE_MS, BEAT_MS, SERVICES,
-    _internal: { request, relay, take, release, beat, applyControl, poll, setLanguage, myControls, connect, link, stop, stopAll, safetyStop, stops, authority, refreshAuthority },
+    _internal: { request, relay, take, release, beat, applyControl, poll, setLanguage, myControls, connect, link, stop, stopAll, safetyStop, stops, authority, refreshAuthority, notify },
   };
 });

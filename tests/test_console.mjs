@@ -109,6 +109,25 @@ test("translation falls back to English and fills variables", () => {
   for (const key of Object.keys(LabConsole.strings.en)) assert.ok(key in LabConsole.strings.zh, key);
 });
 
+test("clearing a notice sends no request and a later error can appear again", () => {
+  const { LabConsole, calls } = load();
+  const view = page();
+  LabConsole.shell.doc = view.doc;
+  const box = view.nodes.get("lc-notice");
+  LabConsole._internal.notify("Request failed", "error");
+  assert.equal(box.hidden, false);
+  assert.equal(box.children[1].textContent, "Clear message");
+  box.children[1].click();
+  assert.equal(box.hidden, true);
+  assert.equal(box.textContent, "");
+  assert.deepEqual(calls, []);
+  LabConsole._internal.notify("Request failed", "error");
+  LabConsole._internal.setLanguage("zh");
+  assert.equal(box.hidden, false);
+  assert.equal(box.children[1].textContent, "清除消息");
+  assert.match(box.textContent, /Request failed/);
+});
+
 test("status chips always carry text and turn stale without fresh state", () => {
   const { LabConsole } = load();
   const { serviceChip, chips, runsChip } = LabConsole.logic;

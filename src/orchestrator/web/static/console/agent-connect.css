@@ -25,5 +25,7 @@
 .ac-observations pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 ui-monospace,Consolas,monospace;max-height:280px;overflow:auto}
 .ac-error{color:#b64c28}.ac-details{padding:20px;margin-top:18px}.ac-details>summary{cursor:pointer;font-weight:600}
 .ac-diagnostics{display:grid;gap:18px;padding-top:20px}
+#ws-agent-connect .ac-message{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+#ws-agent-connect .ac-message p{flex:1 1 220px}
 @media(max-width:1000px){.ac-observations{grid-template-columns:1fr}.ac-heading{align-items:flex-start;flex-direction:column}}
 @media(max-width:540px){#ws-agent-connect{padding:16px}.ac-tabs{width:100%}.ac-tabs button{flex:1}.ac-guide{padding:20px}.ac-guide-links{flex-direction:column}}

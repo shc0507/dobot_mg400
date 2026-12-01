@@ -37,6 +37,7 @@ Console 用明确编写的程序实现驱动、检查和操作。智能体是独
 | 3 轴位移台运动、编码器转数和限位 | [位移台控制器](docs/stage-panel.md) |
 | 样品转移、命名位置、相机和 Twin 视图 | [Console 工作区](docs/dashboard.md) |
 | 物镜选择、调焦、校准和录像 | [显微镜](docs/microscope.md) |
+| 显微镜原始图像与图像到位移台的引导配准 | [样品搜索操作手册](docs/sample-search.md) |
 | 温度、气体流量、程序和恢复 | [炉](docs/furnace.md) |
 | 热成像测量与区域 | [热成像相机](docs/thermal.md) |
 | 芯片检测、托盘几何和相机校准 | [视觉](docs/vision.md) |

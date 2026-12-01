@@ -37,6 +37,7 @@ Before hardware operation, read the prerequisites and Stop instructions in the r
 | 3-axis stage motion, encoder rotations, and limits | [Stage controller](docs/stage-panel.en.md) |
 | Sample Transfer, named positions, cameras, and the Twin view | [Console workspaces](docs/dashboard.en.md) |
 | Objective selection, focus, calibration, and recordings | [Microscope](docs/microscope.en.md) |
+| Raw microscope images and guided image-to-stage calibration | [Sample Search operating manual](docs/sample-search.en.md) |
 | Temperature, gas flow, sequences, and recovery | [Furnace](docs/furnace.en.md) |
 | Thermal measurements and regions | [Thermal camera](docs/thermal.en.md) |
 | Chip detection, tray geometry, and camera calibration | [Vision](docs/vision.en.md) |

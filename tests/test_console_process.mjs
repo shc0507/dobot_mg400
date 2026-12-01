@@ -760,6 +760,103 @@ test("a failed microscope command shows its reason until the next command", asyn
   assert.equal(role(healthy.root, "scope-note").hidden, true);
 });
 
+test("Clear message hides a failed command across polls without changing device state or sending commands", async () => {
+  const status = statusBody();
+  status.microscope.last_command = { id: "failed-1", action: "select_objective", result: "failed", message: "Marker not found" };
+  const { root, calls, logic, setLang } = await load({ status });
+  const before = structuredClone(status), count = calls.length;
+  assert.equal(role(root, "scope-note-dismiss").textContent, "Clear message");
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(role(root, "objective-1").disabled, false);
+  await logic._internal.poll();
+  setLang("zh");
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(role(root, "scope-note-dismiss").textContent, "清除消息");
+  status.microscope.last_command.id = "failed-2";
+  await logic._internal.poll();
+  assert.equal(role(root, "scope-note").hidden, false);
+  role(root, "scope-note-dismiss").click();
+  role(root, "objective-1").click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "select_objective", { id: 1 }]]);
+});
+
+test("autofocus and recording errors stay cleared across polls but show new failures", async () => {
+  const status = statusBody();
+  status.microscope.last_command = { id: "af-1", action: "autofocus", result: "failed", message: "No sharp image" };
+  status.microscope.autofocus_run = { phase: "failed", objective_id: 0, error: "No sharp image" };
+  status.microscope.recording = { id: "rec-1", status: "failed", frame_count: 10, error: "Camera stream ended" };
+  const { root, logic, calls } = await load({ status });
+  const count = calls.length, before = structuredClone(status);
+  for (const name of ["af-error", "rec-error"]) role(root, name + "-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  status.microscope.recording.frame_count = 11;
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) assert.equal(role(root, name).hidden, true);
+  assert.match(role(root, "af-step-0").textContent, /Failed/);
+  assert.equal(role(root, "af-local").disabled, false);
+  assert.equal(role(root, "record").disabled, false);
+  status.microscope.last_command.id = "af-2";
+  status.microscope.recording.id = "rec-2";
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) {
+    assert.equal(role(root, name).hidden, false);
+    role(root, name + "-dismiss").click();
+  }
+  status.microscope.autofocus_run.error = status.microscope.recording.error = null;
+  await logic._internal.poll();
+  status.microscope.autofocus_run.error = "No sharp image";
+  status.microscope.recording.error = "Camera stream ended";
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) assert.equal(role(root, name).hidden, false);
+});
+
+test("clearing fault details keeps locks, fault indicators, recovery and Stop available", async () => {
+  const status = statusBody();
+  status.furnace.locked = status.microscope.locked = true;
+  status.furnace.fault = { code: "recovery", message: "Saved fault requires acknowledgement" };
+  status.microscope.fault = { code: "motor", message: "Motor is unavailable" };
+  const { root, calls, logic } = await load({ status });
+  const count = calls.length, before = structuredClone(status);
+  role(root, "furnace-note-dismiss").click();
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  await logic._internal.poll();
+  assert.equal(role(root, "furnace-note").textContent, "Fault");
+  assert.equal(role(root, "scope-note").textContent, "Fault. Only Stop is allowed.");
+  assert.equal(role(root, "acknowledge").hidden, false);
+  assert.equal(role(root, "acknowledge").disabled, false);
+  assert.equal(role(root, "apply").disabled, true);
+  assert.equal(role(root, "objective-1").disabled, true);
+  assert.equal(role(root, "stop-furnace").disabled, false);
+  assert.equal(role(root, "stop-microscope").disabled, false);
+  status.furnace.fault.message = "A different furnace fault";
+  await logic._internal.poll();
+  assert.match(role(root, "furnace-note").textContent, /different furnace fault/);
+});
+
+test("clearing a message does not release busy or ownership guards, and missing status is not recovery", async () => {
+  const status = statusBody();
+  status.microscope.busy = true;
+  status.microscope.last_command = { id: "failed-1", action: "autofocus", result: "failed", message: "No sharp image" };
+  let missing = false;
+  const { root, logic, calls } = await load({ status, owns: [], requestOverride: name => name === "status" && missing ? null : undefined });
+  const count = calls.length;
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.equal(role(root, "objective-1").disabled, true);
+  assert.equal(role(root, "stop-microscope").disabled, false);
+  missing = true; await logic._internal.poll();
+  missing = false; await logic._internal.poll();
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(status.microscope.busy, true);
+});
+
 test("camera tiles come from LabCameras when it exists", async () => {
   const views = [];
   const cameras = { tile: (view, options) => { assert.equal(typeof options.api.t, "function"); views.push(view); return new Element("figure"); } };

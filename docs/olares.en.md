@@ -35,7 +35,7 @@ The owner installs and starts vision, then runs `labctl gpu` to read GPU memory 
 
 ## Single-port proxy
 
-The `proxy` service provides 1 VPN port for the AI Chemistry Console and the camera streams.
+The `proxy` service provides the AI Chemistry Console and the camera streams on the proxy port. The live video of the console uses the camera port, which is the proxy port plus 1.
 It uses a Caddy 2 binary supplied through `--caddy PATH`.
 The installer writes `/etc/mg400/Caddyfile` and installs `/usr/local/lib/mg400/caddy`.
 It never downloads Caddy or starts the proxy.
@@ -48,7 +48,7 @@ MG400_PROXY_PORT=8080
 ```
 
 The proxy address must be 1 numeric loopback or VPN address, without a wildcard.
-The proxy port must be from `1024` to `65535` and differ from every upstream port.
+The proxy port must be from `1024` to `65534`. The proxy port and the camera port must differ from every upstream port.
 
 The main proxy template has these routes:
 
@@ -62,6 +62,7 @@ The main proxy template has these routes:
 `<view>` is `camera1` to `camera5`. For `/camera/<view>.mp4` and `/camera/<view>.mjpeg`, `<view>` can also be `microscope`.
 The proxy redirects the root path `/` to the AI Chemistry Console at `/lab/` with `302`. It redirects `/camera` and `/lab` to the same path with a trailing slash with `308`. Other paths return `404`. See the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console).
 The camera routes forward only video streams and single frames. The Cameras workspace of the console uses them.
+The camera port (default `8081`) has only the `/camera/*` routes and permits cross-origin reads. The proxy adds `X-MG400-Camera-Port` to `/lab/` requests, and the console page loads its video from that port. Each live video holds 1 browser connection, and a browser opens at most 6 connections to 1 host and port. On a separate port, the video cannot block the console state, heartbeat and control requests. A page that does not come through the proxy loads its video from its own origin.
 The proxy does not forward the robot, stage, thermal, furnace, microscope, or vision services.
 The console, the command-line tools, and the recipe runner call them directly on `127.0.0.1`.
 
@@ -77,7 +78,7 @@ After configuration, install the supplied binary and check the generated configu
 ```
 
 Start the proxy explicitly with `labctl start proxy`.
-Permit TCP `8080` through the VPN, or the configured proxy port.
+Permit TCP `8080` and `8081` through the VPN, or the configured proxy port and the next port.
 Open `http://100.64.0.1:8080/`. The proxy redirects it to the AI Chemistry Console.
 After an update, the installer can reuse the installed binary without `--caddy`.
 
@@ -313,20 +314,21 @@ Socket operations retain their 2-second timeout; this is not a total shutdown de
 The video streams are capped at 30 fps, including when capture uses `1920x1080@60`.
 A viewer can ask for a lower rate with `?fps=N`, from 1 to 30, for example `/camera/camera2.mjpeg?fps=5`. Other query values return 404.
 Each preloaded stream also has 1 H.264 preview at `/camera/<view>.mp4`, as fragmented MP4 at the camera frame rate. A stream wider than 640 gets at most 4 Mbit/s, or 3 Mbit/s with NVENC. Other streams get 2 Mbit/s. This route accepts only the query `codec=h265`.
-go2rtc reads the `1296x968` microscope preview from `http://127.0.0.1:8770/api/camera/microscope/mjpeg`. It serves it as H.264 at `/camera/microscope.mp4`, at most 3 Mbit/s.
-go2rtc reads the microscope preview only while an H.264 viewer is open. If the microscope service has no frame, `/camera/microscope.mp4` returns 502, and the console uses `/camera/microscope.mjpeg`. The preview reads this MJPEG from go2rtc, and relays the full-size still `/camera/microscope.png` from the microscope service.
+go2rtc reads native microscope frames from `http://127.0.0.1:8770/api/camera/microscope/full.mjpeg` over HTTP, at up to 15 fps. The configured frame size is `2592x1944`. It serves compressed video at `/camera/microscope.mp4`, with limits of 3 Mbit/s for H.264 and 2 Mbit/s for H.265 with NVENC.
+go2rtc reads these frames only while a compressed-video viewer is open. If the microscope service has no frame, `/camera/microscope.mp4` returns 502, and the console uses `/camera/microscope.mjpeg`. This fallback still uses the reduced `1296x968` stream from `http://127.0.0.1:8770/api/camera/microscope/mjpeg` through go2rtc. The preview service also relays the full-size still `/camera/microscope.png` from the microscope service.
+Both Consoles share these microscope streams. The video frame-rate limit does not change full-resolution capture, autofocus, or recording. Other cameras retain their capture modes, encoders, and bandwidth limits.
 `/camera/fps.json` returns, for each MJPEG stream, the frames per second that each viewer got in the last 2 s. A stream with no viewer has `null`. The console reads these values for the camera status.
 go2rtc starts an ffmpeg encoder when the first viewer opens an H.264 preview, and stops it after the last viewer leaves.
 ffmpeg estimates the input frame rate from 2 frames (`-fpsprobesize 2`). It sends each source frame once with its source timestamp (`-enc_time_base:v 1/90000`), and 1 keyframe each 1 s. By default, the encoder rounds timestamps to a grid of the estimated rate. If the estimate is not 30 fps, about 8% of frames come in pairs 1 tick apart with a gap after them, and the view flickers. Thus a new view shows its first frame in about 1 s, also for the microscope at a low frame rate. `-fps_mode` needs ffmpeg 5.1 or later.
 The installer runs ffmpeg to test `h264_nvenc`. If the test passes, the H.264 previews use the NVIDIA GPU encoder. If not, they use `libx264`. After you change the GPU or its driver, run the installer again.
 With NVENC, each preview also has an H.265 version from `hevc_nvenc`. Each H.265 preview gets at most 2 Mbit/s. A request for `/camera/<view>.mp4?codec=h265` gets H.265. If the host has no H.265 preview, it gets H.264. If go2rtc has none of the requested previews, the route returns 404. If go2rtc does not answer, it returns 502.
-With NVENC, a stream above `1280x720` has only an H.265 preview, except the side stream. The preview has the resolution of the capture mode. The wrist camera preview gets at most 6 Mbit/s, because it shows what the arm sees. Other large previews get at most 3 Mbit/s. With these caps, all previews and the control traffic fit the relayed VPN link of about 22 Mbit/s.
+With NVENC, a USB camera stream above `1280x720` has only an H.265 preview, except the side stream. The preview has the resolution of the capture mode. The wrist camera preview gets at most 6 Mbit/s, because it shows what the arm sees. Other large previews get at most 3 Mbit/s. With these caps, all previews and the control traffic fit the relayed VPN link of about 22 Mbit/s.
 RTP cannot carry a JPEG wider than 2040, so ffmpeg reads the MJPEG of this stream through HTTP.
 A camera can send fewer frames than its mode. Each frame gets its arrival time as timestamp, so the preview frame rate is the real frame rate.
 The go2rtc 1.9.14 release does not split RTP aggregation packets. When ffmpeg puts a small frame and its SEI into 1 packet, browser decoding stops after the first frame.
 Thus the H.265 encoder removes SEI (`-bsf:v filter_units=remove_types=39|40`). The H.264 NVENC encoder also removes SEI (`-bsf:v filter_units=remove_types=6`). If not, the MP4 preview loses the 2 small frames after each keyframe.
 NVENC cuts a `3840x2160` frame into 2 slices, and ffmpeg also puts them into 1 packet. Thus a large preview must use go2rtc with the patch `deploy/go2rtc/aggregation-packets.patch`.
-ffmpeg reads and returns the stream through RTSP, which listens only on `127.0.0.1:8554`. If ffmpeg is not installed on the host, the H.264 preview returns 502.
+ffmpeg returns encoded video through RTSP, which listens only on `127.0.0.1:8554`. It reads native microscope frames and large camera frames over HTTP. Other inputs use RTSP. If ffmpeg is not installed on the host, the H.264 preview returns 502.
 Single-frame requests to `/camera/<view>.jpg` use the same go2rtc stream, at its configured resolution. They do not switch mode or open another device capture. Some cameras send cut frames first when capture starts. go2rtc with the patch `deploy/go2rtc/v4l2-cut-jpeg.patch` drops frames without a JPEG end marker.
 The full-resolution still `/camera/<view>.full.jpg` is different: during the still, go2rtc captures only this 1 camera at `4000x3000@15`, and the other views pause. The wrist camera captures at `3840x2160@30`. A camera with a mode above `1280x720` keeps its own mode. It returns 409 while the microscope uses the side stream. It returns 503 if another still does not finish within 45 s. See [Cameras workspace](dashboard.en.md#cameras-workspace).
 

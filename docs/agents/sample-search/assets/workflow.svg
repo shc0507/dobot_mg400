@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1286" height="1084" viewBox="0 0 1286 1084" role="img" aria-labelledby="title desc">
 <title id="title">Proposed Sample Search workflow</title>
-<desc id="desc">Search the whole chip at 5x and save a candidate image and physical footprint. Try direct alignment at 20x. A usable image with no match permits a search only within the saved 5x footprint. After 20x confirmation, save its footprint and try direct alignment at 50x. A usable image with no match permits the 50x fallback only within the confirmed 20x footprint. Success requires final verification. A rejected 20x candidate returns to the remaining 5x candidates. An unresolved 50x result stops for review and preserves the confirmed 20x result. Only complete usable coverage without a match supports a not-found result. Unresolved or incomplete results do not permit a whole-chip high-magnification search.</desc>
+<desc id="desc">Explore the furnace window opening at 5x with brief capture stops. Map the boundary and match each view, then save a candidate image and physical footprint. Try direct alignment at 20x. A usable image with no match permits a search only within the saved 5x footprint. After 20x confirmation, save its footprint and try direct alignment at 50x. A usable image with no match permits the 50x fallback only within the confirmed 20x footprint. Success requires final verification. A rejected 20x candidate returns to the saved 5x exploration queue. An unresolved 50x result stops for review and preserves the confirmed 20x result. Only a supported opening boundary and complete usable coverage without a match support a not-found result. Unresolved results do not permit a whole-window high-magnification search.</desc>
 <style>
 :root { color-scheme: light dark; }
 .ink { fill: #173044; }
@@ -40,10 +40,10 @@
 <text x="36" y="43" font-size="29" class="ink" font-weight="700" text-anchor="start">Find the feature at 5x. Verify it at 20x and 50x.</text>
 <text x="36" y="80" font-size="20" class="muted" font-weight="400" text-anchor="start">Proposed workflow · Direct alignment comes before a bounded local search.</text>
 <rect x="36" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
-<text x="60" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">5x · WHOLE CHIP</text>
+<text x="60" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">5x · WINDOW OPENING</text>
 <text x="60" y="204" font-size="24" class="ink" font-weight="700" text-anchor="start">Search for a rough match</text>
-<text x="60" y="241" font-size="20" class="muted" font-weight="400" text-anchor="start">Acquire overlapping 5x views.</text>
-<text x="60" y="270" font-size="20" class="muted" font-weight="400" text-anchor="start">Select a candidate for verification.</text>
+<text x="60" y="241" font-size="20" class="muted" font-weight="400" text-anchor="start">Brief stops, overlapping views.</text>
+<text x="60" y="270" font-size="20" class="muted" font-weight="400" text-anchor="start">Map opening and match each view.</text>
 <rect x="490" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
 <text x="514" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">SAVE THE 5x VIEW</text>
 <text x="514" y="207" font-size="21" class="muted" font-weight="400" text-anchor="start">Save the image, stage position,</text>
@@ -105,6 +105,6 @@
 <text x="60" y="725" font-size="20" class="muted" font-weight="400" text-anchor="start">Keep partial images and coverage.</text>
 <text x="60" y="756" font-size="20" class="muted" font-weight="400" text-anchor="start">Do not expand the search beyond</text>
 <text x="60" y="787" font-size="20" class="muted" font-weight="400" text-anchor="start">the allowed physical footprint.</text>
-<text x="36" y="1051" font-size="21" class="muted" font-weight="400" text-anchor="start">No whole-chip scan at 20x or 50x. An accepted motion command does not verify a feature.</text>
+<text x="36" y="1051" font-size="21" class="muted" font-weight="400" text-anchor="start">No whole-window scan at 20x or 50x. An accepted motion command does not verify a feature.</text>
 </g>
 </svg>

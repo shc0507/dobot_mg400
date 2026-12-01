@@ -389,6 +389,33 @@ def nvenc_available(run):
     return result.returncode == 0
 
 
+def microscope_preview_templates(*, nvenc=False):
+    """Keep native microscope input and encoder options separate from other cameras."""
+    templates = MJPEG_INPUT.replace("  mjpeg:", "  microscope_mjpeg:")
+    encoder = H264_NVENC if nvenc else H264_X264
+    encoder = encoder.replace("  h264:", "  h264/microscope:")
+    encoder = encoder.replace(" -level:v 4.1", "")
+    templates += encoder
+    if nvenc:
+        templates += H265_NVENC.replace("  h265:", "  h265/microscope:")
+    return templates.replace("-enc_time_base:v 1/90000", "-enc_time_base:v 1/1000")
+
+
+def microscope_preview_source(*, nvenc=False, hevc=False):
+    """Read native frames over HTTP without unresolved stream-template placeholders."""
+    if hevc and not nvenc:
+        raise ValueError("The microscope HEVC preview requires NVENC.")
+    source = ports.url("microscope", "api/camera/microscope/full.mjpeg")
+    codec = "h265" if hevc else "h264"
+    # A literal {input} in a stream URL makes go2rtc defer the entire producer.
+    # Resolve it inside the named ffmpeg input template instead.
+    # go2rtc's bitrate parameter sets b:v, maxrate and bufsize to the same value.
+    return (
+        f"ffmpeg:{source}#input=microscope_mjpeg"
+        f"#video={codec}/microscope#bitrate={2 if hevc else 3}M"
+    )
+
+
 def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
     """Return per-camera MJPEG capture settings and on-demand H.264 previews.
 
@@ -445,15 +472,15 @@ def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
             f"#input=mjpeg#video=h265#bitrate={'6M' if name in wrist else '3M'}\n"
             for name in configured.large(side)
         )
-    # go2rtc reads the microscope MJPEG preview (1296x968) only for an H.264 viewer.
+    # Native microscope frames use HTTP MJPEG, including widths above 2040 pixels.
     # With its 3 Mbit/s cap, the microscope and 5 previews at 1280x720 need about
     # 18 Mbit/s of the 22 Mbit/s VPN link with NVENC, and about 23 Mbit/s with libx264.
     streams += (
         f"  microscope: {ports.url('microscope', 'api/camera/microscope/mjpeg')}\n"
-        "  microscope_h264: ffmpeg:microscope#video=h264#bitrate=3M\n"
+        f"  microscope_h264: {microscope_preview_source(nvenc=nvenc)}\n"
     )
     if nvenc:
-        streams += "  microscope_h265: ffmpeg:microscope#video=h265#bitrate=2M\n"
+        streams += f"  microscope_h265: {microscope_preview_source(nvenc=True, hevc=True)}\n"
     preload = "".join(f"  {name}: video\n" for name in configured.held)
     preload = f"preload:\n{preload}" if preload else "preload: {}\n"
     return (
@@ -461,6 +488,7 @@ def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
         f"rtsp:\n  listen: {ports.HOST}:{ports.PORTS['go2rtc-rtsp']}\n"
         'webrtc:\n  listen: ""\n'
         f"ffmpeg:\n{FFMPEG_RTSP}{H264_NVENC + H265_NVENC + MJPEG_INPUT if nvenc else H264_X264}"
+        f"{microscope_preview_templates(nvenc=nvenc)}"
         f"{preload}"
         f"streams:\n{streams}"
     )
@@ -492,7 +520,11 @@ def render_proxy(host, settings):
         "PROXY_BIND": f"[{address}]" if address.version == 6 else str(address),
         "PROXY_PORT": port("MG400_PROXY_PORT", ports.PORTS["proxy"], 1024),
     }
-    used = {values["PROXY_PORT"]}
+    # The camera streams use the next port. See the camera site in the Caddyfile.
+    values["CAMERA_PROXY_PORT"] = str(int(values["PROXY_PORT"]) + 1)
+    if int(values["CAMERA_PROXY_PORT"]) > 65535:
+        raise ValueError("MG400_PROXY_PORT must be an integer from 1024 to 65534.")
+    used = {values["PROXY_PORT"], values["CAMERA_PROXY_PORT"]}
     for prefix, value in PROXY_UPSTREAMS.items():
         if str(value) in used:
             raise ValueError("Proxy and upstream ports must be distinct.")

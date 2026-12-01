@@ -55,6 +55,9 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* Notes. */
 #ws-process .pr-note { padding: 12px 14px; border: 0; border-radius: 16px; background: var(--pr-stop-soft); color: var(--pr-text); }
 #ws-process .pr-warn { margin: 0; color: var(--pr-warn); font-size: 13px; }
+#ws-process .pr-message { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#ws-process .pr-message > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+#ws-process .pr-message[hidden] { display: none; }
 #ws-process .pr-workspace > .pr-warn { align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: var(--pr-warn-soft); font-size: 12px; font-weight: 600; }
 
 /* Buttons: soft fills, no borders; blue only for the primary action and for what is on. */

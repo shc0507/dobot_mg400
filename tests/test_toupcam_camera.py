@@ -290,6 +290,145 @@ def test_release_wakes_blocked_read_without_native_work_after_close():
     assert capture.read(timeout=0) == (False, None)
 
 
+def test_capture_diagnostics_query_only_existing_handle_and_report_source_timing():
+    sdk = FakeSDK()
+    capture = sdk.capture(0)
+    handle = sdk.handles[0]
+    getters = {
+        "get_ExpoTime": Mock(return_value=350_000),
+        "get_AutoExpoEnable": Mock(return_value=1),
+        "get_ExpoAGain": Mock(return_value=120),
+        "get_Speed": Mock(return_value=3),
+        "get_Option": Mock(return_value=0),
+        "get_FrameRate": Mock(return_value=(9, 3000, 99)),
+    }
+    for name, getter in getters.items():
+        setattr(handle, name, getter)
+    writes = list(handle.calls)
+    try:
+        handle.emit(1)
+        handle.emit(2)
+        assert capture.read(timeout=0)[0]
+        assert all(getter.call_count == 0 for getter in getters.values())
+        diagnostics = capture.get_diagnostics()
+        assert len(sdk.handles) == 1 and handle.calls == writes
+        assert diagnostics["sdk"] == {
+            "exposure_us": 350_000,
+            "auto_exposure": 1,
+            "gain": 120,
+            "speed": 3,
+            "max_speed": 3,
+            "framerate_limit": 0,
+            "frame_rate": {"frames": 9, "elapsed_ms": 3000, "total_frames": 99, "fps": 3.0},
+        }
+        assert diagnostics["sdk_errors"] == diagnostics["startup_errors"] == {}
+        acquisition = diagnostics["acquisition"]
+        assert (acquisition["frames"], acquisition["delivered_frames"]) == (2, 1)
+        assert acquisition["replaced_frames"] == 1
+        assert acquisition["last_capture_ms"] >= 0
+        assert acquisition["frame_age_ms"] >= 0
+        assert acquisition["elapsed_s"] >= 0
+        handle.get_FrameRate.return_value = (0, 0, 0)
+        assert capture.get_diagnostics()["sdk"]["frame_rate"]["fps"] is None
+    finally:
+        capture.release()
+
+
+def test_capture_diagnostics_preserve_unknown_values_and_optional_startup_failures():
+    sdk = FakeSDK(optional_error=True)
+    capture = sdk.capture(0)
+    handle = sdk.handles[0]
+    handle.get_ExpoTime = Mock(side_effect=RuntimeError("Exposure not available"))
+    try:
+        diagnostics = capture.get_diagnostics()
+        assert diagnostics["sdk"]["exposure_us"] is None
+        assert diagnostics["sdk"]["speed"] is None
+        assert "Exposure not available" in diagnostics["sdk_errors"]["exposure_us"]
+        assert "AttributeError" in diagnostics["sdk_errors"]["speed"]
+        assert diagnostics["startup_errors"] == {
+            "speed": "Optional speed unavailable",
+            "framerate_limit": "Optional framerate unavailable",
+        }
+        diagnostics["startup_errors"].clear()
+        assert capture.get_diagnostics()["startup_errors"]
+    finally:
+        capture.release()
+    queries = handle.get_ExpoTime.call_count
+    diagnostics = capture.get_diagnostics()
+    assert not diagnostics["is_open"]
+    assert set(diagnostics["sdk_errors"].values()) == {"Camera is closed"}
+    assert handle.get_ExpoTime.call_count == queries
+
+
+def test_capture_release_waits_for_diagnostics_without_native_reads_after_close():
+    sdk = FakeSDK()
+    capture = sdk.capture(0)
+    handle = sdk.handles[0]
+    entered, finish = threading.Event(), threading.Event()
+
+    def exposure():
+        entered.set()
+        assert finish.wait(2)
+        assert not handle.closed
+        return 1000
+
+    handle.get_ExpoTime = exposure
+    reader = threading.Thread(target=capture.get_diagnostics)
+    closer = threading.Thread(target=capture.release)
+    reader.start()
+    assert entered.wait(1)
+    closer.start()
+    try:
+        assert not handle.closed
+    finally:
+        finish.set()
+        reader.join(2)
+        closer.join(2)
+    assert not reader.is_alive() and not closer.is_alive()
+    assert handle.closed == 1
+    handle.get_ExpoTime = Mock(side_effect=AssertionError("Read after close"))
+    assert not capture.get_diagnostics()["is_open"]
+    handle.get_ExpoTime.assert_not_called()
+
+
+def test_camera_diagnostics_separate_capture_and_stabilization_and_reset_on_reopen():
+    sdk = FakeSDK()
+    camera = MicroscopeCamera(0, (2, 2), stabilization=True, capture_factory=sdk.capture)
+    assert not camera.get_diagnostics()["is_open"] and not sdk.handles
+    entered, finish = threading.Event(), threading.Event()
+
+    def stabilize(frame):
+        entered.set()
+        assert finish.wait(2)
+        return frame.copy()
+
+    camera._stabilize = stabilize
+    with camera:
+        handle = sdk.handles[-1]
+        handle.emit(1)
+        assert entered.wait(1)
+        try:
+            handle.emit(2)
+            handle.emit(3)
+            diagnostic = camera.get_diagnostics()
+            assert diagnostic["publication"]["frames"] == 0
+            assert diagnostic["capture"]["acquisition"]["frames"] == 3
+            assert diagnostic["capture"]["acquisition"]["replaced_frames"] == 1
+        finally:
+            finish.set()
+        assert camera.get_frame_packet() is not None
+        wait_until(lambda: camera.get_diagnostics()["publication"]["frames"] == 2)
+        publication = camera.get_diagnostics()["publication"]
+        assert publication["last_read_wait_ms"] >= 0
+        assert publication["last_processing_ms"] >= 0
+        assert publication["max_processing_ms"] >= publication["mean_processing_ms"]
+    with camera:
+        diagnostic = camera.get_diagnostics()
+        assert diagnostic["publication"]["frames"] == 0
+        assert diagnostic["publication"]["last_processing_ms"] is None
+        assert diagnostic["capture"]["acquisition"]["frames"] == 0
+
+
 def test_frame_packets_are_new_coherent_copies_and_reset_on_reopen():
     sdk = FakeSDK()
     camera = MicroscopeCamera(0, (2, 2), stabilization=False, capture_factory=sdk.capture)

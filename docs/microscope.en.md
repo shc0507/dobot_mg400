@@ -199,15 +199,19 @@ Long inactivity puts the drivers to sleep. See [motor firmware](../firmware/micr
 | Preview route | Result |
 | --- | --- |
 | `GET /api/camera/microscope/mjpeg`, `GET /api/camera/side/mjpeg` | MJPEG views from the existing camera owners. They send each new frame at the camera frame rate. The image shrinks by a whole factor to fit in `1296x972`, and each side is cut to a multiple of 8. A `2592x1944` frame becomes `1296x968`. |
+| `GET /api/camera/microscope/full.mjpeg` | Native-size MJPEG for compressed video, at up to 15 fps. The configured frame size is `2592x1944`. It reads the existing camera owner without resizing or cropping. |
+| `GET /api/camera/microscope/diagnostics` | Read-only camera timing and SDK settings. It takes no query parameters and does not acquire control or change camera settings. |
 | `GET /api/camera/microscope/frame.jpg`, `GET /api/camera/side/frame.jpg` | One JPEG at the full camera size, or `204` when no newer frame is available. |
 | `GET /api/camera/microscope/still.png`, `GET /api/camera/side/still.png` | The latest frame as a lossless PNG at full size, or `204` when no frame is available. It takes no query parameters. |
+
+Diagnostics report exposure, gain, camera speed, SDK frame rate, acquisition counts, and processing time. Unsupported readings remain unknown with an error description. Read this route when diagnosing performance; normal dashboard state polling does not query the SDK. The preview limit is a ceiling, not a guaranteed camera frame rate. Encoding time counts within its frame interval.
 
 The side reader runs during objective switching, visual focus operations, and calibration captures. Outside these operations, the side routes can return `503`.
 Preview requests accept an optional nonnegative `after_id` cursor.
 Each JPEG carries `X-Frame-Id` and `X-Captured-At` headers. Main-camera timestamps use host wall time, while side-camera timestamps use monotonic receive time.
 Do not compare timestamps across cameras or treat them as sensor exposure times.
 All viewers of an MJPEG view share 1 JPEG encode of each frame.
-go2rtc reads `/api/camera/microscope/mjpeg` and encodes it to H.264 for the console microscope view. See [Cameras](olares.en.md#cameras).
+go2rtc reads `/api/camera/microscope/full.mjpeg` over HTTP for both Consoles. It encodes H.264 at up to 3 Mbit/s and, with NVENC, H.265 at up to 2 Mbit/s. The reduced `/api/camera/microscope/mjpeg` fallback remains unchanged. The video frame-rate limit does not change full-resolution capture, autofocus, or recording. See [Cameras](olares.en.md#cameras).
 At most 4 MJPEG responses can remain open. Extra streams return `503`. Close another preview before reconnecting.
 This limit leaves workers available for control requests, but does not guarantee a stop response time.
 Preview reads do not acquire or renew control, and shutdown waits for accepted reads before closing camera owners.
@@ -384,11 +388,15 @@ Autofocus with this firmware samples settled positions because speed changes dur
 
 Open **Furnace → Microscope → Calibration** and take microscope control. Objective markers use `DICT_4X4_50` and have sides of about `8 mm`: `0` = 5x, `1` = 10x, `2` = 20x, and `3` = 50x.
 
-1. Enter a profile name and select **Start calibration**. The service releases both motors and checks that they are disabled. All calibration adjustment is by hand.
+1. Select **New profile**. Keep the date-based default name or enter another name, then select **Start calibration**. The service releases both motors and checks that they are disabled. All calibration adjustment is by hand.
 2. Choose any objective in the page, then turn that lens into its detent by hand. Use Camera3 to check the marker. Select **Record** to save its turret X after checking a short burst of fresh frames. No motor moves.
 3. Repeat for all 4 objectives, with 1 X record per lens. A retake replaces only that lens's turret record.
 4. Seat 5x and focus the sample by hand using the live microscope image. Select **Record 5× starting point**. This separate image provides rough camera Y only. Select **Finish calibration**, then **Save & use**.
-5. To stop early, select **End session**, then **Save profile**. Use **Load draft** to resume. **Upload JSON**, **Download**, and **Delete** manage profiles. Uploads must match the format and stay within `2 MiB`. Each accepted upload receives a new profile ID.
+5. To stop early, select **End session**, then **Save profile**. Use **Load for editing** to resume. **Upload JSON**, **Download**, and **Delete** manage profiles. Uploads must match the format and stay within `2 MiB`. Each accepted upload receives a new profile ID.
+
+To change a saved profile, find it in **Saved profiles** and select **Load for editing**. This loads all its records into the workflow without changing the active profile selection. Select the lens to update, then **Start calibration**. Retake only that lens's X or the **5× starting point**. The other records stay unchanged. Select **Finish calibration**, then **Save & use** to update the same profile and select it for operation. Loading and retaking do not change the saved file until you save. You can also edit the name and save without starting calibration.
+
+New names use the browser's local date. A numbered suffix distinguishes names already in the saved list. You can edit the default name.
 
 The service stores profiles under `/var/lib/mg400/calibration/microscope/turret_profiles`. A ready profile needs all 4 turret records and the separate initial 5x capture. The service checks 3 fresh frames for each capture and stores marker corners and a preview. The selected profile persists after restart.
 
@@ -396,7 +404,7 @@ The selected profile must match the configured side camera. Marker X aligns the 
 
 Keep the camera position, orientation, focus, and zoom fixed. After changing any of them, repeat all 4 turret records and the initial 5x capture. A profile does not prove mechanical clearance. The operator must check that the mechanism permits the autofocus search and the chosen objective switches.
 
-The format uses `schema_version: 5` and `dictionary: "DICT_4X4_50"`. `captures` stores turret records; `initial_5x_capture` stores the separate initial image. Each capture has `shape`, `objective_corners`, and `preview_jpeg`. Reference coordinates use a width of `3840` pixels. Both X and Y scale by the image width, so the reference height follows the actual aspect ratio. Older profiles remain readable and uploadable. **Load draft** copies their turret X records into a new profile ID and requires a new initial 5x capture. It does not change the old saved file or reuse other lenses' Y as focus targets.
+The format uses `schema_version: 5` and `dictionary: "DICT_4X4_50"`. `captures` stores turret records; `initial_5x_capture` stores the separate initial image. Each capture has `shape`, `objective_corners`, and `preview_jpeg`. Reference coordinates use a width of `3840` pixels. Both X and Y scale by the image width, so the reference height follows the actual aspect ratio. Older profiles remain readable and uploadable. **Load for editing** copies their turret X records into a new profile ID and requires a new initial 5x capture. It does not change the old saved file or reuse other lenses' Y as focus targets.
 
 Only a human operator creates, edits, uploads, or deletes turret profiles. An agent can select a saved ready profile and use the commands in **Operate**. Selecting a profile starts no motion.
 

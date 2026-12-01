@@ -59,6 +59,14 @@ AREAS = [
     ("config/robot.toml", ROBOT),
     ("examples/*", ["test_joint_example.py"]),
     (
+        "src/orchestrator/sample_search/*",
+        ["test_sample_search*.py", "test_console_sample_search.py"],
+    ),
+    (
+        "src/orchestrator/web/sample_search.py",
+        ["test_sample_search*.py", "test_console_sample_search.py", "test_console_preview.py"],
+    ),
+    (
         "src/orchestrator/transfer_profiles.py",
         ["test_transfer_profiles.py", "test_console_sample_transfer.py", "test_console_preview.py"],
     ),
@@ -176,6 +184,9 @@ AREAS = [
     ("config/cameras/*", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_camera_calibrate.py", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_chip_dataset.py", ["test_vision_wrist_dataset.py"]),
+    ("scripts/wrist_chip_shuffle.py", ["test_vision_wrist_shuffle.py"]),
+    ("scripts/wrist_chip_train.py", ["test_vision_wrist_shuffle.py"]),
+    ("scripts/wrist_chip_paste.py", ["test_vision_wrist_paste.py"]),
     ("scripts/vision_eval.py", ["test_vision_eval.py"]),
     ("scripts/console_shots.py", ["test_console_shots.py"]),
     ("scripts/agent_signal.py", ["test_agent_signal.py"]),

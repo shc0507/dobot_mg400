@@ -1,0 +1,261 @@
+"""Settled raw observations through the existing Console device leases."""
+
+import copy
+import inspect
+import json
+import math
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+from orchestrator.transfer_motion import AXES, coordinates, fresh, idle, motors
+
+from .stage_checks import reached
+
+LENS_IDS = {"5x": 0, "20x": 2, "50x": 3}
+
+
+def camera_geometry(result):
+    before, after = result.get("camera_settings_before"), result.get("camera_settings_after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise ValueError("The raw snapshot has no before/after camera configuration evidence.")
+    if any(key not in settings for settings in (before, after) for key in ("crop", "binning")):
+        raise ValueError("The raw snapshot has no explicit crop/binning configuration.")
+    geometry = {key: copy.deepcopy(before[key]) for key in ("crop", "binning")}
+    if any(after[key] != value for key, value in geometry.items()):
+        raise ValueError("Raw image geometry changed during acquisition.")
+    return geometry
+
+
+def stage_binding(stage):
+    instance, revision = stage.get("instance"), stage.get("reference_revision")
+    if not isinstance(instance, str) or not instance or type(revision) is not int:
+        raise ValueError("The stage has no process identity or reference revision.")
+    if type(stage.get("stop_epoch")) is not int:
+        raise ValueError("The stage has no Stop revision.")
+    return instance, revision, stage["stop_epoch"]
+
+
+def stationary(stage):
+    axes = motors(stage)
+    if set(axes) != set(AXES) or not all(fresh(stage, a) and idle(a) for a in axes.values()):
+        raise ValueError("Wait for fresh, healthy, stationary stage readings on all axes.")
+    stage_binding(stage)
+    return coordinates(stage)
+
+
+def unchanged(before, after):
+    stationary(after)
+    if stage_binding(before) != stage_binding(after):
+        raise ValueError("The stage reference or Stop revision changed. Capture again.")
+    old = coordinates(before)
+    if not all(reached(axis, old[AXES[name]]) for name, axis in motors(after).items()):
+        raise ValueError("The stage moved during acquisition. Capture again.")
+
+
+class LiveAcquisition:
+    def __init__(self, service):
+        self.service = service
+
+    def owns(self, page):
+        return all(self.service.console._owned(device, page) for device in ("stage", "microscope"))
+
+    def stage(self):
+        return self.service.console.read("stage", "api/state")
+
+    def microscope(self):
+        return self.service.console.read("microscope", "api/state")
+
+    def stop(self):
+        def stop_one(device):
+            try:
+                return self.service.console.stop(device)
+            except Exception:
+                return {"device": device, "outcome": "unknown"}
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return list(executor.map(stop_one, ("stage", "microscope")))
+
+    def stop_owned(self, page):
+        def stop_one(device):
+            try:
+                item = self.service.console._owned(device, page)
+                if item is not None and item.adapter.owned(item.adapter.state()):
+                    return self.service.console.stop(device)
+                return {"device": device, "outcome": "not-owned"}
+            except Exception:
+                # An uncertain lease must not authorize Stop on another holder.
+                return {"device": device, "outcome": "unknown"}
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return list(executor.map(stop_one, ("stage", "microscope")))
+
+    def command(self, page, action, params, check):
+        check()
+        before = self.microscope()
+        if before.get("busy"):
+            raise ValueError("Wait for the microscope operation to finish.")
+        instance, epoch = before.get("instance"), before.get("stop_epoch")
+        if not isinstance(instance, str) or not instance or type(epoch) is not int or epoch < 0:
+            raise ValueError("The microscope has no process identity or Stop revision.")
+        params = dict(params)
+        if "expected_instance" in params and params["expected_instance"] != instance:
+            raise ValueError("The microscope process changed before command admission.")
+        params.update(expected_instance=instance, expected_stop_epoch=epoch)
+        check()
+        accepted = self.service.console.command("microscope", page, action, params)
+        if accepted.get("outcome") != "accepted":
+            raise ValueError(accepted.get("error") or "Microscope command outcome is unknown.")
+        ident, instance, client = (accepted.get(k) for k in ("command_id", "instance", "client"))
+        if not all(isinstance(x, str) and x for x in (ident, instance, client)):
+            raise ValueError("The microscope returned no verifiable command receipt.")
+        while True:
+            check()
+            state = self.microscope()
+            if state.get("instance") != instance:
+                raise ValueError("The microscope restarted during this operation.")
+            last = state.get("last_command") or {}
+            if last.get("id") == ident:
+                if last.get("client") != client or last.get("action") != action:
+                    raise ValueError("The microscope command identity changed.")
+                if last.get("result") != "ok":
+                    raise ValueError(last.get("message") or "The microscope command failed.")
+                return state.get("last_result") or {}, state
+            time.sleep(0.05)
+
+    def move(self, page, target, check):
+        from orchestrator.web.sample_transfer import get_sample_transfer
+
+        transfer = get_sample_transfer(self.service)
+        if "stop_epoch" not in inspect.signature(transfer.start_coordinates).parameters:
+            raise ValueError("Update Sample Transfer to support caller-supplied Stop revisions.")
+        check()
+        before = self.stage()
+        stationary(before)
+        if self.microscope().get("busy"):
+            raise ValueError("Wait for the microscope to stop before moving the stage.")
+        check()
+        result = transfer.start_coordinates(page, target, stop_epoch=before["stop_epoch"])
+        ident = result["id"]
+        while True:
+            check()
+            state = transfer.operation_state(page)
+            if state.get("id") != ident:
+                raise ValueError("Another stage operation replaced this calibration move.")
+            if not state.get("settling"):
+                if state.get("status") != "completed":
+                    raise ValueError(state.get("message") or "The stage move failed.")
+                return
+            time.sleep(0.05)
+
+    def capture(self, page, check):
+        check()
+        before = self.stage()
+        position = stationary(before)
+        # Frames are received after settlement, not hardware exposure timestamps.
+        time.sleep(0.3)
+        check()
+        unchanged(before, self.stage())
+        microscope = self.microscope()
+        objective = next(
+            (k for k, v in LENS_IDS.items() if v == microscope.get("objective_id")), None
+        )
+        if objective is None:
+            raise ValueError("Select the 5x, 20x, or 50x objective before capturing.")
+        instance, session = microscope.get("instance"), microscope.get("camera_session")
+        if not all(isinstance(v, str) and v for v in (instance, session)):
+            raise ValueError("The microscope has no process or camera session identity.")
+        initial_profile = microscope.get("turret_profile") or {}
+        if not initial_profile.get("ready") or not all(
+            isinstance(initial_profile.get(k), str) and initial_profile[k] for k in ("id", "digest")
+        ):
+            raise ValueError("Select a complete turret calibration profile first.")
+        relative = f"sample-search/{uuid4().hex}.png"
+        result, completed = self.command(
+            page,
+            "snapshot",
+            {
+                "raw": True,
+                "path": relative,
+                "expected_instance": instance,
+                "expected_camera_session": session,
+            },
+            check,
+        )
+        check()
+        after = self.stage()
+        unchanged(before, after)
+        if result.get("image_space") != "raw" or result.get("objective_id") != LENS_IDS[objective]:
+            raise ValueError("The snapshot objective or raw coordinate space changed.")
+        if any(
+            state.get("instance") != instance or state.get("camera_session") != session
+            for state in (result, completed)
+        ):
+            raise ValueError("The microscope process or camera session changed during acquisition.")
+        if (
+            completed.get("objective_id") != LENS_IDS[objective]
+            or result.get("objective_id_after") != LENS_IDS[objective]
+        ):
+            raise ValueError("The objective changed during acquisition.")
+        frame_id, fence = result.get("frame_id"), result.get("sequence_fence")
+        if type(frame_id) is not int or type(fence) is not int or not frame_id > fence >= -1:
+            raise ValueError("The microscope returned no verifiable fresh frame fence.")
+        received = result.get("captured_at")
+        if (
+            type(received) not in (int, float)
+            or not math.isfinite(received)
+            or result.get("timestamp_kind") != "frame_received"
+            or result.get("timestamp_clock") != "unix"
+        ):
+            raise ValueError("The microscope returned invalid frame receipt metadata.")
+        width, height = result.get("width"), result.get("height")
+        if not all(type(v) is int and v > 0 for v in (width, height)):
+            raise ValueError("The microscope returned no raw image dimensions.")
+        turret = completed.get("turret_profile") or {}
+        if not turret.get("ready") or any(
+            turret.get(k) != initial_profile.get(k) for k in ("id", "digest")
+        ):
+            raise ValueError("The turret calibration profile changed during acquisition.")
+        binding = {
+            "stage_instance": after["instance"],
+            "stage_reference_revision": after["reference_revision"],
+            "camera_session": result.get("camera_session"),
+            "microscope_instance": completed.get("instance"),
+            "width": width,
+            "height": height,
+            "image_space": "raw",
+            "turret_profile_id": turret.get("id"),
+            "turret_profile_revision": turret.get("digest"),
+            "camera_settings": camera_geometry(result),
+        }
+        ident = Path(relative).stem
+        observation = {
+            **copy.deepcopy(result),
+            "id": ident,
+            "objective": objective,
+            "position_rotations": position,
+            "bindings": binding,
+            "stage_before": before,
+            "stage_after": after,
+            "focus": {
+                "status": "unverified",
+                "source": "prior_operation",
+                "prior_operation": copy.deepcopy(completed.get("autofocus_run")),
+            },
+            "image_url": f"/api/console/ws/sample-search/image/{ident}",
+        }
+        from microscope.paths import private_open, run_path
+
+        with private_open(run_path(relative).with_suffix(".json"), "xb") as handle:
+            handle.write(json.dumps(observation, allow_nan=False).encode())
+        return observation
+
+
+def point(value, observation):
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError("Click the landmark in the raw image.")
+    for v, bound in zip(value, (observation["width"], observation["height"]), strict=True):
+        if type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v < bound:
+            raise ValueError("The landmark must be inside the raw image.")
+    return list(value)

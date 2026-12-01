@@ -3,11 +3,30 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
 const path = fileURLToPath(new URL("../src/orchestrator/web/static/console/cameras.js", import.meta.url));
 const cameras = require(path);
 const { logic } = cameras;
+
+test("a tile can prefer H.264 without changing other tiles' HEVC preference", () => {
+  class MediaSource {
+    static isTypeSupported() { return true; }
+    addEventListener() {}
+  }
+  const context = { module: { exports: {} }, MediaSource, AbortController,
+    fetch() {}, URL: { createObjectURL: () => "blob:video", revokeObjectURL() {} } };
+  runInNewContext(readFileSync(path, "utf8"), context);
+  const start = context.module.exports.Tile.prototype.start;
+  for (const [options, expected] of [[{}, true], [{preferH264:true}, false], [{}, true]]) {
+    const tile = { options, view: "microscope", generation: 0, img: {},
+      video: { addEventListener() {}, removeEventListener() {}, removeAttribute() {} } };
+    start.call(tile);
+    assert.equal(tile.hevc, expected);
+    tile.stopVideo();
+  }
+});
 
 test("badge shows LIVE, STALE or OFFLINE with the frame age", () => {
   assert.deepEqual(logic.badge({ state: "live", age_s: 0.4 }), { tone: "ok", key: "badge.live", age: 0.4 });
@@ -110,6 +129,14 @@ test("cameras and the microscope load from the proxy", () => {
   assert.equal(logic.streamUrl("microscope", false), "/camera/microscope.mjpeg?fps=10");
   assert.equal(logic.streamUrl("microscope", true), "/camera/microscope.mjpeg?fps=30");
   assert.equal(logic.snapshotUrl("microscope"), "/camera/microscope.png");
+});
+
+test("streams use the camera port that the proxy names, or this origin without it", () => {
+  const page = { protocol: "http:", hostname: "100.64.0.1", port: "8080" };
+  assert.equal(logic.cameraOrigin(page, "8081"), "http://100.64.0.1:8081");
+  assert.equal(logic.cameraOrigin({ ...page, hostname: "[::1]" }, "9444"), "http://[::1]:9444");
+  for (const port of [undefined, "", "80a", "123456"]) assert.equal(logic.cameraOrigin(page, port), "");
+  assert.equal(logic.cameraOrigin(undefined, "8081"), "");
 });
 
 test("USB cameras and the microscope play H.264 from the proxy; the thermal view has none", () => {

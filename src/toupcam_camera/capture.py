@@ -5,6 +5,7 @@ import importlib
 import os
 import queue
 import threading
+import time
 
 import numpy as np
 
@@ -92,6 +93,13 @@ class ToupcamCapture:
         self._callback_lock = threading.RLock()
         self._error = None
         self._closed = False
+        self._startup_errors = {}
+        self._started_at = time.monotonic()
+        self._captured_frames = 0
+        self._delivered_frames = 0
+        self._replaced_frames = 0
+        self._last_capture_at = None
+        self._last_capture_ms = None
         try:
             modes = [(r.width, r.height) for r in self.device.model.res]
             if resolution is not None:
@@ -104,12 +112,12 @@ class ToupcamCapture:
             # frame rate can still be bounded by resolution and exposure time.
             try:
                 self.camera.put_Speed(int(self.device.model.maxspeed))
-            except Exception:
-                pass
+            except Exception as exc:
+                self._startup_errors["speed"] = str(exc)
             try:
                 self.camera.put_Option(self._sdk.TOUPCAM_OPTION_FRAMERATE, 0)
-            except Exception:
-                pass
+            except Exception as exc:
+                self._startup_errors["framerate_limit"] = str(exc)
             self.camera.put_Option(self._sdk.TOUPCAM_OPTION_BYTEORDER, 1)
             self._buffer = ctypes.create_string_buffer(self.width * self.height * 3)
             self.camera.StartPullModeWithCallback(self._event_callback, self)
@@ -124,7 +132,9 @@ class ToupcamCapture:
 
     def _publish(self, frame):
         try:
-            self._frames.get_nowait()
+            previous = self._frames.get_nowait()
+            if previous is not None and frame is not None:
+                self._replaced_frames += 1
         except queue.Empty:
             pass
         self._frames.put_nowait(frame)
@@ -135,12 +145,16 @@ class ToupcamCapture:
                 return
             if event == self._sdk.TOUPCAM_EVENT_IMAGE:
                 try:
+                    started = time.monotonic()
                     self.camera.PullImageV4(self._buffer, 0, 24, -1, None)
                     frame = (
                         np.frombuffer(self._buffer, np.uint8)
                         .reshape(self.height, self.width, 3)
                         .copy()
                     )
+                    self._last_capture_at = time.monotonic()
+                    self._last_capture_ms = (self._last_capture_at - started) * 1000
+                    self._captured_frames += 1
                     self._publish(frame)
                 except Exception as exc:
                     self._error = exc
@@ -160,7 +174,72 @@ class ToupcamCapture:
             return False, None
         if self._error is not None:
             raise RuntimeError("Toupcam acquisition failed") from self._error
-        return (False, None) if self._closed or frame is None else (True, frame)
+        with self._callback_lock:
+            if self._closed or frame is None:
+                return False, None
+            self._delivered_frames += 1
+            return True, frame
+
+    def get_diagnostics(self):
+        """Read the existing handle on demand, without changing camera settings.
+
+        The callback lock excludes handle release and image pulls during these
+        optional SDK reads. Unsupported values stay unknown and include a reason.
+        """
+        with self._callback_lock:
+            now = time.monotonic()
+            errors = {}
+
+            def read(name, getter):
+                if self._closed or self.camera is None:
+                    errors[name] = "Camera is closed"
+                    return None
+                try:
+                    return getter()
+                except Exception as exc:
+                    errors[name] = f"{type(exc).__name__}: {exc}"
+                    return None
+
+            def frame_rate():
+                frames, elapsed_ms, total_frames = self.camera.get_FrameRate()
+                return {
+                    "frames": frames,
+                    "elapsed_ms": elapsed_ms,
+                    "total_frames": total_frames,
+                    "fps": frames * 1000.0 / elapsed_ms if elapsed_ms > 0 else None,
+                }
+
+            sdk = {
+                "exposure_us": read("exposure_us", lambda: self.camera.get_ExpoTime()),
+                "auto_exposure": read("auto_exposure", lambda: self.camera.get_AutoExpoEnable()),
+                "gain": read("gain", lambda: self.camera.get_ExpoAGain()),
+                "speed": read("speed", lambda: self.camera.get_Speed()),
+                "max_speed": int(self.device.model.maxspeed),
+                "framerate_limit": read(
+                    "framerate_limit",
+                    lambda: self.camera.get_Option(self._sdk.TOUPCAM_OPTION_FRAMERATE),
+                ),
+                "frame_rate": read("frame_rate", frame_rate),
+            }
+            return {
+                "is_open": not self._closed,
+                "frame_size": [self.width, self.height],
+                "sdk": sdk,
+                "sdk_errors": errors,
+                "startup_errors": dict(self._startup_errors),
+                "acquisition": {
+                    "frames": self._captured_frames,
+                    "delivered_frames": self._delivered_frames,
+                    "replaced_frames": self._replaced_frames,
+                    "elapsed_s": now - self._started_at,
+                    "frame_age_ms": (
+                        None
+                        if self._last_capture_at is None
+                        else (now - self._last_capture_at) * 1000
+                    ),
+                    "last_capture_ms": self._last_capture_ms,
+                },
+            }
 
     def release(self):
         with self._callback_lock:

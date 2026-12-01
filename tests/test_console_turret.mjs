@@ -42,7 +42,7 @@ const cap = () => ({ shape: [360, 640], objective_corners: [[40, 40], [48, 40], 
 const profile = (captures = {}) => ({ schema_version: 5, profile_id: "a".repeat(32), name: "Bench turret", camera: "camera3", focus_position: null, dictionary: "DICT_4X4_50", objective_side_mm: 8, captures, initial_5x_capture: Object.keys(captures).length === 4 ? cap() : null });
 const state = (overrides = {}) => ({ session: { active: false, mine: false }, draft: null, profiles: [], selected_profile: null, camera: { stream: "camera3", dimensions: [640, 360] }, ...overrides });
 
-function setup(initial = state(), { owns = true, request } = {}) {
+function setup(initial = state(), { owns = true, request, today = () => new Date() } = {}) {
   let response = initial, lang = "en", interval = null, stops = 0;
   const calls = [], notices = [], revoked = [], languageListeners = [];
   const api = {
@@ -50,6 +50,7 @@ function setup(initial = state(), { owns = true, request } = {}) {
     request: async (...args) => { calls.push(args); return request ? request(...args) : response; },
   };
   const global = {
+    Date: class extends Date { constructor() { super(today().getTime()); } },
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; }, setTimeout: fn => fn(),
     Blob, URL: { createObjectURL: () => "blob:profile", revokeObjectURL: url => revoked.push(url) },
     LabCameras: { tile: name => { assert.ok(["camera3", "microscope"].includes(name)); const node = el("div", { "data-camera": name }); node.labCameras = { stop: () => { stops++; } }; return node; } },
@@ -89,6 +90,34 @@ test("Start sends only begin and requires microscope control except in demo", as
   assert.equal(role(demo.ui, "start").disabled, false);
   await role(demo.ui, "start").click();
   assert.deepEqual(demo.calls.map(call => call.slice(0, 2)), [["turret/begin", { name: "My turret", new: true }]]);
+});
+
+test("new profiles use a local date, keep typed names across refreshes, and refresh the date on New", async () => {
+  let today = new Date(2026, 11, 1, 23, 59);
+  const { ui, calls, lang } = setup(state(), { today: () => today });
+  assert.equal(role(ui, "name").value, "Turret Calibration 2026-12-01");
+  today = new Date(2026, 11, 2, 0, 1);
+  ui._test.applyState(state());
+  assert.equal(role(ui, "name").value, "Turret Calibration 2026-12-01");
+  role(ui, "name").type("My manual calibration");
+  ui._test.applyState(state({ camera: { dimensions: [1280, 720] } }));
+  lang("zh");
+  await role(ui, "step-2").click();
+  assert.equal(role(ui, "name").value, "My manual calibration");
+  await role(ui, "new").click();
+  assert.equal(role(ui, "name").value, "Turret Calibration 2026-12-02");
+  await role(ui, "start").click();
+  assert.deepEqual(calls.map(call => call.slice(0, 2)), [["turret/begin", { name: "Turret Calibration 2026-12-02", new: true }]]);
+});
+
+test("date-based names avoid saved same-day names when first shown and on New", async () => {
+  const base = "Turret Calibration 2026-12-01";
+  const value = state({ profiles: [base, base + " (2)", "Turret Calibration 2026-11-30"].map((name, index) => ({ profile_id: String(index).repeat(32), name })) });
+  const { ui } = setup(value, { today: () => new Date(2026, 11, 1, 23, 59) });
+  assert.equal(role(ui, "name").value, base + " (3)");
+  ui._test.applyState({ ...value, profiles: [...value.profiles, { profile_id: "f".repeat(32), name: base + " (3)" }] });
+  await role(ui, "new").click();
+  assert.equal(role(ui, "name").value, base + " (4)");
 });
 
 test("records four turret X positions and one separate 5x initial point without motion", async () => {
@@ -310,6 +339,7 @@ test("another client's session disables mutations", () => {
   assert.equal(role(ui, "new").disabled, true);
   assert.equal(role(ui, "upload").disabled, true);
   assert.equal(role(ui, "select-" + id).disabled, true);
+  assert.equal(role(ui, "load-" + id).disabled, true);
   assert.equal(role(ui, "delete-" + id).disabled, true);
   assert.match(role(ui, "session-note").textContent, /Another client/);
 });
@@ -317,8 +347,9 @@ test("another client's session disables mutations", () => {
 test("an incomplete saved profile loads a draft without selecting it", async () => {
   const id = "d".repeat(32);
   const { ui, calls } = setup(state({ profiles: [{ profile_id: id, name: "Partial", complete: false }] }));
-  assert.equal(role(ui, "select-" + id).textContent, "Load draft");
-  await role(ui, "select-" + id).click();
+  assert.equal(role(ui, "load-" + id).textContent, "Load for editing");
+  assert.equal(role(ui, "select-" + id), undefined);
+  await role(ui, "load-" + id).click();
   assert.deepEqual(calls[0].slice(0, 2), ["turret/load", { id }]);
 });
 
@@ -326,7 +357,7 @@ test("a saved profile is labeled Saved before it is selected", () => {
   const draft = profile({ 0: cap() });
   const { ui } = setup(state({ draft, profiles: [{ profile_id: draft.profile_id, name: draft.name, complete: false }] }));
   assert.equal(role(ui, "draft-state").textContent, "Saved");
-  assert.equal(role(ui, "select-" + draft.profile_id).textContent, "Load draft");
+  assert.equal(role(ui, "load-" + draft.profile_id).textContent, "Load for editing");
 });
 
 test("legacy profiles stay editable but cannot substitute for height calibration", () => {
@@ -335,7 +366,7 @@ test("legacy profiles stay editable but cannot substitute for height calibration
   assert.equal(role(ui, "switch-warning").hidden, false);
   assert.match(role(ui, "switch-warning").textContent, /keep its turret X records/);
   assert.equal(role(ui, "save").textContent, "Save profile");
-  assert.equal(role(ui, "select-" + draft.profile_id).textContent, "Load draft");
+  assert.equal(role(ui, "load-" + draft.profile_id).textContent, "Load for editing");
   assert.equal(role(ui, "profile-select").children.length, 1);
 });
 
@@ -343,21 +374,118 @@ test("a selected legacy profile can load an upgrade draft while ready selections
   const old = { ...profile(), schema_version: 4, complete: true, ready: false, needs_initial_focus: true };
   const value = state({ profiles: [old], selected_profile: old.profile_id });
   const { ui, calls } = setup(value);
-  const choice = role(ui, "select-" + old.profile_id);
-  assert.equal(choice.textContent, "Load draft");
+  const choice = role(ui, "load-" + old.profile_id);
+  assert.equal(choice.textContent, "Load for editing");
   assert.equal(choice.disabled, false);
   await choice.click();
   assert.deepEqual(calls.map(call => call.slice(0, 2)), [["turret/load", { id: old.profile_id }]]);
   ui.setMicroscopeBusy(true);
-  assert.equal(role(ui, "select-" + old.profile_id).disabled, true);
+  assert.equal(role(ui, "load-" + old.profile_id).disabled, true);
   ui.setMicroscopeBusy(false);
   ui._test.applyState({ ...value, session: { active: true, mine: false } });
-  assert.equal(role(ui, "select-" + old.profile_id).disabled, true);
+  assert.equal(role(ui, "load-" + old.profile_id).disabled, true);
   const observer = setup(value, { owns: false });
-  assert.equal(role(observer.ui, "select-" + old.profile_id).disabled, true);
+  assert.equal(role(observer.ui, "load-" + old.profile_id).disabled, true);
   ui._test.applyState({ ...value, profiles: [{ ...old, ready: true }] });
   assert.equal(role(ui, "select-" + old.profile_id).textContent, "Selected");
   assert.equal(role(ui, "select-" + old.profile_id).disabled, true);
+});
+
+test("every ready profile loads for editing separately from active selection", async () => {
+  const first = { ...profile(), complete: true, ready: true };
+  const second = { ...first, profile_id: "b".repeat(32), name: "Other profile" };
+  let value = state({ profiles: [first, second], selected_profile: first.profile_id });
+  const { ui, calls } = setup(value, { request: async (path, data) => {
+    assert.equal(path, "turret/load");
+    value = { ...value, draft: value.profiles.find(item => item.profile_id === data.id) };
+    return value;
+  } });
+  assert.equal(role(ui, "select-" + first.profile_id).disabled, true);
+  assert.equal(role(ui, "select-" + second.profile_id).disabled, false);
+  for (const item of [first, second]) {
+    assert.equal(role(ui, "load-" + item.profile_id).disabled, false);
+    await role(ui, "load-" + item.profile_id).click();
+    assert.equal(role(ui, "name").value, item.name);
+    assert.equal(ui._test.state().selected_profile, first.profile_id);
+  }
+  assert.deepEqual(calls.map(call => call.slice(0, 2)), [first, second].map(item => ["turret/load", { id: item.profile_id }]));
+});
+
+test("a loaded complete profile retains the chosen lens and other captures through retake and save", async () => {
+  const saved = profile(Object.fromEntries([0, 1, 2, 3].map(id => [id, { ...cap(), preview_jpeg: "Y2FwdHVyZQ==" }])));
+  const replacement = cap(), initialReplacement = { ...cap(), preview_jpeg: "aW5pdGlhbA==" };
+  const selected = "b".repeat(32);
+  let value = state({ profiles: [{ ...saved, complete: true, ready: true }], selected_profile: selected });
+  const { ui, calls } = setup(value, { request: async (path, data) => {
+    if (path === "turret/load") value = { ...value, draft: structuredClone(saved) };
+    if (path === "turret/begin") {
+      assert.deepEqual(data, {});
+      value = { ...value, session: { active: true, mine: true } };
+    }
+    if (path === "turret/record") value = { ...value, draft: { ...value.draft, captures: { ...value.draft.captures, [data.objective_id]: replacement } } };
+    if (path === "turret/record_initial") value = { ...value, draft: { ...value.draft, initial_5x_capture: initialReplacement } };
+    if (path === "turret/finish") value = { ...value, session: { active: false, mine: false } };
+    if (path === "turret/save") value = { ...value, draft: { ...value.draft, name: data.name } };
+    if (path === "turret/select") value = { ...value, selected_profile: data.id };
+    return value;
+  } });
+  await role(ui, "load-" + saved.profile_id).click();
+  assert.equal(role(ui, "edit-help").hidden, false);
+  assert.match(role(ui, "edit-help").textContent, /Other captures stay unchanged/);
+  assert.match(role(ui, "edit-help").textContent, /only when you save/);
+  assert.match(role(ui, "start-help").textContent, /Start releases both motors/);
+  assert.match(role(ui, "start-help").textContent, /retake only the points you want to change/);
+  assert.match(role(ui, "start-help").textContent, /Calibration does not power the motors/);
+  assert.doesNotMatch(role(ui, "start-help").textContent, /Record the 4 turret positions/);
+  await role(ui, "step-2").click();
+  role(ui, "name").type("Edited name");
+  await role(ui, "start").click();
+  assert.equal(role(ui, "step-2").getAttribute("aria-current"), "step");
+  assert.equal(role(ui, "name").value, "Edited name");
+  assert.equal(role(ui, "finish").disabled, false);
+  await role(ui, "record").click();
+  assert.deepEqual(calls.at(-1).slice(0, 2), ["turret/record", { objective_id: 2 }]);
+  assert.deepEqual(ui._test.state().draft.initial_5x_capture, saved.initial_5x_capture);
+  await role(ui, "initial-record").click();
+  await role(ui, "finish").click();
+  assert.equal(ui._test.state().selected_profile, selected);
+  assert.equal(role(ui, "name").value, "Edited name");
+  await role(ui, "save").click();
+  assert.equal(ui._test.state().draft.profile_id, saved.profile_id);
+  assert.deepEqual(ui._test.state().draft.captures, { ...saved.captures, 2: replacement });
+  assert.deepEqual(ui._test.state().draft.initial_5x_capture, initialReplacement);
+  assert.deepEqual(calls.map(call => call.slice(0, 2)), [
+    ["turret/load", { id: saved.profile_id }], ["turret/begin", {}], ["turret/record", { objective_id: 2 }],
+    ["turret/record_initial", {}], ["turret/finish", {}], ["turret/save", { name: "Edited name" }], ["turret/select", { id: saved.profile_id }],
+  ]);
+});
+
+test("loading for editing and starting wait for ownership, motion, sessions and pending requests", async () => {
+  const item = { ...profile(), complete: true, ready: true };
+  const value = state({ profiles: [item], selected_profile: item.profile_id });
+  const observer = setup(value, { owns: false });
+  assert.equal(role(observer.ui, "load-" + item.profile_id).disabled, true);
+  const demo = setup({ ...value, demo: true }, { owns: false });
+  assert.equal(role(demo.ui, "load-" + item.profile_id).disabled, false);
+  let finish;
+  const { ui, calls } = setup(value, { request: () => new Promise(resolve => { finish = resolve; }) });
+  ui.setMicroscopeBusy(true);
+  assert.equal(role(ui, "load-" + item.profile_id).disabled, true);
+  assert.equal(role(ui, "start").disabled, true);
+  await role(ui, "load-" + item.profile_id).click();
+  assert.deepEqual(calls, []);
+  ui.setMicroscopeBusy(false);
+  const pending = role(ui, "load-" + item.profile_id).click();
+  assert.equal(role(ui, "load-" + item.profile_id).disabled, true);
+  assert.equal(role(ui, "start").disabled, true);
+  finish({ ...value, draft: item });
+  await pending;
+  assert.equal(role(ui, "load-" + item.profile_id).disabled, false);
+  for (const mine of [true, false]) {
+    ui._test.applyState({ ...value, session: { active: true, mine } });
+    assert.equal(role(ui, "load-" + item.profile_id).disabled, true);
+    assert.equal(role(ui, "start").disabled, true);
+  }
 });
 
 test("calibration camera stops while Operate is visible but profile polling continues", async () => {
@@ -382,6 +510,83 @@ test("selection errors remain visible until backend state clears them", () => {
   assert.equal(role(ui, "profile-select").children[0].textContent, "Selected profile unavailable");
   ui._test.applyState(state({ selection_error: null }));
   assert.equal(role(ui, "selection-error").hidden, true);
+});
+
+test("Clear message dismisses selection errors in both views without changing the selected profile", async () => {
+  const value = state({ selected_profile: "missing", selection_error: "The selected profile is missing." });
+  const { ui, calls, lang } = setup(value);
+  const before = structuredClone(value);
+  assert.equal(role(ui, "profile-error-dismiss").textContent, "Clear message");
+  await role(ui, "profile-error-dismiss").click();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(ui._test.state(), before);
+  ui._test.applyState(structuredClone(value));
+  lang("zh");
+  for (const name of ["profile-error", "selection-error"]) assert.equal(role(ui, name).hidden, true);
+  assert.equal(role(ui, "profile-error-dismiss").textContent, "清除消息");
+  assert.equal(role(ui, "profile-select").value, "missing");
+  ui.setMicroscopeBusy(true);
+  assert.equal(role(ui, "profile-select").disabled, true);
+  ui._test.applyState({ ...value, selection_error: "Another profile is missing." });
+  assert.equal(role(ui, "selection-error").hidden, false);
+  await role(ui, "selection-error-dismiss").click();
+  ui._test.applyState({ ...value, selection_error: null });
+  ui._test.applyState(value);
+  assert.equal(role(ui, "selection-error").hidden, false);
+});
+
+test("a dismissed calibration failure allows another attempt and shows its new failure", async () => {
+  const value = state({ session: { active: true, mine: true }, draft: profile({ 0: cap() }) });
+  const { ui, calls } = setup(value, { request: async () => { throw new Error("Marker not found"); } });
+  await role(ui, "record").click();
+  assert.match(role(ui, "error").textContent, /Marker not found/);
+  const count = calls.length, before = structuredClone(ui._test.state());
+  await role(ui, "error-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(ui._test.state(), before);
+  ui._test.applyState(structuredClone(value));
+  assert.equal(role(ui, "error").hidden, true);
+  assert.equal(role(ui, "record").disabled, false);
+  await role(ui, "record").click();
+  assert.equal(role(ui, "error").hidden, false);
+  assert.equal(calls.length, count + 1);
+});
+
+test("a repeated poll failure remains dismissed until recovery or a different failure", async () => {
+  let failure = "Calibration state is unavailable.";
+  const value = state();
+  const { ui, calls } = setup(value, { request: async () => {
+    if (failure) throw new Error(failure);
+    return value;
+  } });
+  ui.show(); await flush();
+  await role(ui, "error-dismiss").click();
+  await ui.refresh();
+  assert.equal(role(ui, "error").hidden, true);
+  failure = "Connection closed"; await ui.refresh();
+  assert.equal(role(ui, "error").hidden, false);
+  await role(ui, "error-dismiss").click();
+  failure = ""; await ui.refresh();
+  failure = "Connection closed"; await ui.refresh();
+  assert.equal(role(ui, "error").hidden, false);
+  assert.ok(calls.every(call => call[0] === "turret" && call[1] === undefined));
+  ui.hide();
+});
+
+test("demo image errors stay dismissed during failed frame polling and return after recovery", async () => {
+  const { ui, calls } = setup(state({ demo: true, camera: { frame_url: "/lab/api/console/ws/process/turret/frame" } }));
+  ui.show(); await flush();
+  const image = walk(ui.element).find(node => node.tagName === "img" && node.getAttribute("alt") === "Camera3");
+  image.listeners.error();
+  assert.equal(role(ui, "image-error").hidden, false);
+  const count = calls.length;
+  await role(ui, "image-error-dismiss").click();
+  image.listeners.error();
+  assert.equal(role(ui, "image-error").hidden, true);
+  assert.equal(calls.length, count);
+  image.listeners.load(); image.listeners.error();
+  assert.equal(role(ui, "image-error").hidden, false);
+  ui.hide();
 });
 
 test("hide stops polling, camera streaming and late refresh updates", async () => {

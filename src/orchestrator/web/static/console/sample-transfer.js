@@ -38,7 +38,7 @@
       upload: "Upload JSON", download: "Download", remove: "Delete", select: "Select", load: "Load draft", selected: "Selected", complete: "Complete", partial: "Partial", empty: "No saved profiles.",
       file: "Calibration JSON file", fileSize: "Profile file must be 128 KiB or smaller.", fileRead: "Could not read the profile file.", fileJson: "Select a valid JSON profile file.",
       requiredName: "Enter a profile name.", dirty: "Unsaved name", saved: "Profile saved.", uploaded: "Profile uploaded.", deleted: "Profile deleted.",
-      discard: "Discard the unsaved name?", deleteConfirm: "Delete {name}?", confirm: "Continue", cancel: "Cancel", dismiss: "Dismiss error",
+      discard: "Discard the unsaved name?", deleteConfirm: "Delete {name}?", confirm: "Continue", cancel: "Cancel", dismiss: "Clear message", outcomeUnknown: "Command outcome unknown. Refresh before another action.",
     },
     zh: {
       title: "样品转移", operate: "操作", calibrationTab: "校准", calibration: "校准配置", profiles: "已存配置",
@@ -68,7 +68,7 @@
       upload: "上传 JSON", download: "下载", remove: "删除", select: "选择", load: "加载草稿", selected: "已选", complete: "完整", partial: "未完成", empty: "没有已存配置。",
       file: "校准 JSON 文件", fileSize: "配置文件不得超过 128 KiB。", fileRead: "无法读取配置文件。", fileJson: "请选择有效的 JSON 配置文件。",
       requiredName: "请输入配置名称。", dirty: "名称未保存", saved: "配置已保存。", uploaded: "配置已上传。", deleted: "配置已删除。",
-      discard: "放弃未保存的名称？", deleteConfirm: "删除 {name}？", confirm: "继续", cancel: "取消", dismiss: "关闭错误",
+      discard: "放弃未保存的名称？", deleteConfirm: "删除 {name}？", confirm: "继续", cancel: "取消", dismiss: "清除消息", outcomeUnknown: "命令结果未知。请先刷新。",
     },
   };
   const number = value => typeof value === "number" && Number.isFinite(value) ? value.toFixed(4) : "—";
@@ -79,6 +79,7 @@
     let available = false, generation = 0, stopping = 0, ownMotion = null, error = "", formName = "", dirty = false, confirmation = null;
     let nodes = {}, profileSignature = "", positionSignature = "", positionName = "";
     let section = "operate", namedSignature = "";
+    let pollError = "", dismissedPollError = "", dismissedOperation = "", availabilityKnown = false, outcomeUnknown = false, stopOutcome = null;
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
     const t = (key, values = {}) => (i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
     const busy = () => pending || measuring || stopping > 0 || state?.operation?.settling === true || ACTIVE.includes(state?.operation?.status);
@@ -93,9 +94,13 @@
     const field = (key, input) => h("label", { class: "st-field" }, h("span", { text: t(key) }), input);
     const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
     function issue(value) { error = value?.message || String(value); render(); }
+    const operationFailure = () => state?.operation?.status === "failed" ? JSON.stringify([state.operation.id, state.operation.status, state.operation.message]) : "";
+    function clearMessage() { dismissedPollError = pollError; error = ""; dismissedOperation = operationFailure(); render(); }
+    function beginAttempt() { error = ""; dismissedPollError = dismissedOperation = ""; }
     function apply(value, resetName = false) {
       if (state?.draft?.id !== value?.draft?.id) positionName = "";
-      state = value; available = true;
+      state = value; available = availabilityKnown = true; outcomeUnknown = false; pollError = dismissedPollError = "";
+      if (operationFailure() !== dismissedOperation) dismissedOperation = "";
       if (resetName || !dirty) { formName = draftName(); dirty = false; }
       if (ownMotion && !ownMotion.pending && (state?.operation?.mine === false || (ownMotion.id && state?.operation?.id && ownMotion.id !== state.operation.id) || !ACTIVE.includes(state?.operation?.status))) ownMotion = null;
       render();
@@ -133,10 +138,12 @@
       });
       nodes.status = h("strong", { "data-role": "st-status" });
       nodes.message = h("span", { class: "st-muted" });
+      nodes.operationDismiss = h("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("dismiss"), "data-role": "st-dismiss-operation", onclick: clearMessage });
+      nodes.stopOutcome = h("span", { class: "st-muted", "data-role": "st-stop-outcome" });
       nodes.motionScale = h("span", { class: "st-motion-scale", "data-role": "st-motion-scale", hidden: true });
       nodes.distance = h("span", { class: "st-distance", "data-role": "st-distance" });
       nodes.operation = h("div", { class: "st-operation", role: "status", "aria-live": "polite" },
-        h("span", { class: "st-status-dot", "aria-hidden": "true" }), nodes.status, nodes.message, nodes.motionScale, nodes.distance);
+        h("span", { class: "st-status-dot", "aria-hidden": "true" }), nodes.status, nodes.message, nodes.operationDismiss, nodes.stopOutcome, nodes.motionScale, nodes.distance);
       nodes.help = h("p", { class: "st-note", "data-role": "st-help" });
       nodes.stageHelp = h("p", { class: "st-note", "data-role": "st-stage-help" });
       nodes.measure = button("measure", measure, "measure");
@@ -148,7 +155,7 @@
       nodes.source = h("span", { class: "st-muted", "data-role": "st-source" });
       nodes.error = h("span", { "data-role": "st-error-message" });
       nodes.errorBox = h("div", { class: "st-error", role: "alert", "data-role": "st-error", hidden: true }, nodes.error,
-        button("dismiss", () => { error = ""; render(); }, "dismiss"));
+        h("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("dismiss"), "data-role": "st-dismiss", onclick: clearMessage }));
       nodes.confirmText = h("span");
       nodes.confirmYes = button("confirm", () => { const action = confirmation?.action; confirmation = null; render(); return action?.(); }, "confirm", "st-primary");
       nodes.confirm = h("div", { class: "st-confirm", role: "alertdialog", "aria-label": t("confirm"), hidden: true }, nodes.confirmText,
@@ -303,8 +310,10 @@
       nodes.measure.disabled = !available || working || !hasPosition();
       nodes.operation.setAttribute("data-status", op?.status || "idle");
       const motionPhase = op?.status === "moving" && Object.hasOwn(i18n.en, "phase." + op?.phase) ? "phase." + op.phase : op?.status || "idle";
-      setText(nodes.status, t(!available ? state ? "unavailable" : "loading" : stopping ? "stopping" : measuring ? "measuring" : !hasPosition() && motionPhase === "idle" ? "waiting" : motionPhase));
-      setText(nodes.message, op?.message || "");
+      setText(nodes.status, t(!available ? availabilityKnown ? "unavailable" : "loading" : stopping ? "stopping" : measuring ? "measuring" : outcomeUnknown ? "outcomeUnknown" : !hasPosition() && motionPhase === "idle" ? "waiting" : motionPhase));
+      const failure = operationFailure(), operationMessage = failure && failure === dismissedOperation ? "" : op?.message || "";
+      setText(nodes.message, operationMessage); nodes.operationDismiss.hidden = !failure || !operationMessage;
+      nodes.stopOutcome.hidden = !stopOutcome; setText(nodes.stopOutcome, stopOutcome ? t("stopOutcome", { outcome: stopOutcome }) : "");
       nodes.motionScale.hidden = !op?.motor;
       setText(nodes.motionScale, op?.motor ? `${op.motor} · ${op.completed_axes || 0}/${op.total_axes || 1}` : "");
       const target = op?.target_rotations;
@@ -362,19 +371,19 @@
       if (!visible || polling || pending || measuring) return;
       polling = true; const version = generation;
       try { const value = await api.request("state"); if (visible && version === generation) apply(value); }
-      catch (failure) { if (visible && version === generation) { available = false; issue(failure); } }
+      catch (failure) { if (visible && version === generation) { available = false; availabilityKnown = true; pollError = failure.message; if (pollError !== dismissedPollError) { dismissedPollError = ""; issue(failure); } else { error = ""; render(); } } }
       finally { polling = false; }
     }
     async function mutate(path, data, resetName = false) {
       if (!writable()) return false;
-      pending = true; generation++; error = ""; render();
+      pending = true; generation++; beginAttempt(); render();
       try { apply(await api.request(path, data, { timeout: 45000 }), resetName); return true; }
       catch (failure) { issue(failure); return false; }
       finally { pending = false; render(); }
     }
     async function measure() {
       if (!available || busy() || !visible || !hasPosition()) return;
-      measuring = true; const version = ++generation; render();
+      measuring = true; const version = ++generation; beginAttempt(); render();
       try { const value = await api.request("measure", {}, { timeout: 45000 }); if (visible && version === generation) apply(value); }
       catch (failure) { if (visible && version === generation) issue(failure); }
       finally { measuring = false; render(); }
@@ -382,7 +391,7 @@
     async function command(path, data) {
       if (!writable()) return;
       const intent = { pending: true, cancelled: false }; ownMotion = intent;
-      pending = true; generation++; error = ""; render();
+      pending = true; generation++; beginAttempt(); render();
       try {
         const value = await api.request(path, data, { timeout: 45000 });
         intent.id = value?.operation?.id;
@@ -391,7 +400,7 @@
         if (intent.cancelled && value?.operation?.mine !== false) await stopMotion(true);
         else if (path === "jog" && visible && !ACTIVE.includes(value?.operation?.status)) { pending = false; await measure(); }
       } catch (failure) {
-        intent.pending = false; issue(failure);
+        intent.pending = false; outcomeUnknown = true; issue(failure);
         // An unknown command result can still mean motion started.
         if (intent.cancelled) await stopMotion(true);
       } finally { pending = false; render(); }
@@ -402,7 +411,7 @@
     async function stopMotion(automatic = false, keepalive = false) {
       if (automatic && !ownMotion) return;
       const intent = ownMotion; if (intent) intent.cancelled = true;
-      const version = ++generation; stopping++; render();
+      const version = ++generation; stopping++; beginAttempt(); render();
       try {
         const value = await api.request("stop", {}, { timeout: 45000, keepalive });
         if (version === generation) {
@@ -410,14 +419,15 @@
           apply(value);
           // An unconfirmed or unknown stop must not read as Stopped.
           const outcome = value?.stop?.outcome;
+          stopOutcome = outcome === "confirmed" ? null : typeof outcome === "string" ? outcome : "unknown";
           if (outcome !== "confirmed") issue(t("stopOutcome", { outcome: typeof outcome === "string" ? outcome : "unknown" }));
         }
-      } catch (failure) { if (version === generation) issue(failure); }
+      } catch (failure) { if (version === generation) { stopOutcome = "unknown"; issue(failure); } }
       finally { stopping--; render(); }
     }
     async function control() {
       if (!available || busy()) return;
-      pending = true; generation++; render();
+      pending = true; generation++; beginAttempt(); render();
       try { await api[owns() ? "release" : "take"]("stage"); pending = false; await refresh(); }
       catch (failure) { issue(failure); }
       finally { pending = false; render(); }

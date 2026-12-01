@@ -16,6 +16,7 @@
   const i18n = {
     en: {
       "twin.title": "Bench twin", "twin.loading": "Loading the model…", "twin.noModel": "The model could not be loaded: {why}",
+      "twin.modelUnavailable": "Model unavailable",
       "twin.robot": "Robot", "twin.stage": "Stage", "twin.microscope": "Microscope", "twin.furnace": "Furnace",
       "twin.unavailable": "No data", "twin.stale": "stale", "twin.alarm": "ALARM", "twin.moving": "moving",
       "twin.enabled": "enabled", "twin.disabled": "disabled", "twin.uncalibrated": "stage geometry uncalibrated",
@@ -25,6 +26,7 @@
     },
     zh: {
       "twin.title": "实时台面", "twin.loading": "正在加载台面…", "twin.noModel": "无法加载台面：{why}",
+      "twin.modelUnavailable": "模型不可用",
       "twin.robot": "机械臂", "twin.stage": "位移台", "twin.microscope": "显微镜", "twin.furnace": "加热炉",
       "twin.unavailable": "无数据", "twin.stale": "数据过期", "twin.alarm": "报警", "twin.moving": "运动中",
       "twin.enabled": "已使能", "twin.disabled": "未使能", "twin.uncalibrated": "位移台模型位置未校准",
@@ -83,7 +85,21 @@
   }
 
   // ---- page ----
-  const view = { api: null, root: null, n: null, timer: null, raf: 0, three: null, body: null, visible: false };
+  const view = { api: null, root: null, n: null, timer: null, raf: 0, three: null, body: null, visible: false, error: "", dismissed: false };
+
+  function modelError(error) {
+    view.error = String(error?.message || error);
+    view.dismissed = false;
+    renderStatus();
+  }
+
+  function renderStatus() {
+    const { t } = view.api;
+    view.n.status.textContent = view.error
+      ? view.dismissed ? t("twin.modelUnavailable") : t("twin.noModel", { why: view.error })
+      : view.three?.joints.length ? "" : t("twin.loading");
+    view.n.clear.hidden = !view.error || view.dismissed;
+  }
 
   function loadScripts() {
     if (view.scripts) return view.scripts;
@@ -102,14 +118,17 @@
     const old = view.n;
     const n = {};
     n.status = el("p", { class: "lc-muted", text: view.three?.joints.length ? "" : t("twin.loading") });
+    n.clear = el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"), hidden: true,
+      onclick: () => { view.dismissed = true; renderStatus(); } });
     n.list = el("div", { class: "tw-list" });
     n.canvas = old ? old.canvas : el("canvas", { class: "tw-canvas", "aria-label": t("twin.title") });
     n.tags = old ? old.tags : el("div", { class: "tw-tags" });
     n.stage = old ? old.stage : el("div", { class: "tw-stage" }, n.canvas, n.tags);
     view.root.replaceChildren(el("section", { class: "lc-card tw-card" },
-      el("div", { class: "lc-card-head" }, el("h2", { text: t("twin.title") }), n.status),
+      el("div", { class: "lc-card-head" }, el("h2", { text: t("twin.title") }), el("div", { class: "lc-message-row" }, n.status, n.clear)),
       el("div", { class: "tw-body" }, n.stage, el("div", { class: "tw-side" }, n.list, el("p", { class: "lc-muted", text: t("twin.legend") })))));
     view.n = n;
+    renderStatus();
     view.rowNodes = null;
   }
 
@@ -181,9 +200,10 @@
         });
         tw.looks[key] = { mats, mode: "normal" };
       }
-      view.n.status.textContent = "";
+      view.error = "";
+      renderStatus();
       apply();
-    }, undefined, error => { view.n.status.textContent = view.api.t("twin.noModel", { why: String(error?.message || error) }); });
+    }, undefined, modelError);
   }
 
   function setLook(key, mode, glow) {
@@ -269,7 +289,7 @@
       api.onLanguage(() => { build(); renderRows(); });
       start();
       loadScripts().then(() => { setupThree(); loadModel(); if (view.visible && !view.raf) view.raf = requestAnimationFrame(loop); })
-        .catch(error => { view.n.status.textContent = api.t("twin.noModel", { why: String(error.message) }); });
+        .catch(modelError);
     },
     show: start,
     hide: stop,

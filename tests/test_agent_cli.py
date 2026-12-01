@@ -405,7 +405,11 @@ def test_robot_move_is_refused_when_the_twin_shows_a_collision(monkeypatch):
     assert "contact of the arm (link4_3_0) with 'pole tube 1' (fixtures)" in message
     assert "48.8 mm along the line, at flange (-117.8, -243, 163.7)" in message
     assert "No command was sent." in message and "--no-collision-check" in message
-    options = {"joints": [1.0, 2.0, 3.0, 4.0], "stage": {"stage_top": 4.0, "insert": None}}
+    options = {
+        "joints": [1.0, 2.0, 3.0, 4.0],
+        "stage": {"stage_top": 4.0, "insert": None},
+        "obstacles": True,
+    }
     assert seen == [([10.0, 20.0, 30.0, 40.0], [10.0, 20.0, 35.0, 40.0], options)]
     assert http.sent("api/console/command/robot") == []
 
@@ -417,6 +421,7 @@ def test_robot_move_is_refused_when_the_twin_shows_a_collision(monkeypatch):
         ({"clearance_mm": 6.2}, "The margin is 10 mm."),
         ({"clearance_mm": 1.0, "start_clearance_mm": 3.0}, "At the start it is 3 mm away."),
         ({"clearance_mm": 1.0, "start_clearance_mm": 3.0}, "a move must not go closer"),
+        ({"swept": True}, "The stage position is unknown (no Auto calibrate)"),
     ],
 )
 def test_robot_move_refusal_names_the_clearance(monkeypatch, change, text):
@@ -424,6 +429,27 @@ def test_robot_move_refusal_names_the_clearance(monkeypatch, change, text):
     agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
     code, result = run_cli(["robot", "move", "1", "2", "3", "4"], agent)
     assert code == 1 and text in result["error"]["message"]
+    assert http.sent("api/console/command/robot") == []
+
+
+def test_robot_move_refusal_names_the_joint_guard(monkeypatch):
+    problem = {
+        "guard": "J2=-19.4 degrees outside uncalibrated reference range [-19, 85]",
+        "along_mm": 63.9,
+        "pose": [23.1, -218.4, 163.8, -21.2],
+        "joints": [-84.6, -19.4, -17.4, 63.4],
+    }
+    monkeypatch.setattr(agent_cli.collision, "check", lambda *a, **k: problem)
+    agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
+    code, result = run_cli(["robot", "move", "1", "2", "3", "4"], agent)
+    assert code == 1 and result["error"]["code"] == "collision"
+    assert result["collision"] == problem
+    message = result["error"]["message"]
+    assert "63.9 mm along the line, at flange (23.1, -218.4, 163.8)" in message
+    assert "joints J1-J4 (-84.6, -19.4, -17.4, 63.4)" in message
+    assert "J2 must stay at -19 degrees or more while J3 is 0 or less" in message
+    # --no-collision-check does not skip the joint guards, so the refusal does not offer it.
+    assert "No command was sent." in message and "--no-collision-check" not in message
     assert http.sent("api/console/command/robot") == []
 
 
@@ -439,15 +465,45 @@ def test_robot_move_is_refused_when_the_check_cannot_run(monkeypatch, tmp_path):
     assert http.sent("api/console/command/robot") == []
 
 
-def test_robot_move_without_the_check_sends_the_move(monkeypatch):
-    monkeypatch.setattr(agent_cli.collision, "check", no_check)
+def test_robot_move_without_the_check_checks_only_the_joint_guards(monkeypatch):
+    seen = []
+
+    def check(start, target, **options):
+        seen.append(options)
+
+    monkeypatch.setattr(agent_cli.collision, "check", check)
     agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
     code, result = run_cli(["robot", "move", "1", "2", "3", "4", "--no-collision-check"], agent)
     assert code == 0 and result["outcome"] == "ok"
+    assert seen == [{"joints": None, "stage": None, "obstacles": False}]
     assert http.sent("api/console/command/robot") == [
         {"action": "execute", "params": {"targets": {"x": 1.0, "y": 2.0, "z": 3.0, "r": 4.0}}}
     ]
     assert not any("twin" in path for path, _ in http.calls)
+
+
+def test_robot_move_without_the_check_keeps_the_joint_guards():
+    # 2026-11-30: this move entered the linkage zone and raised alarm -2.
+    agent, http = move_agent([-38.3, -236.1, 163.8, -25.4])
+    code, result = run_cli(
+        ["robot", "move", "330", "-130", "164", "0", "--no-collision-check"], agent
+    )
+    assert code == 1 and result["error"]["code"] == "collision"
+    assert result["collision"]["guard"].startswith("J2=")
+    assert http.sent("api/console/command/robot") == []
+    # A move into the camera pole is an obstacle problem, so the flag lets it go.
+    agent, http = move_agent([-69.3, -237.9, 163.7, -31.3])
+    code, result = run_cli(
+        ["robot", "move", "-137.2", "-245.1", "163.7", "-31.3", "--no-collision-check"], agent
+    )
+    assert code == 0 and len(http.sent("api/console/command/robot")) == 1
+
+
+def test_robot_move_without_the_check_and_without_the_world_sends_the_move(monkeypatch, tmp_path):
+    monkeypatch.setattr(agent_cli.collision, "WORLD", tmp_path / "missing.json")
+    agent, http = move_agent([10.0, 20.0, 30.0, 40.0])
+    code, result = run_cli(["robot", "move", "1", "2", "3", "4", "--no-collision-check"], agent)
+    assert code == 0 and len(http.sent("api/console/command/robot")) == 1
 
 
 def test_robot_stop_never_runs_the_collision_check(monkeypatch):
@@ -465,6 +521,8 @@ def test_robot_stop_never_runs_the_collision_check(monkeypatch):
         # 2026-11-24: this move touched a screw on the pole of the tray camera.
         ([-69.3, -237.9, 163.7, -31.3], [-137.2, -245.1, 163.7, -31.3], "pole tube 1"),
         ([-39.0, -236.0, 163.8, -31.3], [41.0, -236.0, 163.8, -31.3], None),
+        # 2026-11-30: this move entered the linkage zone and raised alarm -2.
+        ([-38.3, -236.1, 163.8, -25.4], [330.0, -130.0, 164.0, 0.0], "guard"),
     ],
 )
 def test_robot_move_checks_the_line_in_the_bench_twin(start, target, obstacle):
@@ -476,6 +534,11 @@ def test_robot_move_checks_the_line_in_the_bench_twin(start, target, obstacle):
         assert sent == [
             {"action": "execute", "params": {"targets": dict(zip("xyzr", target, strict=True))}}
         ]
+    elif obstacle == "guard":
+        assert code == 1 and result["error"]["code"] == "collision"
+        assert result["collision"]["guard"].startswith("J2=")
+        assert "J2 must stay at -19 degrees" in result["error"]["message"]
+        assert sent == []
     else:
         assert code == 1 and result["error"]["code"] == "collision"
         assert result["collision"]["obstacle"] == obstacle

@@ -21,6 +21,7 @@ The console is the only operator web page.
 - A service that is not configured shows Not configured on every workspace.
 - Chinese text uses the existing bundled font or a system fallback. Prioritize English labels. Do not rebuild fonts only for translated text.
 - A confirmation in the page takes the keyboard focus. Esc or **Cancel** closes it and sends nothing.
+- **Clear message** dismisses an error notice or its details on this page. It sends no device command and does not retry the failed action. Repeated status reads keep the same message hidden; a new error can appear. Device faults, unknown outcomes and active operations keep their status and recovery controls. Use **Clear fault**, **Clear alarm**, **Recover** or **Acknowledge** where shown before retrying a blocked action. Event and run history stay unchanged.
 - The console checks no token, `Host`, or `Origin`. The VPN is the access boundary. See the [single-port proxy](olares.en.md#single-port-proxy) for remote access.
 
 **STOP ALL MOTION** sends independent stop requests to the robot, the stage and the microscope. A stop needs no control and does not wait for a lease. See [stop controls](#stop-controls).
@@ -65,7 +66,7 @@ With stage control, fresh encoder feedback and calibrated limits, double-click t
 
 Views:
 
-- Each station shows 1 live view. Both offer **Insert rail** (camera2), **Tray** (camera4), **Microscope side** (camera3), **Stage** (camera1), **Microscope** and **Thermal**. The arm starts with **Insert rail**. The stage starts with **Microscope**. Camera selectors wrap above the image.
+- Each station shows 1 live view. Both offer **Insert rail** (camera2), **Tray** (camera4), **Microscope side** (camera3), **Stage** (camera1), **Wrist** (camera5), **Microscope** and **Thermal**. The arm starts with **Insert rail**. The stage starts with **Microscope**. Camera selectors wrap above the image.
 - On wide screens, the stage and position panels have equal heights, and the camera fills the remaining space. On narrow screens, the panels stack.
 - The robot header spans the panel. A larger camera and keyboard controls occupy the left column, with position and suction on the right. Below 720 px, the camera, keyboard controls and readout stack.
 - **Snapshot** and **Expand** are inside the frame. Without the Cameras workspace a view shows OFFLINE.
@@ -242,12 +243,14 @@ Schema versions `1` and `2` retain their millimetre coordinates and source metad
 
 ### Twin workspace
 
-The Twin workspace shows a 3D bench model with live robot, microscope turret and furnace state. It polls 4 times per second while open. It sends no commands and takes no control. Encoder stage readings use rotations, but stage geometry remains uncalibrated.
+The Twin workspace shows a 3D bench model with live robot, microscope turret and furnace state. It polls 4 times per second while open. It sends no commands and takes no control. Encoder stage readings use rotations. The stage geometry follows them only for calibrated axes.
 
 - The page loads three.js r128 from `cdn.jsdelivr.net`. The browser must have internet access for this workspace.
 - The model is the `twin-model` asset at `/var/lib/mg400/twin/twin.glb`. To install it, run `install.py --fetch-assets` (see [External assets](deploy.en.md#external-assets)). To build a new model, run `build.py -- --console <path>` in the twin authoring folder, outside the repository. The model shows the bench as in the first bench video. Joint value 0 is that state.
 - Robot J1 to J4 come from the robot joints. When the robot feedback is stale, the robot is see-through. During an alarm, the robot is red.
-- Encoder stage coordinates have no calibrated mapping to the model. Stage geometry remains see-through. Do not apply the old pulse-to-millimetre mapping to rotations. A future mapping must define each axis's millimetres per rotation, direction and model-zero offset.
+- An encoder stage joint is mm = sign × 5 mm/rotation × rotations + offset (`ENCODER_STAGE` in `workspaces/twin.py`; the ball screw lead is 5 mm). The rotation count has a fixed zero only after **Auto calibrate** (phase `done`: 0 at the lower switch). A connect, **Reset position** or a limit change clears it. An axis without fresh feedback, phase `done` or a measured sign and offset has no joint value, and the stage geometry stays see-through. Do not apply the old pulse-to-millimetre mapping to rotations.
+- Every axis has sign +1. The offsets are −21.95 mm (Bottom), −17.94 mm (Top) and −2.4 mm (Insert). Positive Bottom rotations move the upper plate along arm +X, positive Top rotations along arm −Y, and positive Insert rotations move the carriage along arm +X (In).
+- To measure an offset again, run **Auto calibrate** on the axis. For Bottom and Top, do a suction seal scan across open upper-plate holes whose positions the twin's plate CAD gives. Use the hole row nearest the arm; the gas hose blocks the row at the far side. Find the seal height on bare plate next to the hole, then step 1 mm across the hole 0.3 mm below it, with suction off before each lift. The middle of the open stretch is the hole centre. Do not use the stage markers: their model positions differ from the plate CAD by up to 6 mm. For Insert, compare the wrist camera outline of the orange feeder mount with the model.
 - While the stage moves, the stage and the insert axis are blue.
 - The turret turns 72 degrees for each objective from objective 1. The turn direction is not checked. The focus does not move in the model.
 - Above 50 °C the furnace glows. The glow is full at 1000 °C. A tag above the furnace shows PV.

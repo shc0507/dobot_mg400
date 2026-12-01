@@ -35,7 +35,7 @@ Olares 直连机械臂的网口地址为 `192.168.1.10/24`，机械臂地址为 
 
 ## 单端口代理
 
-服务 `proxy` 用 1 个 VPN 端口提供 AI Chemistry Console 和摄像头视频流。
+服务 `proxy` 用代理端口提供 AI Chemistry Console 和摄像头视频流。控制台的实时视频使用摄像头端口，即代理端口加 1。
 通过 `--caddy PATH` 提供 Caddy 2 二进制文件。
 安装器写入 `/etc/mg400/Caddyfile`，并安装 `/usr/local/lib/mg400/caddy`。
 安装器不会下载 Caddy，也不会启动代理。
@@ -48,7 +48,7 @@ MG400_PROXY_PORT=8080
 ```
 
 代理地址必须是 1 个数字形式的回环或 VPN 地址，不得使用通配地址。
-代理端口必须在 `1024` 到 `65535` 之间，且不同于所有上游端口。
+代理端口必须在 `1024` 到 `65534` 之间。代理端口和摄像头端口都必须不同于所有上游端口。
 
 主代理模板包含以下路由：
 
@@ -62,6 +62,7 @@ MG400_PROXY_PORT=8080
 `<view>` 为 `camera1` 到 `camera5`。`/camera/<view>.mp4` 和 `/camera/<view>.mjpeg` 的 `<view>` 还可以是 `microscope`。
 代理用 `302` 把根路径 `/` 重定向到 AI Chemistry Console `/lab/`，用 `308` 把 `/camera` 和 `/lab` 重定向到带末尾斜杠的路径。其他路径返回 `404`。参见[AI Chemistry Console](dashboard.md#ai-chemistry-console)。
 摄像头路由只转发视频流和单帧图像，供控制台的 Cameras 工作区使用。
+摄像头端口（默认 `8081`）只提供 `/camera/*` 路由，并允许跨源读取。代理在 `/lab/` 请求中加入 `X-MG400-Camera-Port`，控制台页面从该端口加载视频。每路实时视频占用 1 个浏览器连接，而浏览器对同一主机和端口最多打开 6 个连接。视频放在单独端口后，不会阻塞控制台的状态、心跳和控制请求。不经过代理打开的页面从本源加载视频。
 代理不转发机器人、位移台、热像仪、炉控、显微镜和视觉服务。
 控制台、命令行工具和配方运行器在 `127.0.0.1` 直接调用它们。
 
@@ -77,7 +78,7 @@ MG400_PROXY_PORT=8080
 ```
 
 明确运行 `labctl start proxy` 启动代理。
-在 VPN 规则中允许 TCP `8080`，或已配置的代理端口。
+在 VPN 规则中允许 TCP `8080` 和 `8081`，或已配置的代理端口及其下一个端口。
 打开 `http://100.64.0.1:8080/`。代理把它重定向到 AI Chemistry Console。
 后续更新可复用已安装的二进制文件，不必再次传入 `--caddy`。
 
@@ -312,20 +313,21 @@ MG400_MICROSCOPE_SIDE_STREAM=camera3
 视频流上限为 30 fps，包括采集模式为 `1920x1080@60` 时。
 观看者可以用 `?fps=N` 请求更低的帧率，N 为 1 到 30，例如 `/camera/camera2.mjpeg?fps=5`。其他查询值返回 404。
 每个预加载的流另有 1 路 H.264 预览 `/camera/<view>.mp4`，格式为分段 MP4，帧率与摄像头相同。宽度大于 640 的流码率上限为 4 Mbit/s，使用 NVENC 时为 3 Mbit/s。其他流为 2 Mbit/s。该路由只接受查询参数 `codec=h265`。
-go2rtc 从 `http://127.0.0.1:8770/api/camera/microscope/mjpeg` 读取 `1296x968` 的显微镜预览，在 `/camera/microscope.mp4` 提供码率上限为 3 Mbit/s 的 H.264 预览。
-go2rtc 只在有 H.264 观看者时读取显微镜预览。显微镜服务没有画面时，`/camera/microscope.mp4` 返回 502，控制台改用 `/camera/microscope.mjpeg`。预览服务从 go2rtc 读取该 MJPEG，并从显微镜服务转发 `/camera/microscope.png` 原尺寸静帧。
+go2rtc 通过 HTTP 从 `http://127.0.0.1:8770/api/camera/microscope/full.mjpeg` 读取显微镜原尺寸帧，最高 15 fps。配置的帧尺寸为 `2592x1944`。`/camera/microscope.mp4` 提供压缩视频。H.264 码率上限为 3 Mbit/s，使用 NVENC 的 H.265 上限为 2 Mbit/s。
+go2rtc 只在有压缩视频观看者时读取这些帧。显微镜服务没有画面时，`/camera/microscope.mp4` 返回 502，控制台改用 `/camera/microscope.mjpeg`。此回退仍通过 go2rtc 使用 `http://127.0.0.1:8770/api/camera/microscope/mjpeg` 的 `1296x968` 缩小流。预览服务还从显微镜服务转发 `/camera/microscope.png` 原尺寸静帧。
+两个控制台共用这些显微镜流。视频帧率上限不改变全分辨率采集、自动对焦或录像。其他摄像头保留原有采集模式、编码器和带宽上限。
 `/camera/fps.json` 返回每路 MJPEG 流在最近 2 s 内发送给每个观看者的帧率。没有观看者的流为 `null`。控制台在摄像头状态中读取这些值。
 go2rtc 在第 1 个观看者打开 H.264 预览时启动 ffmpeg 编码，在最后 1 个观看者离开后停止。
 ffmpeg 用 2 帧估计输入帧率（`-fpsprobesize 2`），每个源帧只发送 1 次，并保留源时间戳（`-enc_time_base:v 1/90000`），每 1 s 发送 1 个关键帧。编码器默认按估计帧率的网格取整时间戳；估计值与 30 fps 不同时，约 8% 的帧成对相差 1 tick，随后有间隙，画面闪动。因此新画面在约 1 s 内显示首帧，低帧率的显微镜也一样。`-fps_mode` 需要 ffmpeg 5.1 或更新版本。
 安装器运行 ffmpeg 测试 `h264_nvenc`。测试通过时，H.264 预览用 NVIDIA GPU 编码，否则用 `libx264`。更换 GPU 或驱动后，重新运行安装器。
 使用 NVENC 时，每路预览另有 H.265 版本，由 `hevc_nvenc` 编码。每路 H.265 预览码率上限为 2 Mbit/s。请求 `/camera/<view>.mp4?codec=h265` 得到 H.265；主机没有 H.265 预览时返回 H.264。go2rtc 没有所请求的预览时，该路由返回 404；go2rtc 没有应答时返回 502。
-使用 NVENC 时，大于 `1280x720` 的流只有 H.265 预览，侧视流除外。预览分辨率与采集模式相同。腕部摄像头预览码率上限为 6 Mbit/s，供观察机械臂所见画面。其他大尺寸预览码率上限为 3 Mbit/s。这些上限使全部预览和控制流量能通过约 22 Mbit/s 的中继 VPN 链路。
+使用 NVENC 时，大于 `1280x720` 的 USB 摄像头流只有 H.265 预览，侧视流除外。预览分辨率与采集模式相同。腕部摄像头预览码率上限为 6 Mbit/s，供观察机械臂所见画面。其他大尺寸预览码率上限为 3 Mbit/s。这些上限使全部预览和控制流量能通过约 22 Mbit/s 的中继 VPN 链路。
 RTP 不能传输宽度大于 2040 的 JPEG，因此 ffmpeg 通过 HTTP 读取该流的 MJPEG。
 摄像头实际发送的帧率可以低于模式帧率。每帧以到达时间为时间戳，因此预览帧率与实际帧率相同。
 go2rtc 1.9.14 发布版不拆分 RTP 聚合包。ffmpeg 把小帧和 SEI 合成 1 个包时，浏览器解码在第 1 帧后停止。
 因此 H.265 编码器去掉 SEI（`-bsf:v filter_units=remove_types=39|40`）。H.264 NVENC 编码器也去掉 SEI（`-bsf:v filter_units=remove_types=6`），否则 MP4 预览在每个关键帧后丢失 2 个小帧。
 NVENC 把 `3840x2160` 的帧分成 2 个 slice，ffmpeg 也把它们合成 1 个包。大尺寸预览因此必须用带补丁 `deploy/go2rtc/aggregation-packets.patch` 的 go2rtc。
-ffmpeg 通过只监听 `127.0.0.1:8554` 的 RTSP 读写该流。主机未安装 ffmpeg 时，H.264 预览返回 502。
+ffmpeg 通过只监听 `127.0.0.1:8554` 的 RTSP 返回编码视频。显微镜原尺寸帧和大尺寸摄像头帧通过 HTTP 读取。其他输入使用 RTSP。主机未安装 ffmpeg 时，H.264 预览返回 502。
 单帧请求 `/camera/<view>.jpg` 从同一 go2rtc 流读取配置尺寸的图像，不切换模式，也不另行打开设备采集。有的摄像头启动采集后先发出截断的帧。带补丁 `deploy/go2rtc/v4l2-cut-jpeg.patch` 的 go2rtc 丢弃没有 JPEG 结束标记的帧。
 全分辨率单帧 `/camera/<view>.full.jpg` 例外：拍摄期间 go2rtc 只以 `4000x3000@15` 采集这 1 台摄像头，其他画面暂停。腕部摄像头以 `3840x2160@30` 采集。模式高于 `1280x720` 的摄像头保持自己的模式。显微镜正在使用侧视流时返回 409。另一张单帧 45 s 内未完成时返回 503。参见[相机工作区](dashboard.md#相机工作区)。
 

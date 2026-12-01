@@ -8,6 +8,7 @@ absolute or homed motor coordinate.
 from __future__ import annotations
 
 import csv
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -40,6 +41,30 @@ class FocusMeasurement:
     frame_id: int | None = None
     captured_at: float | None = None
     score_noise: float = 0.0
+
+
+def validate_focus_roi(roi):
+    if not isinstance(roi, dict) or set(roi) != {"x", "y", "width", "height"}:
+        raise ValueError("Focus ROI requires x, y, width and height")
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in roi.values()):
+        raise ValueError("Focus ROI values must be finite numbers")
+    x, y, width, height = (roi[k] for k in ("x", "y", "width", "height"))
+    if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > 1 or y + height > 1:
+        raise ValueError("Focus ROI must be a positive rectangle inside the normalized raw image")
+    return dict(roi)
+
+
+def focus_roi_frame(frame, roi):
+    if roi is None:
+        return frame
+    roi = validate_focus_roi(roi)
+    height, width = frame.shape[:2]
+    x1, y1 = math.ceil(roi["x"] * width), math.ceil(roi["y"] * height)
+    x2 = math.floor((roi["x"] + roi["width"]) * width)
+    y2 = math.floor((roi["y"] + roi["height"]) * height)
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        raise ValueError("Focus ROI must contain at least 8 by 8 raw pixels")
+    return frame[y1:y2, x1:x2]
 
 
 def focus_score(frame: np.ndarray, roi_fraction: float = 1.00) -> float:
@@ -81,6 +106,7 @@ class AutoFocuser:
         precision_frames_per_position: int = 3,
         frame_interval: float = 0.0,
         roi_fraction: float = 1.00,
+        focus_roi: dict | None = None,
         backlash_steps: int = 200,
         progress=None,
         cancel_event: threading.Event | None = None,
@@ -105,6 +131,7 @@ class AutoFocuser:
         self.precision_frames_per_position = int(precision_frames_per_position)
         self.frame_interval = float(frame_interval)
         self.roi_fraction = float(roi_fraction)
+        self.focus_roi = validate_focus_roi(focus_roi) if focus_roi is not None else None
         self.backlash_steps = int(backlash_steps)
         self.progress = progress
         self.cancel_event = cancel_event or threading.Event()
@@ -175,7 +202,7 @@ class AutoFocuser:
                 # to a cached frame acquired during the intervening move.
                 if captured_at >= self._stationary_since:
                     break
-            scores.append(focus_score(frame, self.roi_fraction))
+            scores.append(focus_score(focus_roi_frame(frame, self.focus_roi), self.roi_fraction))
 
         median_score = float(np.median(scores))
         return self._record_measurement(
@@ -261,7 +288,7 @@ class AutoFocuser:
             results.append(
                 self._record_measurement(
                     position=estimated_position,
-                    score=focus_score(frame, self.roi_fraction),
+                    score=focus_score(focus_roi_frame(frame, self.focus_roi), self.roi_fraction),
                     stage=stage,
                     frame_id=frame_id,
                     captured_at=captured_at,

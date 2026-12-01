@@ -374,11 +374,12 @@ test("Console connections hide revoked clients without changing the saved status
   assert.equal(panel.nodes.clients.children[0].textContent, "No agents registered.");
 });
 
-function ownerFixture({ external = false } = {}) {
+function ownerFixture({ external = false, dismiss = false } = {}) {
   const context = { document: { createElement: domNode } };
   runInNewContext(staticFile("control-owner.js"), context);
   const panel = Object.create(context.AgentOwnerPanel.OwnerPanel.prototype), calls = [];
   panel.container = domNode(); panel.busy = false;
+  panel.dismissMessages = dismiss;
   if (external) { panel.testContainer = domNode(); panel.stopContainer = domNode(); panel.messageContainer = domNode(); }
   panel.status = {
     management_available: true, equipment_mode: "physical",
@@ -456,6 +457,73 @@ test("standalone management keeps testing collapsed and Device Stop available", 
   assert.notEqual(panel.nodes.testing.open, true);
   assert.equal(panel.nodes.stopPanel.parent, panel.container);
   assert.equal(descendants(panel.nodes.testing).includes(panel.nodes.stopPanel), false);
+});
+
+test("Console message clearing is local and unchanged poll errors stay cleared", async () => {
+  const { panel, calls } = ownerFixture({ dismiss: true });
+  let failure = "Connection unavailable";
+  panel.generation = 0; panel.changed = () => {};
+  panel.request = async path => { calls.push({ path }); if (failure) throw new Error(failure); return { management_available: true }; };
+  await panel.refresh();
+  assert.equal(panel.nodes.error.hidden, false);
+  assert.equal(panel.nodes.clearError.textContent, "Clear message");
+  const readCount = calls.length;
+  panel.nodes.clearError.events.click();
+  assert.equal(calls.length, readCount);
+  assert.equal(panel.nodes.error.hidden, true);
+  await panel.refresh();
+  assert.equal(panel.nodes.error.hidden, true);
+  failure = "A different connection failure"; await panel.refresh();
+  assert.equal(panel.nodes.error.hidden, false);
+  panel.nodes.clearError.events.click();
+  failure = ""; await panel.refresh();
+  failure = "A different connection failure"; await panel.refresh();
+  assert.equal(panel.nodes.error.hidden, false);
+  panel.nodes.clearError.events.click();
+  await owner.OwnerPanel.prototype.action.call(panel, "simulate");
+  assert.equal(panel.nodes.error.hidden, false);
+  assert.equal(calls.filter(call => call.path === "simulate").length, 1);
+});
+
+test("clearing a watchdog message keeps the warning and control state without acknowledging it", () => {
+  const { panel, calls } = ownerFixture({ dismiss: true });
+  panel.status.operator = { id: "s", kind: "agent", name: "Agent A" };
+  panel.status.watchdog = { active: { event_id: "warning-1", sender: { name: "Agent A" } } };
+  panel.render();
+  const saved = JSON.stringify(panel.status);
+  panel.nodes.clearWarning.events.click();
+  assert.equal(JSON.stringify(panel.status), saved);
+  assert.equal(panel.nodes.warningPanel.hidden, false);
+  assert.equal(panel.nodes.warning.textContent, "Agent A: Agent connection lost.");
+  assert.equal(panel.nodes.operator.textContent, "Agent A");
+  assert.equal(panel.nodes.stop.disabled, false);
+  assert.deepEqual(calls, []);
+  panel.status = JSON.parse(saved); panel.render();
+  assert.equal(panel.nodes.clearWarning.hidden, true);
+  panel.status.watchdog.active.event_id = "warning-2"; panel.render();
+  assert.equal(panel.nodes.clearWarning.hidden, false);
+  assert.match(panel.nodes.warning.textContent, /Furnace follows/);
+});
+
+test("copy and test messages clear independently and buttons follow Console language", () => {
+  const { panel, calls } = ownerFixture({ dismiss: true });
+  panel.copyMessage = "Copy failed. Select the code and copy it manually.";
+  panel.status.simulation = { id: "test-1", status: "cancelled", reason: "Control changed." };
+  panel.clearMessageLabel = () => "清除消息";
+  panel.render();
+  assert.equal(panel.nodes.clearCopy.textContent, "清除消息");
+  panel.nodes.clearCopy.events.click();
+  assert.equal(panel.nodes.copyStatus.hidden, true);
+  const clearTest = descendants(panel.nodes.test).find(node => node.className === "lc-button lc-message-dismiss");
+  assert.equal(clearTest.textContent, "清除消息"); clearTest.events.click();
+  assert.equal(descendants(panel.nodes.test).some(node => node.textContent === "Control changed."), false);
+  assert.equal(descendants(panel.nodes.test).some(node => node.textContent === "Test cancelled"), true);
+  assert.equal(panel.status.simulation.reason, "Control changed.");
+  panel.render();
+  assert.equal(descendants(panel.nodes.test).some(node => node.textContent === "Control changed."), false);
+  panel.status.simulation.id = "test-2"; panel.render();
+  assert.equal(descendants(panel.nodes.test).some(node => node.textContent === "Control changed."), true);
+  assert.deepEqual(calls, []);
 });
 
 

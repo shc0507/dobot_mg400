@@ -333,6 +333,9 @@ class Console:
 
     def _end(self, item, *, release):
         """Release once, close the transport and forget the session. Never reacquire."""
+        search = getattr(self.service, "sample_search", None)
+        if item.device in {"stage", "microscope"} and search is not None:
+            search.cancel(item.page)
         transfer = getattr(self.service, "sample_transfer", None)
         cancelled = item.device == "stage" and transfer is not None and transfer.cancel(item.page)
         # A stage move sent through the relay runs on without a holder: stop it first,
@@ -837,6 +840,9 @@ class Console:
 
     def stop(self, device):
         """Stop one device without control or a lease wait. Send once; never retry."""
+        search = getattr(self.service, "sample_search", None)
+        if device in {"stage", "microscope"} and search is not None:
+            search.cancel()
         transfer = getattr(self.service, "sample_transfer", None)
         if device == "stage" and transfer is not None:
             transfer.cancel()
@@ -960,6 +966,9 @@ class Console:
     # Lifetime --------------------------------------------------------------
 
     def close(self):
+        search = getattr(self.service, "sample_search", None)
+        if search is not None:
+            search.close()
         with self.lock:
             self.closing = True
         self.release_all()

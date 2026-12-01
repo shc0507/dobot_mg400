@@ -50,7 +50,7 @@
 | `mg400-microscope.service` | `microscope` | [显微镜服务](microscope.md)，回环端口 `8770` | `dialout video` |
 | `mg400-vision.service` | `vision` | 可选的[视觉服务](vision.md)，回环端口 `8771` | 无 |
 | `mg400-orchestrator.service` | `orch` | [配方服务](orchestrator.md#http-服务)，端口 `8772`，控制台控制套接字端口 `8774` | 无 |
-| `mg400-proxy.service` | `proxy` | [单端口代理](olares.md#单端口代理)，端口 `8080` | 无 |
+| `mg400-proxy.service` | `proxy` | [单端口代理](olares.md#单端口代理)，端口 `8080` 和 `8081` | 无 |
 
 基础安装器不会将这些清单单元设为自动启动。请手动启动。
 单独安装的测试单元可以采用不同策略，包括下方已启用开机启动的紧急网关。
@@ -62,10 +62,14 @@
 | 组件 | 单元和入口 | 范围 |
 | --- | --- | --- |
 | 主 Console | `mg400-orchestrator.service`：HTTP `127.0.0.1:8772`，WebSocket `127.0.0.1:8774` | 主检出目录 `/opt/mg400` |
-| 主代理 | `mg400-proxy.service`：VPN 端口 `8080`，`/etc/mg400/Caddyfile` | 转发主面板和摄像头 |
+| 主代理 | `mg400-proxy.service`：VPN 端口 `8080` 和 `8081`，`/etc/mg400/Caddyfile` | 转发主面板和摄像头 |
 | 测试 Console | `mg400-twin-test.service`：HTTP `127.0.0.2:8872`，WebSocket `127.0.0.2:8774` | 测试检出目录 `/opt/mg400-twin-test` |
 | 测试代理 | `mg400-twin-proxy.service`：VPN 端口 `8082`，`/etc/mg400/twin-test.Caddyfile` | 转发测试面板、摄像头和紧急备用路径 |
 | 紧急网关 | `mg400-agent-emergency-test.service`：`127.0.0.2:8874` | 独立的固定 Stop 和状态路由 |
+
+测试代理通过 `8082` 提供面板。两个 Console 均通过共享摄像头监听端口 `8081` 读取 `/camera/*` 下的视频流。
+转发面板请求时，代理将上游请求头 `X-MG400-Camera-Port` 设为 `8081`。
+更新代理配置时，保留 `8082` 上现有的紧急 Stop 和状态路由。
 
 两个 Console 共用上方清单中的设备和摄像头服务。共享后端修改可能影响两个面板。
 测试单元不在该清单中。`labctl start all`、`labctl stop all` 和 `labctl status` 不管理或报告它们。
@@ -449,9 +453,9 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 清单按 Roboflow 声明记录许可证 `AGPL-3.0`。
 发布中没有文件时，下载会失败。
 
-`vision-wrist-weights` 对应本仓库 `vision-wrist-model-v1` 发布中的 `chip-wrist-yolo26s-seg-v1.pt`。它是腕部相机的检测权重。
-大小为 23,501,597 字节，SHA-256 为 `1683fca75712b6ae0675d23599dcff0e737a33b1a4ac3ba1c3918e71c2d9598b`。
-目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v1.pt`，权限为 `0640`。该资源属于 `vision`。
+`vision-wrist-weights` 对应本仓库 `vision-wrist-model-v2` 发布中的 `chip-wrist-yolo26s-seg-v2.pt`。它是腕部相机的检测权重。
+大小为 23,492,765 字节，SHA-256 为 `6edc5c963bd8c9cc3a3e8734d68dd4ae8d8c46535c8f779d4e40b65911fb03fc`。
+目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`，权限为 `0640`。该资源属于 `vision`。
 安装不必包含它。没有它时，视觉服务对腕部相机使用 `vision-weights`。见[配置](vision.md#配置)。
 
 `twin-model` 对应本仓库 `twin-model-v2` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
@@ -516,7 +520,7 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 
 该文件只含硬件事实。监听地址、端口和服务 URL 是代码和单元中的固定默认值。
 数据路径使用代码中的默认值。部分服务仍接受路径覆盖，例如 `MG400_ORCH_TOOL_FILE`。不要在此文件中设置路径覆盖。
-基础设备服务监听 `127.0.0.1`，主 VPN 入口为代理端口 `8080`。
+基础设备服务监听 `127.0.0.1`，主 VPN 入口为代理端口 `8080` 和摄像头端口 `8081`。
 测试 Console 和网关使用独立的[部署目标](#主控制台测试控制台与共享服务)。
 VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查和浏览器来源检查仍然生效。
 机械臂连接锁目录为 `/var/lib/mg400/locks`。AI Chemistry Console 使用基础路径 `/lab/`。
@@ -524,7 +528,7 @@ VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查�
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `MG400_PROXY_BIND` | `127.0.0.1` | 代理监听地址，使用数字形式 |
-| `MG400_PROXY_PORT` | `8080` | 代理端口，范围为 `1024` 到 `65535` |
+| `MG400_PROXY_PORT` | `8080` | 代理端口，范围为 `1024` 到 `65534`。摄像头端口为该值加 1 |
 | `MG400_OPTIONAL_SERVICES` | 空 | 服务清单中的可选服务名称，用逗号分隔 |
 | `MG400_ROBOT_HOST` | `config/robot.toml` 中的地址 | 机械臂地址 |
 | `MG400_CAMERA_DEVICES` | 空 | 1 到 5 个不同的摄像头设备，用逗号分隔。为空时关闭摄像头 |

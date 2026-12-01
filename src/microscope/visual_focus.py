@@ -14,7 +14,7 @@ import time
 from labkit.errors import ServiceError
 
 from .aruco_switch import select_objective
-from .autofocus import focus_score
+from .autofocus import focus_roi_frame, focus_score
 from .focus_travel import MAX_FOCUS_TRAVEL
 from .turret_calibration import ProfileLocator, capture_center, stable_capture
 
@@ -158,7 +158,7 @@ class VisualFocusMixin:
             cursor = ident
             if captured_at < not_before:
                 continue
-            value = focus_score(frame)
+            value = focus_score(focus_roi_frame(frame, job.args.get("focus_roi")))
             if not math.isfinite(value):
                 raise ValueError("The microscope image has an invalid sharpness score")
             scores.append(value)
@@ -188,7 +188,11 @@ class VisualFocusMixin:
             raise ValueError("Seat the 5x lens before starting this operation")
         if job.action == "autofocus":
             scan = job.autofocus_half_ranges[objective]
-            job.focus_travel_limit = 16 * scan + (job.manual_focus_limit if objective == 0 else 0)
+            job.focus_travel_limit = 16 * scan + (
+                job.manual_focus_limit
+                if objective == 0 and not job.args.get("current_height", False)
+                else 0
+            )
         self._visual_update(
             phase="observing",
             target_y_px=None,
@@ -295,6 +299,7 @@ class VisualFocusMixin:
             "profile": profile_digest(job.turret_profile),
             "quality": (measurement["score"], measurement.get("score_noise", 0)),
             "camera": copy.deepcopy(job.focus_camera_settings),
+            "focus_roi": copy.deepcopy(job.args.get("focus_roi")),
         }
         self._require_sharpness(evidence["quality"], self._sharpness(job))
         job.focus_evidence = evidence

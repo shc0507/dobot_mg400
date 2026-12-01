@@ -41,7 +41,23 @@ http://:@PROXY_PORT@ {
 		import instrument 127.0.0.1:@ORCH_SOCKET_PORT@
 	}
 	handle /lab/* {
+		# The console page loads its camera streams from the camera port.
+		request_header X-MG400-Camera-Port @CAMERA_PROXY_PORT@
 		import instrument 127.0.0.1:@ORCH_PORT@
+	}
+	handle {
+		respond "Not found" 404
+	}
+}
+
+# The camera port: the proxy port plus 1. Each live video holds 1 connection, and a browser
+# opens at most 6 to one host and port. On a port of their own, the videos cannot block the
+# console state, heartbeat and control requests.
+http://:@CAMERA_PROXY_PORT@ {
+	bind @PROXY_BIND@
+	handle_path /camera/* {
+		header >Access-Control-Allow-Origin *
+		import instrument 127.0.0.1:@CAMERA_PORT@
 	}
 	handle {
 		respond "Not found" 404

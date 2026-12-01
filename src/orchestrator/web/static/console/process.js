@@ -100,6 +100,7 @@
       "fault.ack": "Acknowledge fault…", "fault.confirm": "Is the furnace safe and the controller at STOP? Acknowledging clears the fault.",
       "scope.fault": "Fault: {message}. Only Stop is allowed.",
       "scope.failed": "{action} failed: {message}",
+      "message.clear": "Clear message", "scope.faultActive": "Fault. Only Stop is allowed.",
       "phase.idle": "Idle", "phase.ramping": "Ramping", "phase.holding": "Holding", "phase.cooling": "Cooling",
       "phase.stopped": "Stopped", "phase.fault": "Fault", "phase.applying": "Applying", "phase.complete": "Complete",
       "none": "—",
@@ -181,6 +182,7 @@
       "fault.ack": "确认故障…", "fault.confirm": "炉子安全且控制器处于 STOP 吗？确认后将清除故障。",
       "scope.fault": "故障：{message}。只允许停止。",
       "scope.failed": "{action} 失败：{message}",
+      "message.clear": "清除消息", "scope.faultActive": "故障。只允许停止。",
       "phase.idle": "空闲", "phase.ramping": "升温中", "phase.holding": "保持中", "phase.cooling": "冷却中",
       "phase.stopped": "已停止", "phase.fault": "故障", "phase.applying": "应用中", "phase.complete": "已完成",
       "none": "—",
@@ -359,7 +361,7 @@
     confirm: null, busy: new Set(), tiles: {}, nodes: {}, open: {}, scopeView: "microscope", scopeTab: "operate", turretCalibration: null,
     focusTravel: "20000", focusTravelDirty: false, focusTravelSaved: null, focusTravelRead: false,
     afLens: 0, afDrafts: {}, afDirty: new Set(), afSettings: null, afSettingsRead: false, afSettingsEpoch: 0, afSettingsPending: false, afPollSequence: 0, afAcceptedSequence: 0,
-    snapPath: "", rec: { name: "", mode: "time_lapse", interval: "30", fps: "1" } };
+    messages: {}, snapPath: "", rec: { name: "", mode: "time_lapse", interval: "30", fps: "1" } };
 
   function show() {
     if (!view.api || view.timer) return;
@@ -477,6 +479,31 @@
     return view.api.el("button", { type: "button", class: "lc-button", text, onclick, ...props });
   }
 
+  function messageNode(key, className) {
+    const message = view.messages[key] ||= {};
+    message.text = view.api.el("span", { "data-role": key });
+    message.dismiss = button(view.api.t("message.clear"), () => {
+      message.dismissed = message.signature;
+      update();
+    }, { class: "lc-button lc-message-dismiss", "data-role": key + "-dismiss" });
+    message.element = view.api.el("div", { class: className + " pr-message", role: "status", hidden: true }, message.text, message.dismiss);
+    return message.element;
+  }
+
+  function updateMessage(key, signature, text, collapsed = "") {
+    const message = view.messages[key];
+    // Missing status is not recovery. A confirmed clear state starts a new occurrence.
+    if (signature !== undefined) {
+      if (signature !== message.signature) delete message.dismissed;
+      message.signature = signature;
+    }
+    const dismissed = signature != null && message.dismissed === signature;
+    const visible = signature != null && (!dismissed || Boolean(collapsed));
+    message.element.hidden = message.text.hidden = !visible;
+    message.dismiss.hidden = !visible || dismissed;
+    setText(message.text, visible ? dismissed ? collapsed : text : "");
+  }
+
   // The button that opens each confirmation. Cancel, Esc and Confirm give the focus back to it.
   const OPENERS = { apply: "apply", start: "start-sequence", ack: "acknowledge" };
 
@@ -573,7 +600,7 @@
 
     // Furnace.
     n.furnaceSub = el("span", { class: "lc-muted" });
-    n.furnaceNote = el("p", { class: "pr-note", hidden: true });
+    n.furnaceNote = messageNode("furnace-note", "pr-note");
     n.tiles = {};
     const tiles = ["pv", "sv", "crucible"].map(key => {
       n.tiles[key] = el("span", { class: "pr-tile-value" });
@@ -649,7 +676,7 @@
 
     // Microscope.
     n.scopeSub = el("span", { class: "lc-muted" });
-    n.scopeNote = el("p", { class: "pr-note", "data-role": "scope-note", hidden: true });
+    n.scopeNote = messageNode("scope-note", "pr-note");
     n.objectives = objectiveIds(view.describe.microscope).map(id => {
       const name = objectiveName(view.describe.microscope, id);
       const node = el("button", { type: "button", class: "lc-button pr-objective", role: "radio", "aria-checked": "false", "aria-label": name ? t("obj.named", { id, name }) : t("obj.name", { id }), "data-role": "objective-" + id, text: name ?? String(id), onclick: () => send("microscope", "select_objective", { id }) });
@@ -700,7 +727,7 @@
     n.stab = button(t("rec.stabOn"), () => send("microscope", "set_stabilization", { enabled: view.status?.microscope?.stabilization !== true }, "stab"), { "data-role": "stabilization" });
     n.recSummary = el("span", { class: "pr-summary-state" });
     n.recState = el("p", { class: "lc-muted", "data-role": "rec-state" });
-    n.recError = el("p", { class: "pr-warn", "data-role": "rec-error", hidden: true });
+    n.recError = messageNode("rec-error", "pr-warn");
     n.recName = input({ type: "text", maxlength: "80", class: "pr-input pr-wide", autocomplete: "off", "data-role": "rec-name" }, view.rec.name, value => { view.rec.name = value; });
     n.recMode = el("select", { class: "pr-input", "data-role": "rec-mode", onchange: event => {
       view.rec.mode = event.target.value === "live" ? "live" : "time_lapse";
@@ -728,7 +755,7 @@
     n.afTravel = el("span", { class: "pr-profile-note", "data-role": "af-travel" });
     n.afScanRange = el("p", { class: "pr-profile-note", "data-role": "af-scan-range" });
     n.afSteps = el("ol", { class: "pr-af-steps", "data-role": "af-steps" });
-    n.afError = el("p", { class: "pr-warn", "data-role": "af-error", hidden: true });
+    n.afError = messageNode("af-error", "pr-warn");
     const afStatus = el("section", { class: "pr-af-status", "data-role": "af-status", "aria-label": t("af.title") },
       el("div", { class: "pr-row" }, el("span", { class: "pr-band-label", text: t("af.title") }), n.afPhase), n.afSteps,
       el("div", { class: "pr-row" }, n.afScore), n.afScanRange,
@@ -863,8 +890,8 @@
     // The buttons show this page's control; only another holder needs a line.
     setText(n.furnaceSub, fHolder === "other" ? t("control.other") : "");
     const fault = furnace?.locked ? furnace?.fault?.message || furnace?.error || "locked" : null;
-    n.furnaceNote.hidden = !fault;
-    setText(n.furnaceNote, fault ? t("fault", { message: fault }) : "");
+    updateMessage("furnace-note", furnace ? fault ? JSON.stringify([furnace.fault, fault]) : null : undefined,
+      fault ? t("fault", { message: fault }) : "", t("phase.fault"));
     n.ack.hidden = !fault;
     n.ack.disabled = !fMine || busy("acknowledge");
     setDisabled("take-furnace", fMine || fHolder === "other" || busy("take-furnace"));
@@ -934,9 +961,10 @@
     setText(n.scopeSub, mHolder === "other" ? t("control.other") : "");
     const scopeFault = scope?.locked ? scope?.fault?.message || "locked" : null;
     const failed = !scopeFault && scope?.last_command?.result === "failed" ? scope.last_command : null;
-    n.scopeNote.hidden = !scopeFault && !failed;
-    setText(n.scopeNote, scopeFault ? t("scope.fault", { message: scopeFault })
-      : failed ? t("scope.failed", { action: failed.action || "", message: failed.message || "" }) : "");
+    updateMessage("scope-note", scope ? scopeFault || failed ? JSON.stringify([scope.fault, scopeFault, failed]) : null : undefined,
+      scopeFault ? t("scope.fault", { message: scopeFault })
+        : failed ? t("scope.failed", { action: failed.action || "", message: failed.message || "" }) : "",
+      scopeFault ? t("scope.faultActive") : "");
     setDisabled("take-microscope", mMine || mHolder === "other" || busy("take-microscope"));
     setDisabled("release-microscope", !mMine || busy("release-microscope"));
     const idle = mMine && scope?.connected === true && !scope?.busy && !scope?.locked;
@@ -971,8 +999,8 @@
       const status = failed ? "failed" : stopped ? "stopped" : completed.has(id) || current && af.verified === true ? "verified" : current && af.phase && !["idle", "complete", "completed"].includes(af.phase) ? "running" : "waiting";
       return view.api.el("li", { class: "pr-af-step pr-af-" + status, "data-role": "af-step-" + id }, view.api.el("strong", { text: lens }), view.api.el("span", { text: t("af." + status) }));
     }));
-    n.afError.hidden = !af.error;
-    setText(n.afError, af.error || "");
+    updateMessage("af-error", scope ? af.error ? JSON.stringify([af.phase, af.objective_id, af.error, scope.last_command?.id, scope.last_command?.finished_at]) : null : undefined,
+      af.error || "");
     const travelUsed = finite(visual?.travel_used_pulses), travelLimit = finite(visual?.travel_limit_pulses);
     n.afTravel.hidden = travelUsed === null || travelLimit === null;
     setText(n.afTravel, t("af.travel", { used: travelUsed ?? "—", limit: travelLimit ?? "—" }));
@@ -1028,8 +1056,8 @@
     n.recSummary.className = "pr-summary-state" + (active || armed ? " pr-live" : "");
     for (const node of [n.recName, n.recMode, n.recFps]) node.disabled = active || armed;
     n.recInterval.disabled = active || armed || view.rec.mode === "live";
-    n.recError.hidden = !recording.error;
-    setText(n.recError, recording.error ? t("rec.error", { error: String(recording.error) }) : "");
+    updateMessage("rec-error", scope ? recording.error ? JSON.stringify([recording.id, recording.status, recording.error]) : null : undefined,
+      recording.error ? t("rec.error", { error: String(recording.error) }) : "");
   }
 
   function setDisabled(role, value) {
@@ -1060,6 +1088,9 @@
 
   /** Send one relay command once. Never retry; the shell shows an unknown outcome. */
   async function send(device, action, params, key = action) {
+    if (!view.busy.has(key)) {
+      for (const name of device === "furnace" ? ["furnace-note"] : ["scope-note", "af-error", "rec-error"]) delete view.messages[name]?.dismissed;
+    }
     return act(key, async () => {
       const result = await view.api.relay(device, action, params);
       const key = "act." + action;

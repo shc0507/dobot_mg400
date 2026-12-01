@@ -19,7 +19,7 @@ from labkit.errors import ServiceError
 from labkit.events import EventLog
 from labkit.lease import Lease
 from microscope.app import create_app
-from microscope.service import MicroscopeService, PreviewFrame
+from microscope.service import MICROSCOPE_PREVIEW_INTERVAL, MicroscopeService, PreviewFrame
 
 demo_rig = _demo_rig
 
@@ -102,7 +102,9 @@ def test_still_is_a_lossless_full_size_png():
     service.close()
 
 
-def test_preview_is_half_the_toupcam_frame_and_its_viewers_share_1_encode(monkeypatch):
+def test_preview_keeps_native_frame_and_shares_a_fifteen_fps_encode_budget(monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr("microscope.service.time.monotonic", lambda: clock[0])
     pixels = np.zeros((1944, 2592, 3), np.uint8)
     service, main, _ = frame_service((7, 1730000000.5, pixels))
     encoded = []
@@ -111,21 +113,101 @@ def test_preview_is_half_the_toupcam_frame_and_its_viewers_share_1_encode(monkey
         "microscope.service.cv2.imencode",
         lambda ext, image, *args: encoded.append(image.shape) or imencode(ext, image, *args),
     )
-    first = service.read_frame("microscope", after_id=6, timeout=0.25, preview=True)
+    first = service.read_frame(
+        "microscope", after_id=6, timeout=0.25, preview=True, native_preview=True
+    )
     # A second viewer of the same frame gets the same JPEG without a new encode.
-    assert service.read_frame("microscope", after_id=6, timeout=0.25, preview=True) is first
-    assert encoded == [(968, 1296, 3)]
+    assert (
+        service.read_frame(
+            "microscope", after_id=6, timeout=0.25, preview=True, native_preview=True
+        )
+        is first
+    )
+    assert encoded == [(1944, 2592, 3)]
     image = cv2.imdecode(np.frombuffer(first.jpeg, np.uint8), cv2.IMREAD_COLOR)
-    assert image.shape == (968, 1296, 3) and first.frame_id == 7
+    assert image.shape == (1944, 2592, 3) and first.frame_id == 7
     # The preview reads the published frame without a copy.
     assert main.calls[0] == dict(after_id=6, wait=True, timeout=0.25, copy=False)
     main.packet = (8, 1730000000.6, pixels)
-    assert service.read_frame("microscope", after_id=7, preview=True).frame_id == 8
+    assert service.read_frame("microscope", after_id=7, preview=True, native_preview=True) is None
+    assert service.read_frame("microscope", preview=True, native_preview=True) is first
+    assert len(encoded) == 1
+    clock[0] += MICROSCOPE_PREVIEW_INTERVAL
+    second = service.read_frame("microscope", after_id=7, preview=True, native_preview=True)
+    assert second.frame_id == 8 and second.captured_at == 1730000000.6
+    assert len(encoded) == 2
+    # Viewers with different cursors and newer camera frames share the same budget.
+    for index in range(1, 20):
+        clock[0] = 10 + MICROSCOPE_PREVIEW_INTERVAL * (1 + index / 20)
+        main.packet = (8 + index, 1730000000.6 + index / 100, pixels)
+        assert service.read_frame("microscope", preview=True, native_preview=True) is second
+        assert (
+            service.read_frame("microscope", after_id=8, preview=True, native_preview=True) is None
+        )
     assert len(encoded) == 2
     # A single frame keeps the full size.
     full = service.read_frame("microscope")
     assert cv2.imdecode(np.frombuffer(full.jpeg, np.uint8), cv2.IMREAD_COLOR).shape == pixels.shape
     assert main.calls[-1]["copy"] is True and encoded[-1] == pixels.shape
+    assert service._frame_reads == 0
+    clock[0] = 10.0
+    service.close()
+
+
+def test_native_preview_cache_does_not_regress_to_an_older_readers_packet(monkeypatch):
+    clock = [10.0]
+    monkeypatch.setattr("microscope.service.time.monotonic", lambda: clock[0])
+    pixels = np.zeros((20, 30, 3), np.uint8)
+    service, main, _ = frame_service((9, 1730000000.9, pixels))
+    current = service.read_frame("microscope", preview=True, native_preview=True)
+    # An earlier concurrent read can arrive at the encode lock after a newer one.
+    clock[0] += MICROSCOPE_PREVIEW_INTERVAL
+    main.packet = (8, 1730000000.8, pixels)
+    assert service.read_frame("microscope", preview=True, native_preview=True) is current
+    assert service._previews[("microscope", "native")] is current
+    service.close()
+
+
+def test_camera_diagnostics_are_read_only_and_use_owned_camera():
+    service, main, side = frame_service()
+    service._camera_session = "camera-session"
+    measured = {"frame_size": [2592, 1944], "publication": {"frames": 42}}
+
+    def diagnostics():
+        assert service._frame_reads == 1
+        return measured
+
+    main.get_diagnostics = diagnostics
+    client = create_app(service, base_path="/scope").test_client()
+    response = client.get("/scope/api/camera/microscope/diagnostics")
+    assert response.status_code == 200
+    assert response.json == {
+        "instance": service.events.instance,
+        "camera_session": "camera-session",
+        "demo": True,
+        "camera": measured,
+        "native_preview_max_fps": 15.0,
+    }
+    assert main.calls == side.calls == []
+    assert service._frame_reads == 0 and service.lease.snapshot()["holder"] is None
+    assert client.get("/scope/api/camera/microscope/diagnostics?after_id=1").status_code == 400
+    main.get_diagnostics = lambda: pytest.fail("HEAD must not read the camera")
+    assert client.head("/scope/api/camera/microscope/diagnostics").status_code == 200
+    service.close()
+    assert client.get("/scope/api/camera/microscope/diagnostics").status_code == 503
+
+
+@pytest.mark.parametrize("failure", ["unsupported", "failed"])
+def test_camera_diagnostics_failure_releases_read_admission(failure):
+    service, main, _ = frame_service()
+    if failure == "failed":
+
+        def diagnostics():
+            raise RuntimeError("capture fault")
+
+        main.get_diagnostics = diagnostics
+    with pytest.raises(ServiceError, match="diagnostics"):
+        service.camera_diagnostics()
     assert service._frame_reads == 0
     service.close()
 
@@ -369,10 +451,10 @@ def test_still_route_serves_png_and_takes_no_cursor():
     assert client.get("/api/camera/microscope/still.png").status_code == 204
 
 
-def test_stream_sends_each_new_preview_at_once_and_pauses_only_without_one():
+def test_side_stream_sends_each_preview_at_once_and_pauses_only_without_one():
     service = PanelService()
     frames = iter([None, None])
-    response = create_app(service).test_client().get("/api/camera/microscope/mjpeg", buffered=False)
+    response = create_app(service).test_client().get("/api/camera/side/mjpeg", buffered=False)
     parts = iter(response.response)
     started = time.monotonic()
     # The read waits for the next frame, so the stream adds no pause between frames.
@@ -386,6 +468,87 @@ def test_stream_sends_each_new_preview_at_once_and_pauses_only_without_one():
     assert next(parts).endswith(b"next\r\n")
     assert time.monotonic() - started >= 0.2
     response.close()
+
+
+@pytest.mark.parametrize("encode_seconds", [0.007, 0.09])
+def test_native_stream_paces_skips_duplicates_and_cancels_before_another_read(
+    monkeypatch, encode_seconds
+):
+    import microscope.app as module
+
+    clock = [0.0]
+    waits = []
+    signals = []
+
+    class Signal:
+        stopped = False
+        cancel_wait = False
+
+        def __init__(self):
+            signals.append(self)
+
+        def is_set(self):
+            return self.stopped
+
+        def set(self):
+            self.stopped = True
+
+        def wait(self, seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            return self.stopped or self.cancel_wait
+
+    monkeypatch.setattr(
+        module,
+        "threading",
+        SimpleNamespace(
+            Event=Signal, Lock=threading.Lock, BoundedSemaphore=threading.BoundedSemaphore
+        ),
+    )
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    service = PanelService()
+    packets = iter(
+        [
+            PreviewFrame(7, 10.5, b"first"),
+            PreviewFrame(7, 10.5, b"duplicate"),
+            PreviewFrame(8, 10.7, b"second"),
+        ]
+    )
+    calls = []
+
+    def read(camera, **kwargs):
+        calls.append((clock[0], kwargs))
+        clock[0] += encode_seconds
+        return next(packets)
+
+    service.read_frame = read
+    response = (
+        create_app(service).test_client().get("/api/camera/microscope/full.mjpeg", buffered=False)
+    )
+    parts = iter(response.response)
+    assert next(parts).endswith(b"first\r\n")
+    assert next(parts).endswith(b"second\r\n")
+    period = max(MICROSCOPE_PREVIEW_INTERVAL, encode_seconds)
+    assert [started for started, _ in calls] == pytest.approx([0, period, 2 * period])
+    assert max(waits) <= MICROSCOPE_PREVIEW_INTERVAL
+    assert all(options["native_preview"] for _, options in calls)
+    assert calls[-1][1]["after_id"] == 7
+    signals[0].cancel_wait = True
+    assert list(parts) == []
+    assert len(calls) == 3 and signals[0].stopped
+    response.close()
+
+
+def test_legacy_microscope_preview_keeps_reduced_size_and_separate_cache():
+    service, _, _ = frame_service((7, 10.5, np.zeros((1944, 2592, 3), np.uint8)))
+    native = service.read_frame("microscope", preview=True, native_preview=True)
+    reduced = service.read_frame("microscope", preview=True)
+    assert cv2.imdecode(np.frombuffer(native.jpeg, np.uint8), 1).shape == (1944, 2592, 3)
+    assert cv2.imdecode(np.frombuffer(reduced.jpeg, np.uint8), 1).shape == (968, 1296, 3)
+    assert service.read_frame("microscope", preview=True) is reduced
+    with pytest.raises(ValueError, match="Native preview"):
+        service.read_frame("side", preview=True, native_preview=True)
+    service.close()
 
 
 def unopened_stream(app):

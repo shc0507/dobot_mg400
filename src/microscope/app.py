@@ -6,6 +6,7 @@ from a client identifier.
 """
 
 import threading
+import time
 
 from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
@@ -13,6 +14,8 @@ from werkzeug.exceptions import HTTPException
 from labkit.errors import ServiceError
 from labkit.flask import contract_blueprint
 from labkit.lease import validate_client
+
+from .service import MICROSCOPE_PREVIEW_INTERVAL
 
 
 def create_app(service, *, base_path="/"):
@@ -104,6 +107,14 @@ def create_app(service, *, base_path="/"):
             },
         )
 
+    @app.get(prefix + "/api/camera/microscope/diagnostics")
+    def camera_diagnostics():
+        if request.args:
+            raise ValueError("Camera diagnostics take no query parameters")
+        if request.method == "HEAD":
+            return Response(mimetype="application/json")
+        return jsonify(service.camera_diagnostics())
+
     @app.get(prefix + "/api/camera/<camera>/still.png")
     def camera_still(camera):
         if camera_arguments(camera) is not None:
@@ -122,9 +133,14 @@ def create_app(service, *, base_path="/"):
             },
         )
 
+    @app.get(
+        prefix + "/api/camera/microscope/full.mjpeg",
+        defaults={"camera": "microscope", "native": True},
+    )
     @app.get(prefix + "/api/camera/<camera>/mjpeg")
-    def camera_stream(camera):
+    def camera_stream(camera, native=False):
         after_id = camera_arguments(camera)
+        options = {"native_preview": True} if native else {}
         if request.method == "HEAD":
             return Response(content_type="multipart/x-mixed-replace; boundary=frame")
         if not stream_slots.acquire(blocking=False):
@@ -139,7 +155,10 @@ def create_app(service, *, base_path="/"):
                     stream_slots.release()
 
         try:
-            first = service.read_frame(camera, after_id=after_id, timeout=0.5, preview=True)
+            read_started = time.monotonic()
+            first = service.read_frame(
+                camera, after_id=after_id, timeout=0.5, preview=True, **options
+            )
             if first is None:
                 raise ServiceError(503, "No microscope frame is available")
         except BaseException:
@@ -147,11 +166,15 @@ def create_app(service, *, base_path="/"):
             raise
 
         def frames():
-            # Send each new frame at the camera rate. The read waits for the next frame.
+            # Include frame waiting and encoding in the native preview period.
             frame = first
+            cursor = after_id
+            next_read = read_started + MICROSCOPE_PREVIEW_INTERVAL
             try:
                 while not closed.is_set():
-                    if frame is not None:
+                    if frame is not None and (
+                        not native or cursor is None or frame.frame_id > cursor
+                    ):
                         yield (
                             b"--frame\r\nContent-Type: image/jpeg\r\n"
                             + f"Content-Length: {len(frame.jpeg)}\r\n".encode("ascii")
@@ -161,9 +184,14 @@ def create_app(service, *, base_path="/"):
                             + b"\r\n"
                         )
                         cursor = frame.frame_id
-                    elif closed.wait(0.1):
+                    elif not native and closed.wait(0.1):
                         break
-                    frame = service.read_frame(camera, after_id=cursor, timeout=0.5, preview=True)
+                    if native and closed.wait(max(0.0, next_read - time.monotonic())):
+                        break
+                    next_read = time.monotonic() + MICROSCOPE_PREVIEW_INTERVAL
+                    frame = service.read_frame(
+                        camera, after_id=cursor, timeout=0.5, preview=True, **options
+                    )
             except (ServiceError, RuntimeError):
                 # Headers are already sent. End this view; never retry devices.
                 return

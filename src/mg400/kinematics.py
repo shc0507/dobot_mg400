@@ -39,9 +39,9 @@ class ArmError(NamedTuple):
 
 
 # From `scripts/arm_calibrate.py fit`: views with J2 -16 to 15 degrees and J3 -16 to 24
-# degrees. The views do not separate a short rear arm from a J2 angle scale. Near the table
-# (J2 60 to 82 degrees) cup touches agree with the values for a height difference within
-# 0.3 mm in 51 mm, but they fit a smaller J3 zero (0.3 degrees) for the flat table.
+# degrees. The views do not separate a short rear arm from a J2 angle scale. Cup touches
+# at heights of 10 to 127 mm (J2 40 to 82 degrees) agree with the values for a height
+# difference at 1 place within 0.3 mm, but they fit a smaller J3 zero (0.3 degrees).
 ERROR = ArmError(j3_zero_deg=0.79, rear_arm_mm=-2.70)
 
 

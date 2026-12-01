@@ -643,8 +643,8 @@ The fit does not change with the stored `ERROR`: it matches the holes again with
 ### Limits of the arm error
 
 - The views cover J2 from -16 to 15 degrees and J3 from -16 to 24 degrees. The stored values come from these views.
-- Near the table, J2 is 60 to 82 degrees. There, cup touches agree with the stored values for a height difference. With the correction, a height difference of 51 mm is correct within 0.3 mm. Without the correction, it is 1.0 mm too large.
-- Cup touches on the flat table fit a J3 zero of 0.3 degrees, which is smaller than the stored value. With the correction, the real height of the table changes by 0.6 mm between a reach of 305 mm and a reach of 354 mm. Do not use the real places to compare touch heights at different reaches.
+- Cup touches agree with the stored values for a height difference at 1 place. The touches cover heights of 10 to 127 mm above the table, with J2 from 40 to 82 degrees. With the correction, the height difference is correct within 0.3 mm. Without the correction, it is 2% too large.
+- The cup touches fit a J3 zero of 0.3 degrees, which is smaller than the stored value. With the correction, the real height of the table changes by 0.6 mm between a reach of 305 mm and a reach of 354 mm. Do not use the real places to compare touch heights at different reaches.
 - The views do not separate a short rear arm from a J2 angle scale. Near the table, the 2 causes give different errors.
 - The views do not give `j2_zero_deg` and `forearm_mm`. Their values change when the fit does not use 1 J1 direction.
 - The error has no constant part of the reach or of the height. Use the real places for the difference between 2 poses, for example a look pose and a touch pose. Do not use them as an absolute height.

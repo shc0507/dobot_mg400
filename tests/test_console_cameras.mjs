@@ -112,6 +112,14 @@ test("cameras and the microscope load from the proxy", () => {
   assert.equal(logic.snapshotUrl("microscope"), "/camera/microscope.png");
 });
 
+test("streams use the camera port that the proxy names, or this origin without it", () => {
+  const page = { protocol: "http:", hostname: "100.64.0.1", port: "8080" };
+  assert.equal(logic.cameraOrigin(page, "8081"), "http://100.64.0.1:8081");
+  assert.equal(logic.cameraOrigin({ ...page, hostname: "[::1]" }, "9444"), "http://[::1]:9444");
+  for (const port of [undefined, "", "80a", "123456"]) assert.equal(logic.cameraOrigin(page, port), "");
+  assert.equal(logic.cameraOrigin(undefined, "8081"), "");
+});
+
 test("USB cameras and the microscope play H.264 from the proxy; the thermal view has none", () => {
   assert.equal(logic.videoUrl("camera1"), "/camera/camera1.mp4");
   assert.equal(logic.videoUrl("camera4"), "/camera/camera4.mp4");

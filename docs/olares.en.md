@@ -35,7 +35,7 @@ The owner installs and starts vision, then runs `labctl gpu` to read GPU memory 
 
 ## Single-port proxy
 
-The `proxy` service provides 1 VPN port for the AI Chemistry Console and the camera streams.
+The `proxy` service provides the AI Chemistry Console and the camera streams on the proxy port. The live video of the console uses the camera port, which is the proxy port plus 1.
 It uses a Caddy 2 binary supplied through `--caddy PATH`.
 The installer writes `/etc/mg400/Caddyfile` and installs `/usr/local/lib/mg400/caddy`.
 It never downloads Caddy or starts the proxy.
@@ -48,7 +48,7 @@ MG400_PROXY_PORT=8080
 ```
 
 The proxy address must be 1 numeric loopback or VPN address, without a wildcard.
-The proxy port must be from `1024` to `65535` and differ from every upstream port.
+The proxy port must be from `1024` to `65534`. The proxy port and the camera port must differ from every upstream port.
 
 The main proxy template has these routes:
 
@@ -62,6 +62,7 @@ The main proxy template has these routes:
 `<view>` is `camera1` to `camera5`. For `/camera/<view>.mp4` and `/camera/<view>.mjpeg`, `<view>` can also be `microscope`.
 The proxy redirects the root path `/` to the AI Chemistry Console at `/lab/` with `302`. It redirects `/camera` and `/lab` to the same path with a trailing slash with `308`. Other paths return `404`. See the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console).
 The camera routes forward only video streams and single frames. The Cameras workspace of the console uses them.
+The camera port (default `8081`) has only the `/camera/*` routes and permits cross-origin reads. The proxy adds `X-MG400-Camera-Port` to `/lab/` requests, and the console page loads its video from that port. Each live video holds 1 browser connection, and a browser opens at most 6 connections to 1 host and port. On a separate port, the video cannot block the console state, heartbeat and control requests. A page that does not come through the proxy loads its video from its own origin.
 The proxy does not forward the robot, stage, thermal, furnace, microscope, or vision services.
 The console, the command-line tools, and the recipe runner call them directly on `127.0.0.1`.
 
@@ -77,7 +78,7 @@ After configuration, install the supplied binary and check the generated configu
 ```
 
 Start the proxy explicitly with `labctl start proxy`.
-Permit TCP `8080` through the VPN, or the configured proxy port.
+Permit TCP `8080` and `8081` through the VPN, or the configured proxy port and the next port.
 Open `http://100.64.0.1:8080/`. The proxy redirects it to the AI Chemistry Console.
 After an update, the installer can reuse the installed binary without `--caddy`.
 

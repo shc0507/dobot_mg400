@@ -1333,6 +1333,9 @@ def test_proxy_dry_run_checks_without_any_host_mutation(host):
         {"MG400_PROXY_PORT": "8080;shutdown"},
         {"MG400_PROXY_PORT": "65536"},
         {"MG400_PROXY_PORT": "8772"},
+        # The camera port, the proxy port plus 1, must be free and valid too.
+        {"MG400_PROXY_PORT": "8771"},
+        {"MG400_PROXY_PORT": "65535"},
     ],
 )
 def test_proxy_invalid_configuration_refuses_before_host_mutation(host, settings):
@@ -1400,11 +1403,21 @@ def test_proxy_rendering_keeps_verified_origins_and_upgrade_defaults(host, modul
     assert "header_up X-Forwarded-Host {http.request.hostport}" in config
     assert "header_up X-Forwarded-For {http.request.remote.host}" in config
     assert "header_up -Forwarded" in config and "header_up -X-Real-IP" in config
-    assert "Authorization" not in config and "Origin" not in config
+    # The camera port answers cross-origin video reads; no route rewrites Origin.
+    assert "Authorization" not in config
+    assert "Origin" not in config.replace("Access-Control-Allow-Origin", "")
     assert "versions 1.1" in config and "read_timeout 60s" in config
     assert "response_header_timeout 60s" in config
     assert "Upgrade" not in config and "Connection" not in config  # Caddy forwards upgrades itself.
-    assert config.count("handle_path ") == 1 and "handle_path /camera/*" in config
+    assert config.count("handle_path /camera/*") == 2
+    # The videos have a port of their own, so they cannot use up the console connections.
+    camera_site = config.index("http://:8081 {")
+    assert "bind [::1]" in config[camera_site:]
+    assert config.index("import instrument 127.0.0.1:1985", camera_site) > camera_site
+    assert "header >Access-Control-Allow-Origin *" in config[camera_site:]
+    lab_route = config[config.index("handle /lab/*") : camera_site]
+    assert "request_header X-MG400-Camera-Port 8081" in lab_route
+    assert "/lab" not in config[camera_site:]
     # Only the Lab Console, its control socket and the camera streams are proxied.
     assert config.count("handle /") == 1 and "handle /lab/*" in config
     from orchestrator.__main__ import SOCKET_PORT

@@ -287,6 +287,36 @@
   Object.assign(i18n.zh, { deleteCombined: "删除合并配置", combinedScope: "包含 {lenses}。删除此合并配置会同时移除这些物镜的配置。" });
   Object.assign(i18n.en, { references: "Reference images", matching: "Test matching" });
   Object.assign(i18n.zh, { references: "参考图像", matching: "匹配测试" });
+  Object.assign(i18n.en, {
+    coordinatePreview: "Coordinate preview", coordinateHelp: "Select a feature in the captured raw frame. Calculate its centering adjustment in encoder rotations. This calculation starts no motion.",
+    calculateAdjustment: "Calculate adjustment", destination: "Destination objective", currentLens: "Captured objective", previewEmpty: "Select a feature, then calculate the adjustment.",
+    previewInvalid: "The input changed. Calculate the adjustment again.", adjustment: "Centering adjustment X / Y (rotations)", predictedTarget: "Calculated position X / Y (rotations)",
+    footprint: "Image span X / Y (rotations)", footprintNote: "Axis-aligned spans of the mapped raw image.", capturedPosition: "Captured X / Y / Insert (rotations)",
+    observation: "Capture ID", commonPosition: "Equivalent 5x position X / Y (rotations)", destinationPosition: "{lens} position X / Y (rotations)", warnings: "Warnings",
+    waiting: "Waiting for the stage to stop…", settling: "Waiting for the stage to settle…", capturing: "Capturing a raw frame…",
+    binding_stage_instance: "Stage service identity changed or is unavailable.", binding_stage_reference_revision: "Stage reference changed or is unavailable.",
+    binding_camera_session: "Camera session changed or is unavailable.", binding_width: "Raw image width changed.", binding_height: "Raw image height changed.",
+    binding_image_space: "Image coordinates differ from the calibration.", binding_turret_profile_id: "Turret profile changed or is unavailable.",
+    binding_turret_profile_revision: "Turret profile revision changed or is unavailable.", bindingUnknown: "Calibration evidence differs: {field}.",
+    lensFreshCapture: "Capture a fresh {lens} frame to check this profile.", binding_insert_rotations: "Insert position differs from the calibration.",
+    binding_microscope_instance: "Microscope service identity changed or is unavailable.", binding_camera_settings: "Camera settings differ from the calibration.",
+    binding_calibration_incomplete: "Calibration is incomplete.", binding_no_profile_selected: "No profile is selected."
+  });
+  Object.assign(i18n.zh, {
+    coordinatePreview: "坐标预览", coordinateHelp: "在已采集的原始图像中选择特征点，计算居中调整量。单位为编码器转数。计算不会启动运动。",
+    calculateAdjustment: "计算调整量", destination: "目标物镜", currentLens: "采集时的物镜", previewEmpty: "选择特征点后计算调整量。",
+    previewInvalid: "输入已更改。请重新计算调整量。", adjustment: "居中调整量 X / Y（转）", predictedTarget: "计算位置 X / Y（转）",
+    footprint: "图像跨度 X / Y（转）", footprintNote: "图像映射范围沿 X、Y 轴的跨度。", capturedPosition: "采集位置 X / Y / Insert（转）",
+    observation: "采集标识", commonPosition: "等效 5x 位置 X / Y（转）", destinationPosition: "{lens} 位置 X / Y（转）", warnings: "警告",
+    waiting: "等待位移台停止…", settling: "等待位移台稳定…", capturing: "正在采集原始图像…",
+    binding_stage_instance: "位移台服务标识已更改或不可用。", binding_stage_reference_revision: "位移台参考已更改或不可用。",
+    binding_camera_session: "相机会话已更改或不可用。", binding_width: "原始图像宽度已更改。", binding_height: "原始图像高度已更改。",
+    binding_image_space: "图像坐标与校准不一致。", binding_turret_profile_id: "物镜转盘配置已更改或不可用。",
+    binding_turret_profile_revision: "物镜转盘配置版本已更改或不可用。", bindingUnknown: "校准记录不一致：{field}。",
+    lensFreshCapture: "请采集新的 {lens} 图像以检查此配置。", binding_insert_rotations: "Insert 位置与校准不一致。",
+    binding_microscope_instance: "显微镜服务标识已更改或不可用。", binding_camera_settings: "相机配置与校准不一致。",
+    binding_calibration_incomplete: "校准尚未完成。", binding_no_profile_selected: "尚未选择配置。"
+  });
   function containPoint(event, bounds, width, height) {
     if (!(width > 0 && height > 0 && bounds.width > 0 && bounds.height > 0)) return null;
     const scale = Math.min(bounds.width / width, bounds.height / height), w = width * scale, h = height * scale;
@@ -311,6 +341,7 @@
     let visible = false, timer = null, pending = false, polling = false, available = false, error = "", generation = 0, stopResults = null, followCapture = false;
     let tableSignature = "", profileSignature = "", progressSignature = "", selectionSignature = "", resultSignature = "", failedImage = null;
     let dismissedPollError = "", dismissedOperation = "", availabilityKnown = false;
+    let coordinateResult = null, coordinateContext = "", coordinateChanged = false, destination = "";
     const emptyName = () => ({ value: "", dirty: false, initialized: false, dataDirty: false });
     const xyNames = Object.fromEntries(LENSES.map(lens => [lens, emptyName()]));
     const names = { get xy() { return xyNames[state?.calibration?.xy?.objective || "5x"]; }, offset: emptyName() }, marks = new Map();
@@ -320,10 +351,13 @@
     const jogSpeed = { x: "0.01", y: "0.01" };
     const invalidateLive = () => { liveEpoch++; liveSelection = null; reviewNote = ""; };
     const stageIdle = () => !jog?.active && (!api?.consoleRequest || Boolean(stage?.connected && Date.now() - stage._receivedAt <= 1500 && stage.motors?.every(motor => motor.mode === "idle")));
+    const captureReady = () => !jog?.active && (!api?.consoleRequest || Boolean(stage?.connected && Date.now() - stage._receivedAt <= 1500 && !stage.locked && !stage.fault
+      && !(stage.last_command?.result === "running" && /home|calibrat/.test(stage.last_command.action))
+      && stage.motors?.length && stage.motors.every(motor => ["idle", "continuous", "moving"].includes(motor.mode) && !["lower", "upper", "center"].includes(motor.calibration) && (!motor.fault || motor.fault === "none"))));
     const focusROI = { x: "0.1", y: "0.1", width: "0.8", height: "0.8" };
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
     const t = (key, vars = {}) => (i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ""));
-    const busy = () => pending || ["running", "moving", "focusing", "capturing", "settling", "stopping"].includes(state?.operation?.status);
+    const busy = () => pending || ["running", "moving", "focusing", "waiting", "capturing", "settling", "stopping"].includes(state?.operation?.status);
     const controlDevices = () => state?.demo === true ? ["stage"] : ["stage", "microscope"];
     const ownsDevices = () => !api.owns || controlDevices().every(device => api.owns(device));
     const writable = () => available && state?.has_control === true && ownsDevices() && !jog?.active && !busy();
@@ -349,6 +383,9 @@
     const markKey = () => historical ? "sample:" + calibration("xy").draft?.id + ":" + historical.objective + ":" + historical.point.id : "frame:" + state?.observation?.id;
     const mark = () => { const key = markKey(); if (!marks.has(key)) marks.set(key, historical ? historical.point.pixel.map(String) : ["", ""]); return marks.get(key); };
     const pixel = () => mark().map(numeric);
+    const coordinateKey = () => JSON.stringify([state?.observation, pixel(), destination, state?.objective,
+      ...KINDS.map(kind => { const value = calibration(kind); return [value.selected_ids || value.selected_id, (value.profiles || []).filter(profile => Object.values(value.selected_ids || { selected: value.selected_id }).includes(profile.id)).map(profile => [profile.id, profile.revision])]; })]);
+    const invalidateCoordinates = () => { if (coordinateResult) coordinateChanged = true; coordinateResult = null; coordinateContext = ""; };
     const button = (key, action, role = key, extra = "") => h("button", { type: "button", class: "ss-button " + extra, text: t(key), "data-role": "ss-" + role, onclick: action });
     const field = (key, input) => h("label", { class: "ss-field" }, h("span", { text: t(key) }), input);
     const text = (node, value) => { if (node.textContent !== String(value)) node.textContent = String(value); };
@@ -368,6 +405,7 @@
       const previousMark = markKey(), newFrame = state?.observation?.id !== value?.observation?.id, changedLens = state?.objective !== value?.objective, changedDraft = calibration("xy").draft?.id !== value?.calibration?.xy?.draft?.id;
       if (changedLens || (state?.has_control && !value?.has_control)) invalidateLive();
       state = value; available = availabilityKnown = true; dismissedPollError = "";
+      if (!state?.coordinate_preview) invalidateCoordinates();
       if (operationFailure() !== dismissedOperation) dismissedOperation = "";
       if (changedDraft) historical = null;
       for (const value of KINDS) syncName(value);
@@ -430,6 +468,15 @@
         h("div", { class: "ss-readings" }, ...Object.entries(nodes.position).map(([key, node]) => h("div", { class: "ss-reading" }, h("span", { class: "ss-muted", text: key === "insert" ? "Insert" : key.toUpperCase() }), node, h("small", { class: "ss-muted", text: "rot" })))),
         nodes.details, h("p", { class: "ss-muted", text: t("pointHint") }), h("div", { class: "ss-fields" }, field("pixelX", nodes.pixelX), field("pixelY", nodes.pixelY)),
         h("div", { class: "ss-row" }, nodes.record, nodes.savePoint, nodes.center), nodes.pointNote);
+      nodes.destination = h("select", { value: destination, "data-role": "ss-coordinate-destination", onchange: event => { destination = event.target.value; renderCoordinates(); } },
+        h("option", { value: "", text: t("currentLens") }), ...LENSES.map(lens => h("option", { value: lens, text: lens })));
+      nodes.calculateAdjustment = button("calculateAdjustment", calculateAdjustment, "calculate-adjustment", "ss-primary");
+      nodes.coordinateDetails = h("dl", { class: "ss-details ss-coordinate-values", "data-role": "ss-coordinate-details" });
+      nodes.coordinateMessage = h("p", { class: "ss-muted", "data-role": "ss-coordinate-message", role: "status", "aria-live": "polite" });
+      nodes.coordinateWarnings = h("div", { class: "ss-status ss-error", "data-role": "ss-coordinate-warnings" });
+      nodes.coordinates = h("section", { class: "ss-card", "data-role": "ss-coordinate-preview" }, h("h2", { text: t("coordinatePreview") }),
+        h("p", { class: "ss-muted", text: t("coordinateHelp") }), h("div", { class: "ss-objective-control" }, field("destination", nodes.destination), nodes.calculateAdjustment),
+        nodes.coordinateMessage, nodes.coordinateDetails, nodes.coordinateWarnings);
       const liveFactory = environment.LabCameras?.tile || environment.LabCameraTiles?.tile;
       if (!liveTile && liveFactory) {
         liveTile = liveFactory("microscope", { api, large: true, preferH264: true });
@@ -484,7 +531,7 @@
       nodes.profileHelp = h("p", { class: "ss-muted" });
       nodes.profileCard = h("section", { class: "ss-card ss-profile-card" }, nodes.profileTitle, nodes.draftState, field("name", nodes.name), h("div", { class: "ss-row" }, nodes.newProfile, nodes.save, nodes.copy), nodes.profileHelp, h("details", {}, h("summary", { text: t("upload") }), field("upload", nodes.upload)), h("h3", { text: t("savedProfiles") }), nodes.profiles);
       nodes.legacyList = h("ul", { class: "ss-profiles" }); nodes.legacy = h("details", { class: "ss-card" }, h("summary", { text: t("legacy") }), h("p", { class: "ss-muted", text: t("legacyHelp") }), nodes.legacyList);
-      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard));
+      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence, nodes.coordinates), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard));
       nodes.matching = h("div", { class: "ss-stack", "data-role": "ss-image-tools" }); matching?.mount(nodes.matching);
       host.replaceChildren(h("div", { class: "ss-toolbar" }, h("div", { class: "ss-tabs", role: "tablist", "aria-label": t("title") }, ...Object.values(nodes.tabs)), h("div", { class: "ss-row" }, nodes.demo, nodes.control, button("stop", stop, "stop", "ss-stop"))),
         nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.calibrationHeading, nodes.equipment, nodes.legacy, nodes.matching);
@@ -502,8 +549,39 @@
       nodes.savePoint.disabled = paired() || !stageIdle() || !metadataWritable() || !valid || !historical;
       nodes.center.disabled = !stageIdle() || !writable() || state?.stage_ready === false || !valid || Boolean(historical) || state?.observation?.capture_kind !== "offset" || Math.hypot(values[0] - image.width / 2, values[1] - image.height / 2) > 10;
       text(nodes.pointNote, section !== "acquisition" && !historical && state?.observation?.capture_kind !== kind() ? t("captureHere") : section === "offset" ? t("centerTolerance") : section === "xy" && recorded && !historical ? t("alreadyRecorded") : "");
+      renderCoordinates();
     }
-    function bindingMessage(value) { if (!value) return t("unknown"); if (value.compatible) return t("compatible"); const differences = value.mismatches || []; return differences.includes("fresh_capture_required") ? t("freshCapture") : t("mismatch") + (differences.length ? ": " + differences.join("; ") : ""); }
+    function bindingMessage(value, lens) {
+      if (!value) return t("unknown"); if (value.compatible) return t("compatible");
+      const differences = value.mismatches || [];
+      return differences.some(key => ["fresh_capture_required", "capture_required_for_objective"].includes(key)) ? t(lens ? "lensFreshCapture" : "freshCapture", { lens }) : t("mismatch") + (differences.length ? ": " + differences.map(key => i18n.en["binding_" + key] ? t("binding_" + key) : t("bindingUnknown", { field: key.replaceAll("_", " ") })).join(" ") : "");
+    }
+    function renderCoordinates() {
+      if (!nodes.coordinates) return;
+      if (coordinateResult && coordinateContext !== coordinateKey()) invalidateCoordinates();
+      nodes.coordinates.hidden = section !== "acquisition";
+      nodes.calculateAdjustment.disabled = !metadataWritable() || Boolean(historical) || !validPixel(pixel(), shown());
+      nodes.destination.disabled = busy();
+      const result = coordinateResult, image = state?.observation;
+      nodes.coordinateDetails.hidden = !result; nodes.coordinateMessage.hidden = Boolean(result);
+      text(nodes.coordinateMessage, t(coordinateChanged ? "previewInvalid" : "previewEmpty"));
+      const details = result ? [[t("observation"), result.observation_id], [t("frame"), `${image?.frame_id ?? "—"} / ${image?.camera_session ?? "—"}`],
+        [t("capturedPosition"), ["x", "y", "insert"].map(axis => number(image?.position_rotations?.[axis])).join(" / ")],
+        [t("adjustment"), axisValues(result.delta_rotations)], [t("predictedTarget"), axisValues(result.target_rotations)],
+        [t("footprint"), `${number(result.image_footprint_rotations?.x_span)} / ${number(result.image_footprint_rotations?.y_span)}`]] : [];
+      if (result?.common_5x_rotations) details.push([t("commonPosition"), axisValues(result.common_5x_rotations)]);
+      if (result?.destination_target_rotations) details.push([t("destinationPosition", { lens: result.destination }), axisValues(result.destination_target_rotations)]);
+      nodes.coordinateDetails.replaceChildren(...details.flatMap(([key, value]) => [h("dt", { text: key }), h("dd", { text: value ?? t("unknown") })]), ...(result ? [h("dt", { text: "" }), h("dd", { class: "ss-muted", text: t("footprintNote") })] : []));
+      nodes.coordinateWarnings.hidden = !result?.warnings?.length;
+      text(nodes.coordinateWarnings, result?.warnings?.length ? t("warnings") + ": " + result.warnings.join(" ") : "");
+    }
+    async function calculateAdjustment() {
+      if (section !== "acquisition" || historical || !validPixel(pixel(), shown())) return;
+      invalidateCoordinates(); const context = coordinateKey();
+      await command("coordinates/preview", { observation_id: shown().id, point: pixel(), ...(destination ? { destination } : {}) }, false, () => {
+        if (context === coordinateKey()) { coordinateResult = state?.coordinate_preview || null; coordinateContext = context; coordinateChanged = false; }
+      });
+    }
     function readiness(item) { return t(item?.ready || item?.complete ? "ready" : "incomplete"); }
     function renderSelection() {
       const signature = JSON.stringify([calibration("xy"), calibration("offset").profiles, calibration("offset").selected_id, calibration("offset").compatibility, busy(), available]);
@@ -514,7 +592,7 @@
         const compatibility = value === "xy" ? current.compatibility_by_objective?.[key] : current.compatibility;
         nodes.selects[key].replaceChildren(h("option", { value: "", text: t("none") }), ...list.map(item => h("option", { value: item.id, disabled: !isComplete(item, key), text: `${item.name} · ${t(isComplete(item, key) ? "ready" : "incomplete")}` })));
         nodes.selects[key].value = selected || ""; nodes.selects[key].disabled = !metadataWritable();
-        text(nodes.selectionInfo[key], chosen ? `${t(isComplete(chosen, key) ? "ready" : "incomplete")} · ${bindingMessage(compatibility)}` : t("notSelected"));
+        text(nodes.selectionInfo[key], chosen ? `${t(isComplete(chosen, key) ? "ready" : "incomplete")} · ${bindingMessage(compatibility, value === "xy" ? key : null)}` : t("notSelected"));
       }
     }
     function renderDraftState() { if (nodes.draftState) text(nodes.draftState, t("editing") + ": " + t(names[kind()].dirty || names[kind()].dataDirty || calibration(kind()).dirty ? "unsaved" : calibration(kind()).loaded_revision != null ? "saved" : "newDraft")); }
@@ -623,7 +701,8 @@
       if (!nodes.status) return;
       nodes.demo.hidden = !state?.demo; text(nodes.control, t(state?.has_control ? "release" : state?.demo === true ? "takeStage" : "take")); nodes.control.disabled = !available || busy();
       const failure = operationFailure(), operationMessage = failure && failure === dismissedOperation ? "" : state?.operation?.message;
-      text(nodes.statusText, !available ? t(availabilityKnown ? "unavailable" : "loading") : operationMessage || (busy() ? t("busy") : t(state?.operation?.status || "idle")));
+      const progress = state?.operation?.progress, progressMessage = !failure && progress ? (["waiting", "settling", "capturing"].includes(progress.phase) ? t(progress.phase) : progress.message) : "";
+      text(nodes.statusText, !available ? t(availabilityKnown ? "unavailable" : "loading") : progressMessage || operationMessage || (busy() ? t("busy") : t(state?.operation?.status || "idle")));
       nodes.operationDismiss.hidden = !available || !failure || !operationMessage;
       nodes.status.hidden = imageOnly();
       nodes.error.hidden = !error; text(nodes.errorText, error); nodes.stops.hidden = !stopResults;
@@ -636,7 +715,7 @@
       nodes.acquisition.hidden = section !== "acquisition"; nodes.profileCard.hidden = section === "acquisition";
       for (const node of [nodes.focus, nodes.capture, nodes.selectLens]) node.disabled = !writable();
       nodes.lens.disabled = busy(); nodes.pixelX.disabled = nodes.pixelY.disabled = busy() || section === "xy" && paired();
-      if (section === "xy" && paired() || !matchingObjective() || !stageIdle() || (section !== "acquisition" && state?.stage_ready === false)) nodes.capture.disabled = true;
+      if (section === "xy" && paired() || !matchingObjective() || !captureReady()) nodes.capture.disabled = true;
       if (jog?.active) { nodes.focus.disabled = true; nodes.selectLens.disabled = true; }
       nodes.reviewNote.hidden = !reviewNote && !liveSelection; text(nodes.reviewNote, liveSelection ? t("liveWaiting") : reviewNote ? t(reviewNote) : "");
       renderJog();
@@ -688,6 +767,7 @@
     }
     async function command(path, data, equipment = true, after) {
       if (equipment ? !writable() : !metadataWritable()) return;
+      if (path !== "coordinates/preview") invalidateCoordinates();
       pending = true; beginAttempt(); const version = ++generation; render();
       try { const value = await api.request(path, data, { timeout: 45000 }); if (version === generation) { if (path.startsWith("calibration/")) names.xy.dataDirty = true; if (path.startsWith("offset/")) names.offset.dataDirty = true; apply(value); after?.(); } return true; }
       catch (failure) { if (version === generation) { error = failure.message; available = false; } return false; }
@@ -709,7 +789,7 @@
       if (!(region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x !== null && region.y !== null && region.x + region.width <= 1 && region.y + region.height <= 1)) { error = t("roiError"); render(); return; }
       return command("autofocus", { focus_roi: region });
     }
-    async function capture() { invalidateLive(); if (section === "xy" && paired() || !matchingObjective() || !stageIdle()) return; followCapture = true; if (!await command("capture", section === "acquisition" ? {} : { kind: kind() })) followCapture = false; }
+    async function capture() { invalidateLive(); if (section === "xy" && paired() || !matchingObjective() || !captureReady()) return; followCapture = true; if (!await command("capture", section === "acquisition" ? {} : { kind: kind() })) followCapture = false; }
     function recordPoint() {
       if (!matchingObjective() || state?.observation?.objective !== xyObjective() || !stageIdle() || state?.stage_ready === false || !validPixel(pixel(), state?.observation)) { error = t("noPoint"); render(); return; }
       if (paired()) return;
@@ -749,7 +829,7 @@
     return {
       id: "sample-search", i18n: {},
       mount(node, shellApi) { host = node; api = shellApi;
-        matching = environment.SampleSearchMatching?.create({ api, environment, canCapture: () => writable() && stageIdle(), captureCurrent: () => { invalidateLive(); return command("capture", {}); } });
+        matching = environment.SampleSearchMatching?.create({ api, environment, canCapture: () => writable() && captureReady(), captureCurrent: () => { invalidateLive(); if (captureReady()) return command("capture", {}); } });
         jog = environment.SampleSearchJog?.create({ api, getStage: () => stage, onChange: () => { invalidateLive(); render(); }, onError: message => { error = message; render(); } });
         api.onState?.(() => { if (!ownsDevices()) { invalidateLive(); jog?.update(); render(); } });
         environment.document?.addEventListener?.("visibilitychange", () => { if (environment.document.hidden) { invalidateLive(); jog?.setVisible(false); } else jog?.setVisible(visible && calibrationTab()); });

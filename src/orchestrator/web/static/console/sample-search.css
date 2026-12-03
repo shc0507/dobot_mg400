@@ -74,6 +74,8 @@
 #ws-sample-search .ss-objective-control { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 #ws-sample-search .ss-objective-control .ss-field { flex: 1 1 120px; }
 #ws-sample-search .ss-selection { display: flex; flex-direction: column; gap: 8px; }
+#ws-sample-search .ss-coordinate-values { font-variant-numeric: tabular-nums; row-gap: 10px; }
+#ws-sample-search .ss-coordinate-values dt { max-width: 25ch; }
 #ws-sample-search .ss-result { display: flex; flex-direction: column; gap: 14px; padding-top: 18px; border-top: 1px solid var(--lc-line); }
 #ws-sample-search .ss-fit-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; background: var(--lc-surface); border-radius: 10px; }
 #ws-sample-search .ss-fit-metrics strong { font-size: 20px; }

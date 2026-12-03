@@ -41,11 +41,39 @@ def harness(monkeypatch, tmp_path):
         "settings_sampling": "around_frame_receipt",
     }
     completed = copy.deepcopy(microscope)
-    stage = {"instance": "stage-1", "reference_revision": 1, "stop_epoch": 2}
+    stage = {
+        "instance": "stage-1",
+        "reference_revision": 1,
+        "stop_epoch": 2,
+        "seq": 0,
+        "connected": True,
+        "motors": [
+            {
+                "id": name,
+                "position_rotations": position,
+                "tolerance": 4 / 4096,
+                "telemetry_fresh": True,
+                "telemetry_age_ms": 0,
+                "limit_telemetry_age_ms": 0,
+                "encoder": "ok",
+                "mode": "idle",
+            }
+            for name, position in (("top", 1), ("bottom", 2), ("insert", 3))
+        ],
+    }
     calls = []
     writes = []
-    live = acquisition.LiveAcquisition(SimpleNamespace())
-    monkeypatch.setattr(live, "stage", lambda: copy.deepcopy(stage))
+    clock = SimpleNamespace(now=0.0)
+
+    def sleep(seconds):
+        clock.now += seconds
+
+    def read_stage():
+        stage["seq"] += 1
+        return copy.deepcopy(stage) | {"sampled_at": clock.now}
+
+    live = acquisition.LiveAcquisition(SimpleNamespace(), clock=lambda: clock.now, sleep=sleep)
+    monkeypatch.setattr(live, "stage", read_stage)
     monkeypatch.setattr(live, "microscope", lambda: copy.deepcopy(microscope))
     monkeypatch.setattr(acquisition, "stationary", lambda state: {"x": 1, "y": 2, "insert": 3})
     monkeypatch.setattr(acquisition, "unchanged", lambda before, after: None)
@@ -68,17 +96,27 @@ def harness(monkeypatch, tmp_path):
         result=result,
         calls=calls,
         writes=writes,
+        stage=stage,
+        clock=clock,
     )
 
 
 def test_capture_pins_identities_and_labels_prior_focus_unverified(harness):
-    value = harness.live.capture("page-1", lambda: None)
+    progress = []
+    value = harness.live.capture("page-1", lambda: None, progress=progress.append)
     params = harness.calls[0][2]
     assert params["expected_instance"] == "microscope-1"
     assert params["expected_camera_session"] == "camera-1"
     assert value["bindings"]["camera_session"] == "camera-1"
     assert value["focus"]["status"] == "unverified"
     assert value["focus"]["prior_operation"]["verified"] is True
+    assert value["settlement"]["status"] == "settled"
+    assert value["settlement"]["samples"] >= 3
+    assert value["settlement"]["stable_seconds"] >= 0.5
+    assert [call[1] for call in harness.calls] == ["snapshot"]
+    assert progress[0]["phase"] == "settling"
+    assert progress[-1]["phase"] == "capturing"
+    assert progress[-1]["position_rotations"] == value["position_rotations"]
     assert len(harness.writes) == 1
 
 
@@ -190,6 +228,33 @@ def test_camera_geometry_change_is_rejected(harness, field):
     with pytest.raises(ValueError, match="geometry changed"):
         harness.live.capture("page-1", lambda: None)
     assert not harness.writes
+
+
+def test_cancellation_during_settlement_never_dispatches_snapshot(harness):
+    def check():
+        if harness.clock.now >= 0.2:
+            raise ValueError("control lost")
+
+    with pytest.raises(ValueError, match="control lost"):
+        harness.live.capture("page", check)
+    assert harness.calls == []
+    assert harness.writes == []
+
+
+def test_repeated_encoder_reports_timeout_without_snapshot(harness):
+    read = harness.live.stage
+
+    def repeated():
+        value = read()
+        for axis in value["motors"]:
+            axis["telemetry_age_ms"] = round(harness.clock.now * 1000)
+        return value
+
+    harness.live.stage = repeated
+    with pytest.raises(ValueError, match="timed out.*distinct fresh encoder reports"):
+        harness.live.capture("page", lambda: None)
+    assert harness.calls == []
+    assert harness.writes == []
 
 
 def test_move_forwards_expected_stop_revision_without_legacy_fallback(monkeypatch):

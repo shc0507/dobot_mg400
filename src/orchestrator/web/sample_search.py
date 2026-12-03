@@ -16,6 +16,7 @@ PROFILE_ROOT = Path("/var/lib/mg400/calibration/sample-search")
 EVIDENCE_ROOT = Path("/var/lib/mg400/runs/sample-search")
 FIELDS = {
     "capture": {"kind"},
+    "coordinates/preview": {"point", "destination", "observation_id"},
     "autofocus": {"focus_roi"},
     "objective": {"objective"},
     "calibration/point": {"observation_id", "pixel"},

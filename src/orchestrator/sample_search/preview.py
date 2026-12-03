@@ -5,11 +5,20 @@ import json
 import time
 from uuid import uuid4
 
-from .acquisition import LENS_IDS, coordinates
+from .acquisition import LENS_IDS, coordinates, unchanged
 
 
 class PreviewAcquisition:
-    def __init__(self, root, stage_reader=None, stage_stopper=None, stage_owner=None):
+    def __init__(
+        self,
+        root,
+        stage_reader=None,
+        stage_stopper=None,
+        stage_owner=None,
+        *,
+        clock=None,
+        sleep=None,
+    ):
         self.root = root
         self.stage_reader = stage_reader
         self.stage_stopper = stage_stopper
@@ -21,6 +30,9 @@ class PreviewAcquisition:
         self.epoch = 0
         self.focus_verified = False
         self.session = uuid4().hex
+        self.stage_seq = 0
+        self.clock = clock or time.monotonic
+        self.sleep = sleep
 
     def owns(self, page):
         return self.stage_owner(page) if self.stage_owner is not None else True
@@ -28,18 +40,23 @@ class PreviewAcquisition:
     def stage(self):
         if self.stage_reader is not None:
             return self.stage_reader()
+        self.stage_seq += 1
         return {
             "instance": self.session,
             "reference_revision": 1,
             "stop_epoch": self.epoch,
             "connected": True,
             "demo": True,
+            "seq": self.stage_seq,
+            "sampled_at": self.clock(),
             "motors": [
                 {
                     "id": motor,
                     "position_rotations": self.position[axis],
                     "encoder": "ok",
                     "telemetry_fresh": True,
+                    "telemetry_age_ms": 0,
+                    "limit_telemetry_age_ms": 0,
                     "mode": "idle",
                     "fault": None,
                     "calibration": None,
@@ -82,15 +99,32 @@ class PreviewAcquisition:
             self.focus_verified = True
         return {"demo": True, "verified": action == "autofocus"}, self.microscope()
 
-    def capture(self, page, check):
+    def capture(self, page, check, *, progress=None, context=None):
         import cv2
         import numpy as np
 
+        from .records import finish_record
+        from .settlement import settle_stage
+
         check()
+        stage, settlement = settle_stage(
+            self.stage, check, progress=progress, clock=self.clock, sleep=self.sleep
+        )
+        measured = coordinates(stage)
+        if progress is not None:
+            progress(
+                {
+                    "phase": "capturing",
+                    "message": "Stage settled. Capturing a simulated raw frame.",
+                    "position_rotations": copy.deepcopy(measured),
+                    "settlement": copy.deepcopy(settlement),
+                }
+            )
+        check()
+        microscope = self.microscope()
         self.frame += 1
         ident = uuid4().hex
         scale = {"5x": 1, "20x": 4, "50x": 10}[self.objective]
-        measured = coordinates(self.stage())
         if self.origin is None:
             self.origin = dict(measured)
         dx = measured["x"] - self.origin["x"]
@@ -116,7 +150,9 @@ class PreviewAcquisition:
         if not ok:
             raise ValueError("The simulated image could not be encoded.")
         (self.root / f"{ident}.png").write_bytes(encoded.tobytes())
-        stage = self.stage()
+        after = self.stage()
+        unchanged(stage, after)
+        check()
         bindings = {
             "stage_instance": stage["instance"],
             "stage_reference_revision": stage["reference_revision"],
@@ -143,6 +179,7 @@ class PreviewAcquisition:
             "frame_id": self.frame,
             "captured_at": time.time(),
             "timestamp_kind": "frame_received",
+            "timestamp_clock": "unix",
             "camera_session": self.session,
             "width": 640,
             "height": 480,
@@ -154,10 +191,14 @@ class PreviewAcquisition:
             "camera_settings_after": copy.deepcopy(settings),
             "settings_stable": True,
             "settings_sampling": "around_frame_receipt",
-            "position_rotations": copy.deepcopy(coordinates(self.stage())),
-            "focus": {"verified": False, "source": "simulated"},
+            "position_rotations": copy.deepcopy(measured),
+            "stage_before": stage,
+            "stage_after": after,
+            "settlement": settlement,
+            "focus": {"status": "unverified", "verified": False, "source": "simulated"},
             "demo": True,
         }
+        finish_record(result, context, microscope, self.microscope())
         (self.root / f"{ident}.json").write_text(json.dumps(result), encoding="utf-8")
         return result
 

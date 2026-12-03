@@ -55,8 +55,10 @@ def unchanged(before, after):
 
 
 class LiveAcquisition:
-    def __init__(self, service):
+    def __init__(self, service, *, clock=None, sleep=None):
         self.service = service
+        self.clock = clock
+        self.sleep = sleep
 
     def owns(self, page):
         return all(self.service.console._owned(device, page) for device in ("stage", "microscope"))
@@ -149,13 +151,26 @@ class LiveAcquisition:
                 return
             time.sleep(0.05)
 
-    def capture(self, page, check):
+    def capture(self, page, check, *, progress=None, context=None):
+        from .records import finish_record
+        from .settlement import settle_stage
+
         check()
-        before = self.stage()
+        before, settlement = settle_stage(
+            self.stage, check, progress=progress, clock=self.clock, sleep=self.sleep
+        )
         position = stationary(before)
-        # Frames are received after settlement, not hardware exposure timestamps.
-        time.sleep(0.3)
+        if progress is not None:
+            progress(
+                {
+                    "phase": "capturing",
+                    "message": "Stage settled. Capturing a fresh raw frame.",
+                    "position_rotations": copy.deepcopy(position),
+                    "settlement": copy.deepcopy(settlement),
+                }
+            )
         check()
+        # Frames are received after settlement, not hardware exposure timestamps.
         unchanged(before, self.stage())
         microscope = self.microscope()
         objective = next(
@@ -238,6 +253,7 @@ class LiveAcquisition:
             "bindings": binding,
             "stage_before": before,
             "stage_after": after,
+            "settlement": settlement,
             "focus": {
                 "status": "unverified",
                 "source": "prior_operation",
@@ -245,6 +261,7 @@ class LiveAcquisition:
             },
             "image_url": f"/api/console/ws/sample-search/image/{ident}",
         }
+        finish_record(observation, context, microscope, completed)
         from microscope.paths import private_open, run_path
 
         with private_open(run_path(relative).with_suffix(".json"), "xb") as handle:

@@ -2,10 +2,13 @@
 
 **AI Chemistry Console — development proposal**
 
-Status: scanning and alignment remain proposed. Capture, manual calibration, reference sets, and image-only test matching are implemented preparation tools.
+Status: Phase 0 is accepted and complete for reference images and image-only test matching. Additional image tests are deferred.
+Phase 1 implements measured capture settlement, independent objective compatibility, pinned calibration revisions, and read-only coordinate previews.
+Scanning and physical alignment remain proposed from Phase 2 onward.
 Use the [operating manual](../../sample-search.en.md) for their current controls and limits.
 Phase 0 matching accepts saved or uploaded images without moving equipment, selecting an objective, or running autofocus.
-It does not implement window recognition, automatic scanning, or agent commands. Validate it with real image pairs from both microscopes.
+Window recognition, automatic scanning, and agent commands remain outside the implemented scope.
+Cross-microscope validation remains necessary before relying on automatic physical alignment.
 
 Find one marked feature within a chip already inside the chamber. Use supplied images from another microscope at **5×, 20×, and 50×**.
 Search the furnace window opening at 5×, align at 20×, then refine at 50×.
@@ -335,7 +338,8 @@ If the 50× fallback fails, preserve the verified 20× result and report why fin
 
 Phase 0 implements a bounded SIFT matcher with ratio filtering and RANSAC similarity fits.
 Its results are `matched`, `ambiguous`, or `no_match`, with raw-pixel overlays and geometric evidence.
-These results do not verify physical identity or prove target absence. Real cross-microscope validation remains required.
+These results do not verify physical identity or prove target absence.
+Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
 The proposed scanning matcher extends this baseline:
 
 1. Apply the saved masks and image normalization.
@@ -374,6 +378,13 @@ Final verification means the images support a correspondence and the target meet
 It does not prove chemical identity, physical clearance, or uniqueness across unvisited chip regions.
 
 ## 9. Motion, focus, and fresh images
+
+Phase 1 capture waits for at least 3 distinct fresh telemetry and limit reports across a stable 0.5 s window, within 10 s.
+Capture starts no movement, lens change, or autofocus. It preserves measured encoder positions, frame identities, settlement evidence, and selected calibration IDs and revisions.
+Focus remains unverified unless the preceding verified autofocus evidence still matches the physical state and command history.
+Coordinate preview converts a selected raw-image feature into a centering adjustment, target position, and image footprint without a device command.
+An optional compatible offset profile provides the common 5× position and a destination-objective target.
+Changed selected profiles require a new capture. Each objective retains independent capture evidence for compatibility checks.
 
 ### Existing capabilities used by the proposed scan
 
@@ -561,8 +572,8 @@ Search cancellation does not change furnace heat, gas, cooling, or recovery poli
 
 | Phase | Deliverable | Local test and acceptance evidence |
 | --- | --- | --- |
-| 0 — Reference feasibility | Implemented: saved references, target marking, bounded image-only matching, overlays, and JSON results. Window/rim classification remains proposed. | Validate with real cross-microscope target pairs, negative images, and repeated patterns. Evaluate window, chip-edge, empty-holder, reflection, and uncertain images before implementing boundary recognition. |
-| 1 — Acquisition and registration | Raw frame evidence, current-height autofocus, per-lens XY mapping, and objective offsets | Test simulated frames, reversed axes, rotated cameras, stale frame IDs, reference changes, and poor calibration fits. Verify existing snapshot/autofocus defaults remain compatible |
+| 0 — Reference feasibility | Accepted and complete: saved references, target marking, bounded image-only matching, overlays, and JSON results. | Additional real cross-microscope target pairs, negative images, and repeated-pattern tests are deferred. Window/rim classification belongs to Phase 2. |
+| 1 — Acquisition and registration | Implemented: measured capture settlement, raw frame evidence, separate current-height autofocus, per-lens XY mappings and compatibility, objective offsets, pinned profile revisions, and read-only coordinate previews. | Test distinct telemetry samples, deceleration, cancellation, stale or reused frames, reversed axes, rotated cameras, changed identities/revisions, and invalid mappings. Preserve snapshot/autofocus defaults. |
 | 2 — 5× scan executor | Window discovery, overlapping coverage, candidate queue, checkpointing, and local progress UI | Test windows larger than one field, chips larger/smaller than the window, false rim detections, and interrupted exploration. Exercise limits, budgets, coverage gaps, Stop, lease loss, restarts, disk failures, and unknown motion results |
 | 3 — 20× refinement | Direct alignment plus fallback inside the accepted 5× footprint | Inject offset-only matches, no-match frames, bad focus, and distractors outside the parent area. Assert that direct matches never launch a scan |
 | 4 — 50× refinement | Direct final alignment plus fallback inside the confirmed 20× footprint | Repeat the bounded tests at 50×. Test near-resolution corrections, false 20× candidates, incomplete 50× results, and final verification after release |

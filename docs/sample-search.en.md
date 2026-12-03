@@ -4,6 +4,7 @@
 
 Sample Search in AI Chemistry Console captures raw images and saves XY calibration and lens-offset profiles.
 Phase 0 adds saved reference images and image-only test matching.
+Phase 1 adds measured capture settlement, independent compatibility checks for each objective, and read-only coordinate previews.
 The current workflow does not scan chips, recognize the furnace window, or expose agent commands.
 Button names below use English UI text.
 
@@ -20,6 +21,12 @@ Select a ready turret profile. This workflow does not edit turret calibration.
 3. Select the objective with **Select objective**. Changing the dropdown alone does not move the turret.
 4. Run **Autofocus at current height**, then wait for its result.
 5. Click **Capture raw frame**. Inspect the saved image and its measured position.
+
+After releasing XY jog, you can request capture while the stage decelerates.
+Capture reports waiting, settling, then capturing. It requires at least 3 distinct fresh telemetry and limit reports across a stable 0.5 s window.
+Repeated copies of one report do not establish settlement. The wait times out after 10 s.
+An active jog, native calibration or homing, or a stage fault blocks capture.
+Capture starts no motion, lens change, or autofocus. Stop can cancel the wait.
 
 The live microscope view stays visible in Sample Search, XY Calibration, and Lens Offsets.
 Live stage readings describe the current position. The saved image keeps its captured position separately.
@@ -40,10 +47,33 @@ X is Top, Y is Bottom, and Insert carries the sample. Positions use measured enc
 They are not millimeters, radians, or 3D Twin coordinates.
 Frame coordinates describe the captured position, not a later position.
 The timestamp records frame receipt, not exposure time. Camera settings sampled around receipt do not prove exact exposure settings.
-Prior autofocus evidence does not verify each new frame. Missing readings and unverified focus are not success.
+Capture retains prior autofocus evidence separately.
+A verified focus result requires matching service identities, camera session, objective, focus position, stage position, and intervening-command evidence.
+This continuity check uses recorded state. It cannot detect someone moving the chip by hand.
+Otherwise, the frame reports unverified focus. Missing readings and unverified focus are not success.
 **DEMO** identifies simulated evidence.
 
 See [stage controls](stage-panel.en.md), [microscope controls](microscope.en.md), and [Sample Transfer](dashboard.en.md).
+
+## Preview coordinates without motion
+
+In **Sample Search**, select a ready XY profile for the captured objective before capture.
+For conversion between objectives, also select a ready lens-offset profile.
+Each capture records the selected profile IDs and revisions. If a selection or saved revision changes, capture again before calculating.
+
+1. Capture a raw frame at the required objective.
+2. Click the feature on that captured frame, or enter its raw pixel coordinates.
+3. Under **Coordinate preview**, choose **Destination objective** if a different objective is required.
+4. Click **Calculate adjustment**.
+
+The result shows the capture ID, frame identity, captured position, calculated centering adjustment, target position, and image spans.
+Positions and adjustments use encoder rotations. Image spans are the axis-aligned extents of the mapped raw image.
+With a compatible offset profile, the result can also show the equivalent 5x position and the selected destination position.
+Review warnings beside the result. Targets are predictions in the captured stage reference, without travel-limit or clearance checks.
+A calculation does not verify physical arrival.
+The calculation requires no device lease and sends no movement, objective, focus, or capture command.
+Changing the feature, frame, destination, selected profile, or profile revision clears the displayed result.
+Coordinate preview remains separate from **Test matching** and calibration point editing.
 
 ## Save reference images
 
@@ -121,7 +151,7 @@ Reprojection error is the RMS distance between matched test points and transform
 `ambiguous` means multiple or unresolved candidates remain. Select a more distinctive region or supply another image.
 `no_match` means no candidate passed the checks. It does not prove that the target is absent.
 Blur, glare, changed illumination, occlusion, and repeated patterns can prevent a useful result.
-Validate this prototype with the user's real image pairs from both microscopes before relying on it.
+Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
 Automatic scanning, window recognition, and agent commands remain unavailable.
 
 The JSON report records the exact reference revision, selected objective, algorithm identifier, input identities, and available capture evidence.
@@ -229,6 +259,9 @@ You can delete incorrect pairs and add new trials. Save changes or save a copy a
 In the **Sample Search** tab, select an XY profile separately for 5x, 20x, and 50x.
 Select the lens-offset profile independently. Each XY selector accepts only a ready profile for its objective.
 Selection does not load or overwrite editing drafts. Clear a selection when that profile is not required.
+Compatibility uses the last capture for each objective and current service, camera, stage-reference, and turret-profile identities.
+A capture at another objective does not replace that objective's evidence.
+If no capture exists for an objective, its selector requests a fresh frame for that objective.
 Import or export JSON for the relevant profile type. Imports must not exceed 256 KiB.
 Existing combined XY profiles remain readable. Choose an objective and click **Edit profile** to create an unsaved copy containing that objective only.
 Save that copy as an independent profile. The original combined profile remains unchanged.

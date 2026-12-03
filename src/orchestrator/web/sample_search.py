@@ -21,15 +21,17 @@ FIELDS = {
     "calibration/point": {"observation_id", "pixel"},
     "calibration/point-edit": {"objective", "id", "pixel"},
     "calibration/point-delete": {"objective", "id"},
+    "calibration/fit": {"objective"},
     "offset/center": {"observation_id", "pixel"},
     "offset/pair-delete": {"objective", "index"},
-    "profile/new": {"kind", "name"},
-    "profile/save": {"kind", "name", "as_new", "expected_revision"},
-    "profile/load": {"kind", "id"},
-    "profile/select": {"kind", "id"},
-    "profile/delete": {"kind", "id"},
-    "profile/upload": {"kind", "profile"},
-    "profile/import-legacy": {"kind", "id"},
+    "profile/objective": {"kind", "objective"},
+    "profile/new": {"kind", "name", "objective"},
+    "profile/save": {"kind", "name", "as_new", "expected_revision", "objective"},
+    "profile/load": {"kind", "id", "objective"},
+    "profile/select": {"kind", "id", "objective"},
+    "profile/delete": {"kind", "id", "objective"},
+    "profile/upload": {"kind", "profile", "objective"},
+    "profile/import-legacy": {"kind", "id", "objective"},
     "stop": set(),
 }
 
@@ -51,9 +53,19 @@ def get_sample_search(service):
                 raise ValueError("The local preview has not started.")
             profile_root = Path(temporary.name) / "calibration" / "sample-search"
             evidence_root = Path(temporary.name) / "runs" / "sample-search"
+
+            def stop_stage(page):
+                if page is not None:
+                    item = service.console._owned("stage", page)
+                    if item is None or not item.adapter.owned(item.adapter.state()):
+                        return {"device": "stage", "outcome": "not-owned", "demo": True}
+                return service.console.stop("stage")
+
             adapter = PreviewAcquisition(
                 evidence_root,
                 stage_reader=lambda: service.console.read("stage", "api/state"),
+                stage_stopper=stop_stage,
+                stage_owner=lambda page: service.console._owned("stage", page) is not None,
             )
         else:
             adapter = LiveAcquisition(service)
@@ -87,7 +99,17 @@ def register(blueprint, service):
 
     @blueprint.before_request
     def upload_limit():
-        request.max_content_length = 6 * MAX_PROFILE_BYTES + 1024
+        from .sample_search_matching import UPLOAD_LIMIT
+
+        request.max_content_length = (
+            UPLOAD_LIMIT
+            if request.path.endswith(("/references/update", "/matching/upload"))
+            else 6 * MAX_PROFILE_BYTES + 1024
+        )
+
+    from .sample_search_matching import register as register_matching
+
+    register_matching(blueprint, lambda: get_sample_search(service), page)
 
     @blueprint.get("/state")
     def state():

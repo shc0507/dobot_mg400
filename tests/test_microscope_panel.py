@@ -387,6 +387,7 @@ def test_removed_panel_routes_are_not_served():
     for path in ("/scope/", "/scope/static/app.js", "/scope/static/styles.css"):
         assert client.get(path).status_code == 404
     assert client.get("/scope/api/panel-info").status_code == 404
+    assert client.get("/scope/api/sample-search/frame.jpg").status_code == 404
     assert service.calls == []
 
 

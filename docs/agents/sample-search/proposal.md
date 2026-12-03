@@ -2,7 +2,10 @@
 
 **AI Chemistry Console — development proposal**
 
-Status: proposed design for review. This document does not describe an implemented feature.
+Status: scanning and alignment remain proposed. Capture, manual calibration, reference sets, and image-only test matching are implemented preparation tools.
+Use the [operating manual](../../sample-search.en.md) for their current controls and limits.
+Phase 0 matching accepts saved or uploaded images without moving equipment, selecting an objective, or running autofocus.
+It does not implement window recognition, automatic scanning, or agent commands. Validate it with real image pairs from both microscopes.
 
 Find one marked feature within a chip already inside the chamber. Use supplied images from another microscope at **5×, 20×, and 50×**.
 Search the furnace window opening at 5×, align at 20×, then refine at 50×.
@@ -99,12 +102,15 @@ Do not claim micrometre accuracy until physical scale and stage repeatability ar
 
 ## 4. Reference image preparation
 
-Create a saved **reference set** with the following information:
+Phase 0 permits partial reference sets and independent edits for 5×, 20×, and 50×.
+Its editor records a target anchor, a rectangular match region, and rectangular exclusions for each supplied image.
+Matching uses a saved reference revision and retains the exact normalized input images with its result.
+The proposed scan workflow extends these records with imaging notes and derived descriptors.
 
 | Field | Purpose |
 | --- | --- |
 | Name and chip identity | Associate the search with the intended specimen |
-| Original images | Preserve the supplied 5×, 20×, and 50× files unchanged |
+| Reference images | Apply EXIF orientation to the supplied 5×, 20×, and 50× images and retain the normalized matching pixels. |
 | Target anchor | Mark the same physical point in each image |
 | Target region and surrounding context | Separate the desired feature from useful nearby landmarks |
 | Exclusion masks | Ignore scale bars, labels, borders, glare, and unrelated regions |
@@ -114,7 +120,7 @@ Create a saved **reference set** with the following information:
 Validate file type by decoding the image. Apply file-size and decoded-pixel limits before extracting features.
 Use generated artifact names and repository storage helpers. Do not treat upload names as filesystem paths.
 
-Precompute grayscale, contrast-normalized, and feature-descriptor versions. Keep the originals for review.
+For scanning, precompute grayscale, contrast-normalized, and feature-descriptor versions. Keep the normalized reference images for review.
 The three source images can have different sizes, rotations, crops, exposure, and color balance.
 Do not derive pixel scale from the labels 5×, 20×, and 50× alone.
 
@@ -142,19 +148,24 @@ Track features on the chip plane when fitting the target-motion mapping.
 The window rim moves with the chip but lies at a different height. Its image displacement can differ because of perspective or parallax.
 Do not fit the chip-plane mapping from rim features. Use rim observations to classify visibility, with explicit boundary uncertainty.
 
-1. Establish valid stage references and a ready turret profile.
+1. Establish valid stage references and a ready turret profile. Keep Insert fixed.
 2. Focus the feature at 5×. Record the raw frame and measured X/Y rotations.
 3. Mark the feature in the captured raw image. The Console records its measured encoder position.
 4. Move the stage manually and mark the same feature in 3 additional captures. Spread the positions in both X and Y.
-5. Fit all 4 observations together with centered affine least squares. The 2-by-2 mapping includes sign, scale, camera rotation, and cross-axis effects.
-6. Show an estimate after 3 noncollinear points. Require at least 4 points and acceptable fit quality before marking the mapping ready. Reprojection error measures consistency of the fitted points, not an independent validation.
+5. Click **Calibrate** to fit all recorded observations together with centered affine least squares.
+6. A ready mapping requires at least 4 suitable points. It must be defined, invertible, and pass geometry checks.
 7. Repeat at 20× and 50× using appropriately smaller movements.
 8. In the separate Lens Offsets page, center the same feature under each objective and record the required stage-coordinate differences.
 9. Repeat the 5x, 20x, and 50x center records for at least 2 trials to estimate offset variation. Save the offset profile separately.
 
+The full 2-by-2 mapping includes sign, scale, camera rotation, and cross-axis effects.
+Recording points does not calculate the mapping. Reprojection error measures consistency of the fitted points, not independent validation.
+Maximum reprojection error above 2 px produces a warning. High error alone does not prevent saving or selecting a geometrically valid mapping.
+Insufficient points or invalid geometry leave a saveable, unready draft. Preserve historical paired profiles without refitting or automatic migration.
+
 Measure offsets near the expected sample focus heights. Treat height-dependent shifts as uncertainty until the actual mechanism demonstrates repeatable behavior.
 
-This is a guided human calibration procedure. The user moves the stage; recording a point performs no automatic movement.
+This is a guided human calibration procedure. The user moves the stage. Recording a point performs no automatic movement.
 Keep unpowered turret calibration unchanged. A human creates, edits, and selects saved XY and lens-offset calibration profiles.
 
 For objective `L`, define:
@@ -322,7 +333,10 @@ If the 50× fallback fails, preserve the verified 20× result and report why fin
 
 ## 8. Matching and acceptance
 
-Implement a replaceable matcher with a conventional computer-vision baseline.
+Phase 0 implements a bounded SIFT matcher with ratio filtering and RANSAC similarity fits.
+Its results are `matched`, `ambiguous`, or `no_match`, with raw-pixel overlays and geometric evidence.
+These results do not verify physical identity or prove target absence. Real cross-microscope validation remains required.
+The proposed scanning matcher extends this baseline:
 
 1. Apply the saved masks and image normalization.
 2. Detect SIFT features in the reference and live image.
@@ -361,13 +375,13 @@ It does not prove chemical identity, physical clearance, or uniqueness across un
 
 ## 9. Motion, focus, and fresh images
 
-### Existing behavior that needs an extension
+### Existing capabilities used by the proposed scan
 
-| Current implementation | Required change for this workflow |
+| Current implementation | Use in the proposed workflow |
 | --- | --- |
-| Every 5× `autofocus` first invokes rough 5× positioning | Add an explicit bounded current-height autofocus path for repeated tile work. Preserve the existing action's default behavior |
+| The default 5× `autofocus` invokes rough positioning, while Sample Search provides current-height autofocus | Use the bounded current-height path for repeated tile work. Preserve the default autofocus behavior |
 | Visual operations release focus and invalidate its relative pulse reference | Treat each focus operation as relative. Do not save or replay absolute focus pulse positions |
-| Public snapshots use the processed camera frame | Add a raw, unstabilized snapshot option with explicit image-space metadata. Preserve the current snapshot default |
+| Sample Search provides raw, unstabilized capture with image-space metadata | Use that capture path. Preserve the existing processed snapshot default |
 | Toupcam already retains raw frames internally | Obtain them through the owning microscope service. Do not open another capture device |
 | Objective switching aligns turret X but does not focus | Request and verify autofocus separately at 20× and 50× |
 
@@ -407,7 +421,10 @@ No new firmware or motor power behavior is expected for this feature.
 
 ![Console search executor, vision processing, and existing hardware services](assets/architecture.svg)
 
-Suggested locations below are implementation proposals, not existing modules or endpoints.
+Phase 0 uses `src/orchestrator/sample_search/reference_sets.py`, `matching.py`, `match_jobs.py`, and `match_worker.py`.
+The Console runs image-only jobs in a bounded CPU subprocess with a 60 s timeout and retains the latest 64 job artifacts.
+It pins the reference revision and copies both input images for each job. It calls no vision or equipment service for uploaded-image matching.
+The locations below describe the proposed scan integration. They do not define current endpoints.
 
 | Component | Proposed implementation | Responsibility |
 | --- | --- | --- |
@@ -431,7 +448,8 @@ It must not steal either lease or permit another local operation to interleave l
 During the 8082 trial, retain the existing arrangement that Mark prevents concurrent 8080 or CLI equipment operation.
 Do not describe an 8082 reservation as a lab-wide lock.
 
-**Shared-service impact:** microscope capture/autofocus and vision matching interfaces will change if this design proceeds.
+**Shared-service impact:** raw capture and current-height autofocus already use the microscope service. Phase 0 matching requires no new device interface.
+Future scanning or vision-service integration can require additional shared interfaces.
 Stage firmware and protocol changes are not expected. Reuse their existing reference-aware motion.
 Deploy shared-service additions only when requested and idle. Log backend and deployment changes in Mark's dated host log.
 
@@ -543,7 +561,7 @@ Search cancellation does not change furnace heat, gas, cooling, or recovery poli
 
 | Phase | Deliverable | Local test and acceptance evidence |
 | --- | --- | --- |
-| 0 — Reference feasibility | Target marking, offline matching, and window/rim classification examples | Use real target pairs and window, chip-edge, empty-holder, reflection, and uncertain images. Measure false boundaries as well as false matches |
+| 0 — Reference feasibility | Implemented: saved references, target marking, bounded image-only matching, overlays, and JSON results. Window/rim classification remains proposed. | Validate with real cross-microscope target pairs, negative images, and repeated patterns. Evaluate window, chip-edge, empty-holder, reflection, and uncertain images before implementing boundary recognition. |
 | 1 — Acquisition and registration | Raw frame evidence, current-height autofocus, per-lens XY mapping, and objective offsets | Test simulated frames, reversed axes, rotated cameras, stale frame IDs, reference changes, and poor calibration fits. Verify existing snapshot/autofocus defaults remain compatible |
 | 2 — 5× scan executor | Window discovery, overlapping coverage, candidate queue, checkpointing, and local progress UI | Test windows larger than one field, chips larger/smaller than the window, false rim detections, and interrupted exploration. Exercise limits, budgets, coverage gaps, Stop, lease loss, restarts, disk failures, and unknown motion results |
 | 3 — 20× refinement | Direct alignment plus fallback inside the accepted 5× footprint | Inject offset-only matches, no-match frames, bad focus, and distractors outside the parent area. Assert that direct matches never launch a scan |
@@ -596,4 +614,5 @@ These details tune the proposed design. They do not change the agreed direct-fir
 - [Toupcam raw and processed frame access](../../../src/toupcam_camera/camera.py)
 - [Existing stage motion checks](../../../src/orchestrator/transfer_motion.py)
 
-The proposal and diagrams define planned Sample Search behavior. Application implementation and deployment are separate tasks.
+The proposal and diagrams define planned scanning and alignment behavior beyond the implemented preparation tools.
+Further implementation and deployment remain separate tasks.

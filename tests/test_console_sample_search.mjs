@@ -35,8 +35,8 @@ const walk = node => [node, ...node.children.flatMap(walk)];
 
 const observation = (id = "frame1") => ({ id, capture_kind:"xy", image_url: "/lab/api/console/ws/sample-search/image/"+id, width: 1000, height: 800, objective: "5x", position_rotations: { x: 4, y: 8, insert: 42 }, frame_id: 11, camera_session: "camera1", focus: { status: "unverified" } });
 const sample = (id = "point1", frame = "old1") => ({ ...observation(frame), id, observation_id: frame, pixel: [500, 400], captured_at: 1790000000 });
-const calibration = (kind, overrides = {}) => ({ draft: { id: kind+"-draft", kind, name: kind+" draft", lenses: {} }, profiles: [{ id: kind+"1", name: kind+" saved", complete: true }], selected_id: null, loaded_revision: null, compatibility: {compatible:false,mismatches:["fresh_capture_required"]}, progress: {}, ...overrides });
-const state = (overrides = {}) => ({ has_control: true, demo: true, operation: {status:"idle"}, objective:"5x", observation: observation(), defaults:{xy:"XY Calibration 2026-12-01",offset:"Lens Offsets 2026-12-01"}, calibration:{xy:calibration("xy"),offset:calibration("offset")}, legacy_profiles:[], ...overrides });
+const calibration = (kind, overrides = {}) => ({ ...(kind === "xy" ? { objective:"5x", selected_ids:{"5x":null,"20x":null,"50x":null}, compatibility_by_objective:{} } : {}), draft: { id: kind+"-draft", kind, ...(kind === "xy" ? {schema_version:2,method:"affine"} : {}), name: kind+" draft", lenses: {} }, profiles: [{ id: kind+"1", name: kind+" saved", ...(kind === "xy" ? {objective:"5x"} : {}), complete: true }], selected_id: null, loaded_revision: null, compatibility: {compatible:false,mismatches:["fresh_capture_required"]}, progress: {}, ...overrides });
+const state = (overrides = {}) => ({ has_control: true, demo: true, operation: {status:"idle"}, objective:"5x", observation: observation(), defaults:{xy_by_objective:{"5x":"XY Calibration 5x 2026-12-01","20x":"XY Calibration 20x 2026-12-01","50x":"XY Calibration 50x 2026-12-01"},xy:"XY Calibration 2026-12-01",offset:"Lens Offsets 2026-12-01"}, calibration:{xy:calibration("xy"),offset:calibration("offset")}, legacy_profiles:[], ...overrides });
 function setup(initial = state(), handler, options = {}) {
   let response=initial, interval, language="en";
   const calls=[], languageListeners=[], revoked=[], downloads=[];
@@ -46,6 +46,43 @@ function setup(initial = state(), handler, options = {}) {
   const ui=search.workspace(environment),root=el("section");ui.mount(root,api);ui._test.apply(initial);
   return {ui,root,calls,revoked,downloads,role:name=>walk(root).find(node=>node.getAttribute("data-role")==="ss-"+name),tick:()=>interval?.(),lang:value=>{language=value;languageListeners.forEach(fn=>fn());},response:value=>{response=value;}};
 }
+test("XY calibration exposes manual marking without automatic controls or movement requests", async () => {
+  const p = setup(); p.role("tab-xy").click();
+  for (const role of ["method-automatic", "auto-start", "auto-panel", "auto-tolerances", "region-size"]) assert.equal(p.role(role), undefined);
+  assert.equal(p.role("record").hidden, false);
+  assert.equal(p.role("record").disabled, true);
+  p.role("pixel-x").type("500"); p.role("pixel-y").type("400");
+  assert.equal(p.role("record").disabled, false);
+  assert.equal(p.calls.length, 0);
+  await p.role("record").click();
+  assert.deepEqual(p.calls.map(call => call.slice(0, 2)), [["calibration/point", { observation_id: "frame1", pixel: [500, 400] }]]);
+  p.role("tab-offset").click(); assert.equal(p.role("center").hidden, false);
+  assert.equal(p.calls.some(call => /automatic|move/.test(call[0])), false);
+});
+
+test("manual calibration keeps competing edits disabled during capture and leaves Stop available", () => {
+  const p = setup(); p.role("tab-xy").click();
+  p.ui._test.apply(state({ operation: { status: "running", action: "capture" } }));
+  for (const role of ["name", "pixel-x", "pixel-y", "objective", "capture", "record", "save"]) assert.equal(p.role(role).disabled, true, role);
+  assert.equal(p.role("stop").disabled, false);
+});
+
+test("server DEMO uses only the real local stage lease while live calibration still requires both devices", async () => {
+  const demo = setup(state({ has_control: false }), undefined, { api: { owns: device => device === "stage" } });
+  assert.equal(demo.role("take").textContent, "Take stage control");
+  await demo.role("take").click();
+  assert.deepEqual(demo.calls.filter(call => call[0] === "take"), [["take", "stage"]]);
+  demo.ui._test.apply(state({ has_control: true })); demo.role("tab-xy").click();
+  assert.equal(demo.role("capture").disabled, false);
+  await demo.role("take").click();
+  assert.deepEqual(demo.calls.filter(call => call[0] === "release"), [["release", "stage"]]);
+  const live = setup(state({ demo: false, has_control: true }), undefined, { api: { owns: device => device === "stage" } });
+  live.role("tab-xy").click(); assert.equal(live.role("capture").disabled, true);
+  live.ui._test.apply(state({ demo: false, has_control: false }));
+  assert.equal(live.role("take").textContent, "Take stage + microscope control");
+  await live.role("take").click();
+  assert.deepEqual(live.calls.filter(call => call[0] === "take"), [["take", "stage"], ["take", "microscope"]]);
+});
 test("clearing Sample Search errors is local, preserves unavailable status and permits retry after a fresh read", async () => {
   let fail = true;
   const p = setup(state(), path => { if (path === "capture" || fail) throw new Error("Camera unavailable"); return state(); });
@@ -83,8 +120,8 @@ test("a new Sample Search attempt reports the same failed operation again", asyn
 });
 test("tabs, review lenses, Motion link and objective dropdown do not move equipment",async()=>{
   const p=setup();await p.ui.show();await p.tick();
-  p.role("tab-xy").click();p.role("review-20x").click();p.role("tab-offset").click();p.role("objective").change("50x");
-  assert.deepEqual(p.calls.map(x=>x[0]),["state","state"]);assert.equal(p.role("motion").getAttribute("href"),"#motion");
+  p.role("tab-xy").click();await p.role("review-20x").click();p.role("tab-offset").click();p.role("objective").change("50x");
+  assert.deepEqual(p.calls.map(x=>x[0]),["state","state","profile/objective"]);assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/objective",{kind:"xy",objective:"20x"}]);assert.equal(p.role("motion").getAttribute("href"),"#motion");
   await p.role("selectObjective").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["objective",{objective:"50x"}]);
   assert.equal(p.role("start"),undefined);assert.equal(p.role("delta-x"),undefined);assert.equal(p.role("move"),undefined);p.ui.hide();
 });
@@ -103,17 +140,79 @@ test("polls and language changes preserve partially typed pixel, ROI and profile
 });
 test("profile selection is separate from editing and keeps both draft names",async()=>{
   const p=setup();p.role("tab-xy").click();p.role("name").type("Unfinished XY");p.role("tab-offset").click();p.role("name").type("Unfinished offsets");
-  p.role("tab-acquisition").click();await p.role("select-xy").change("xy1");
-  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/select",{kind:"xy",id:"xy1"}]);
+  p.role("tab-acquisition").click();await p.role("select-5x").change("xy1");
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/select",{kind:"xy",objective:"5x",id:"xy1"}]);
   p.role("tab-xy").click();assert.equal(p.role("name").value,"Unfinished XY");
   p.role("tab-offset").click();assert.equal(p.role("name").value,"Unfinished offsets");
   assert.equal(p.calls.some(x=>x[0]==="profile/load"),false);
 });
-test("three points show an estimate and fourth accepted point shows ready without dispatch",()=>{
-  const make=n=>state({calibration:{xy:calibration("xy",{progress:{"5x":{points:Array.from({length:n},(_,i)=>sample("p"+i,"f"+i)),fit:{ready:n>=4,matrix_px_per_rotation:[[10,2],[1,11]],rms_px:0.4,max_px:0.8},ready:n>=4}}}),offset:calibration("offset")}});
-  const p=setup(make(3));p.role("tab-xy").click();assert.match(p.role("point-count").textContent,/3 \/ 4/);assert.match(p.role("fit").textContent,/Estimate/);assert.match(p.role("next").textContent,/both X and Y/);
-  p.ui._test.apply(make(4));assert.match(p.role("fit").textContent,/Ready/);assert.match(p.role("next").textContent,/mapping is ready/);assert.equal(p.calls.length,0);
+test("four points enable explicit calibration and recording never fits automatically",async()=>{
+  const make=n=>state({calibration:{xy:calibration("xy",{progress:{"5x":{points:Array.from({length:n},(_,i)=>sample("p"+i,"f"+i)),fit:null,ready:false}}}),offset:calibration("offset")}});
+  const p=setup(make(3));p.role("tab-xy").click();assert.match(p.role("point-count").textContent,/3 \/ 4/);assert.equal(p.role("calibrate").disabled,true);assert.match(p.role("next").textContent,/both X and Y/);
+  p.ui._test.apply(make(4));assert.equal(p.role("calibrate").disabled,false);assert.match(p.role("fit").textContent,/Not calculated/);assert.match(p.role("next").textContent,/Select Calibrate/);assert.equal(p.calls.length,0);
+  await p.role("calibrate").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["calibration/fit",{objective:"5x"}]);
 });
+
+test("objective drafts retain names and filter saved profiles without selecting a physical lens", async () => {
+  const profiles = ["5x", "20x", "50x"].map(objective => ({ id: objective, objective, name: objective + " saved", complete: true }));
+  const states = Object.fromEntries(profiles.map(profile => [profile.objective, state({calibration:{xy:calibration("xy", {objective:profile.objective, profiles, draft:{id:profile.id + "draft", name:profile.objective + " draft"}}),offset:calibration("offset")}})]));
+  const p = setup(states["5x"], (path, data) => path === "profile/objective" ? states[data.objective] : states["5x"]);
+  p.role("tab-xy").click(); p.role("name").type("My 5x draft");
+  await p.role("review-20x").click(); assert.equal(p.role("name").value, "20x draft");
+  assert.equal(p.role("edit-profile-5x"), undefined); assert.ok(p.role("edit-profile-20x"));
+  p.role("name").type("My 20x draft"); await p.role("review-5x").click();
+  assert.equal(p.role("name").value, "My 5x draft"); await p.role("review-20x").click();
+  assert.equal(p.role("name").value, "My 20x draft"); assert.ok(p.calls.every(call => call[0] === "profile/objective"));
+});
+
+test("Sample Search selects each objective independently and blocks incomplete choices", async () => {
+  const profiles = [{id:"five", objective:"5x", name:"Five", complete:true}, {id:"twenty", objective:"20x", name:"Twenty", complete:true}, {id:"draft", objective:"50x", name:"Fifty draft", complete:false}, {id:"old", name:"Previous combined", combined:true, lenses:["5x","20x"], complete_by_objective:{"5x":true,"20x":false}, complete:false}];
+  const p = setup(state({calibration:{xy:calibration("xy",{profiles,selected_ids:{"5x":"five","20x":"twenty"}}),offset:calibration("offset")}}));
+  assert.equal(p.role("select-5x").value, "five"); assert.equal(p.role("select-20x").value, "twenty");
+  assert.deepEqual(p.role("select-50x").children.map(node => node.value), ["", "draft"]);
+  assert.equal(p.role("select-50x").children[1].disabled, true);
+  assert.equal(p.role("select-20x").children.find(node => node.value === "old").disabled, true);
+  assert.equal(p.role("select-5x").children.find(node => node.value === "old").disabled, false);
+  await p.role("select-20x").change("twenty");
+  assert.deepEqual(p.calls.at(-1).slice(0,2), ["profile/select", {kind:"xy",objective:"20x",id:"twenty"}]);
+  p.role("tab-xy").click(); assert.equal(p.role("delete-profile-old").textContent,"Delete combined profile");
+  assert.match(p.role("profiles").textContent,/Includes 5x, 20x.*all these objectives/);
+});
+
+test("high affine residuals remain usable warnings and retain per-point errors until points change", () => {
+  const points = Array.from({length:4}, (_,i) => sample("p"+i, "f"+i));
+  const fit = {ready:true, severity:"warning", error_code:"residual_too_large", error_type:"Inconsistent marks", mitigation:"Correct the point with the largest residual, then calculate again.", message:"Residual exceeds 2 pixels.", rms_px:2.4, max_px:4.2, residuals_px:[0.2,4.2,1.1,0.5], matrix_rotations_per_px:[[0.001,0],[0,-0.002]]};
+  const initial = state({calibration:{xy:calibration("xy",{progress:{"5x":{points,fit}}}),offset:calibration("offset")}});
+  const p = setup(initial); p.role("tab-xy").click();
+  assert.match(p.role("fit").textContent,/Usable with warning/);
+  assert.match(p.role("result-details").textContent,/You can save and use/);
+  assert.equal(p.role("save").disabled,false);
+  assert.match(p.role("result-details").textContent,/Inconsistent marks/);
+  assert.match(p.role("result-details").textContent,/residual_too_large/);
+  assert.match(p.role("result-details").textContent,/Correct the point/);
+  assert.match(p.role("samples").textContent,/4\.2000/);
+  const changed = structuredClone(initial); changed.calibration.xy.progress["5x"].fit = null;
+  p.ui._test.apply(changed); assert.match(p.role("fit").textContent,/Not calculated/);
+  assert.equal(p.role("result-details").hidden,true); assert.doesNotMatch(p.role("samples").textContent,/4\.2000/);
+});
+
+test("a passed fit exposes conversion and quality without moving or requiring control", async () => {
+  const fit = {ready:true,message:"The recorded points support a usable mapping.", rms_px:0.3,max_px:0.6,residuals_px:[0.1,0.3,0.6,0.2],matrix_rotations_per_px:[[0.01,0.002],[-0.002,0.03]]};
+  const initial = state({has_control:false,calibration:{xy:calibration("xy",{progress:{"5x":{points:Array.from({length:4},(_,i)=>sample("p"+i,"f"+i)),fit}}}),offset:calibration("offset")}});
+  const p=setup(initial);p.role("tab-xy").click();
+  assert.match(p.role("fit").textContent,/Calibration passed/);assert.match(p.role("result-details").textContent,/rotations per pixel/);
+  assert.equal(p.role("calibrate").disabled,false); await p.role("calibrate").click();
+  assert.deepEqual(p.calls.map(call=>call[0]),["calibration/fit"]);
+});
+
+test("recording and live capture refuse a hardware objective different from the editing draft", async () => {
+  const p=setup(state({objective:"20x",observation:{...observation(),objective:"20x"}}));p.role("tab-xy").click();
+  p.role("pixel-x").type("500");p.role("pixel-y").type("400");
+  assert.equal(p.role("record").disabled,true);assert.equal(p.role("capture").disabled,true);assert.match(p.role("objective-help").textContent,/This draft is for 5x/);
+  await p.role("record").click();await p.role("capture").click();assert.equal(p.calls.length,0);
+  p.role("tab-offset").click();assert.equal(p.role("capture").disabled,false);
+});
+
 test("editing a historical point uses its immutable image and sends its ID, not latest frame",async()=>{
   const initial=state({calibration:{xy:calibration("xy",{progress:{"5x":{points:[sample()]}}}),offset:calibration("offset")}});
   const p=setup(initial);p.role("tab-xy").click();p.role("edit-point-point1").click();
@@ -132,16 +231,16 @@ test("new observation clears only the latest image mark; duplicate frame cannot 
 test("independent profile lists send kind and safe revision semantics",async()=>{
   const initial=state({calibration:{xy:calibration("xy",{loaded_revision:7}),offset:calibration("offset")}});
   const p=setup(initial);p.role("tab-xy").click();p.role("name").type("Updated XY");await p.role("save").click();
-  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/save",{kind:"xy",name:"Updated XY",as_new:false,expected_revision:7}]);
-  await p.role("copy").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/save",{kind:"xy",name:"xy draft",as_new:true}]);
-  await p.role("edit-profile-xy1").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/load",{kind:"xy",id:"xy1"}]);
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/save",{kind:"xy",objective:"5x",name:"Updated XY",as_new:false,expected_revision:7}]);
+  await p.role("copy").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/save",{kind:"xy",objective:"5x",name:"xy draft",as_new:true}]);
+  await p.role("edit-profile-xy1").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/load",{kind:"xy",objective:"5x",id:"xy1"}]);
   p.role("tab-offset").click();assert.equal(p.role("edit-profile-xy1"),undefined);
   await p.role("delete-profile-offset1").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/delete",{kind:"offset",id:"offset1"}]);
 });
 test("new profiles use supplied dated defaults when draft absent",async()=>{
   const p=setup(state({calibration:{xy:calibration("xy",{draft:null}),offset:calibration("offset",{draft:null})}}));p.role("tab-xy").click();
-  assert.equal(p.role("name").value,"XY Calibration 2026-12-01");await p.role("new").click();
-  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/new",{kind:"xy",name:"XY Calibration 2026-12-01"}]);
+  assert.equal(p.role("name").value,"XY Calibration 5x 2026-12-01");await p.role("new").click();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/new",{kind:"xy",objective:"5x",name:"XY Calibration 5x 2026-12-01"}]);
 });
 test("upload preserves original JSON text and download uses kind route",async()=>{
   const p=setup();p.role("tab-offset").click();const original='{"name":"first","name":"second"}';
@@ -174,8 +273,8 @@ test("raw image pixels and focus ROI remain bounded",async()=>{
   p.role("roi-width").type("1");await p.role("autofocus").click();assert.equal(p.calls.length,1);
 });
 test("selection readiness, mismatches and missing evidence stay distinct",()=>{
-  const p=setup(state({observation:{...observation(),position_rotations:{x:null,y:8,insert:null}},calibration:{xy:calibration("xy",{selected_id:"xy1",compatibility:{compatible:false,mismatches:["camera_session"]}}),offset:calibration("offset")}}));
-  assert.equal(p.role("position-x").textContent,"—");assert.match(p.role("selected-xy").textContent,/Ready.*Bindings do not match.*camera_session/);assert.match(p.role("selected-offset").textContent,/No profile selected/);
+  const p=setup(state({observation:{...observation(),position_rotations:{x:null,y:8,insert:null}},calibration:{xy:calibration("xy",{selected_ids:{"5x":"xy1"},compatibility_by_objective:{"5x":{compatible:false,mismatches:["camera_session"]}}}),offset:calibration("offset")}}));
+  assert.equal(p.role("position-x").textContent,"—");assert.match(p.role("selected-5x").textContent,/Ready.*Bindings do not match.*camera_session/);assert.match(p.role("selected-offset").textContent,/No profile selected/);
 });
 
 test("invalid stage blocks calibration capture and marks but leaves Acquisition and Stop available",()=>{
@@ -272,4 +371,54 @@ test("XY jog needs only the stage lease while calibration captures still need bo
   assert.equal(p.role("jog-left").disabled,true);
   assert.match(p.root.textContent,/Take stage control before/);
   p.role("jog-left").listeners.pointerdown({button:0});assert.equal(started,1);
+});
+
+
+test("existing affine profiles restore capture, point editing, deletion and explicit calculation", async () => {
+  const points = Array.from({length:4}, (_,i) => sample("p"+i, "f"+i));
+  const draft = {id:"saved-affine",schema_version:2,method:"affine",name:"Earlier 5x"};
+  const p = setup(state({calibration:{xy:calibration("xy",{draft,loaded_revision:2,progress:{"5x":{points,fit:{ready:true,matrix_rotations_per_px:[[.001,.0002],[-.0003,.002]]}}}}),offset:calibration("offset")}}));
+  p.role("tab-xy").click();
+  assert.equal(p.role("legacy-method").hidden,true);
+  assert.equal(p.role("calibrate").hidden,false);
+  assert.equal(p.role("calibrate").disabled,false);
+  assert.equal(p.role("capture").disabled,false);
+  p.role("edit-point-p1").click();
+  assert.equal(p.role("savePoint").disabled,false);
+  assert.equal(p.role("delete-point-p1").disabled,false);
+  p.role("pixel-x").type("520");await p.role("savePoint").click();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["calibration/point-edit",{objective:"5x",id:"p1",pixel:[520,400]}]);
+  await p.role("delete-point-p2").click();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["calibration/point-delete",{objective:"5x",id:"p2"}]);
+});
+
+test("paired profiles preserve their conversion and read-only point identities while metadata remains editable", async () => {
+  const points = Array.from({length:6},(_,i)=>({...sample("p"+i,"f"+i),pair_id:"pair-"+(Math.floor(i/2)+1),slot:i%2?"b":"a"}));
+  const fit = {ready:true,severity:"warning",error_code:"high_pair_residual",error_type:"Calibration variation",conversions_rotations_per_px:{x:.001,y:-.002},matrix_rotations_per_px:[[.001,0],[0,-.002]],pair_results:[{id:"pair-2",residual_px:4.2}]};
+  const draft = {id:"saved-paired",schema_version:3,method:"paired_axis_average",name:"Earlier pairs"};
+  const profiles = [{...draft,objective:"5x",complete:true}];
+  const p = setup(state({calibration:{xy:calibration("xy",{draft,profiles,loaded_revision:3,progress:{"5x":{points,fit}}}),offset:calibration("offset")}}));
+  p.role("tab-xy").click();
+  assert.equal(p.role("legacy-method").hidden,false);assert.match(p.role("legacy-method").textContent,/read-only/);
+  assert.equal(p.role("calibrate").hidden,true);assert.equal(p.role("calibrate").disabled,true);assert.equal(p.role("capture").disabled,true);
+  assert.match(p.role("result-details").textContent,/Mean conversion/);assert.match(p.role("pair-2").textContent,/4\.2000/);
+  assert.match(p.role("fit").textContent,/Usable with warning/);
+  p.role("view-point-p2").click();assert.equal(p.role("pixel-x").disabled,true);assert.equal(p.role("savePoint").disabled,true);assert.equal(p.role("record").disabled,true);
+  assert.equal(p.role("edit-point-p2"),undefined);assert.equal(p.role("delete-point-p2"),undefined);assert.equal(p.role("pair-2-b"),undefined);
+  await p.role("calibrate").click();await p.role("capture").click();await p.role("record").click();await p.role("savePoint").click();assert.equal(p.calls.length,0);
+  p.role("name").type("Preserved paired mapping");await p.role("save").click();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/save",{kind:"xy",objective:"5x",name:"Preserved paired mapping",as_new:false,expected_revision:3}]);
+  p.role("tab-acquisition").click();assert.equal(p.role("select-5x").children.find(node=>node.value==="saved-paired").disabled,false);
+  await p.role("select-5x").change("saved-paired");assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/select",{kind:"xy",objective:"5x",id:"saved-paired"}]);
+  p.role("tab-xy").click();await p.role("new-four-point").click();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/new",{kind:"xy",objective:"5x",name:"XY Calibration 5x 2026-12-01"}]);
+  assert.deepEqual(points.map(point=>[point.pair_id,point.slot]),[["pair-1","a"],["pair-1","b"],["pair-2","a"],["pair-2","b"],["pair-3","a"],["pair-3","b"]]);
+});
+
+test("undefined affine mappings remain saveable drafts and cannot be selected", () => {
+  const fit={ready:false,severity:"error",error_code:"unstable_mapping",error_type:"Unstable pixel-to-stage conversion",mitigation:"Spread the measured positions in X and Y.",message:"The measured positions do not define a stable mapping."};
+  const draft = calibration("xy",{profiles:[{id:"incomplete",objective:"5x",complete:false}],progress:{"5x":{points:Array.from({length:4},(_,i)=>sample("p"+i,"f"+i)),fit}}});
+  const p=setup(state({calibration:{xy:draft,offset:calibration("offset")}}));p.role("tab-xy").click();
+  assert.match(p.role("fit").textContent,/Calibration needs correction/);assert.match(p.role("result-details").textContent,/unstable_mapping/);assert.equal(p.role("save").disabled,false);
+  p.role("tab-acquisition").click();assert.equal(p.role("select-5x").children.find(node=>node.value==="incomplete").disabled,true);
 });

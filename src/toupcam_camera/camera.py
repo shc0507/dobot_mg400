@@ -324,7 +324,7 @@ class MicroscopeCamera:
         self,
         camera_index=None,
         resolution=(2592, 1944),
-        stabilization=True,
+        stabilization=False,
         smoothing=0.9,
         *,
         camera_serial=None,

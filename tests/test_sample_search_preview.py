@@ -70,3 +70,29 @@ def test_manager_refuses_calibration_capture_from_unready_motion_stage(tmp_path,
     assert not list(tmp_path.rglob("*.png"))
     assert stage.moves == []
     manager.close()
+
+
+def test_preview_stop_forwards_to_shared_stage_and_keeps_sender(tmp_path):
+    calls = []
+
+    def stop(page):
+        calls.append(page)
+        return {"device": "stage", "outcome": "pending"}
+
+    preview = PreviewAcquisition(tmp_path, stage_stopper=stop)
+    assert preview.stop_owned("page")[0]["outcome"] == "pending"
+    assert preview.stop()[0]["outcome"] == "pending"
+    assert calls == ["page", None]
+    assert preview.epoch == 2
+
+
+def test_shared_preview_uses_stage_owner_and_refuses_invented_motion(tmp_path):
+    stage = Adapter()
+    preview = PreviewAcquisition(
+        tmp_path, stage_reader=stage.stage, stage_owner=lambda page: page == "owner"
+    )
+    assert preview.owns("owner") is True
+    assert preview.owns("observer") is False
+    with pytest.raises(ValueError, match="Motion controls"):
+        preview.move("owner", {"x": 12}, lambda: None)
+    assert stage.moves == []

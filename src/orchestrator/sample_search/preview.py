@@ -9,9 +9,11 @@ from .acquisition import LENS_IDS, coordinates
 
 
 class PreviewAcquisition:
-    def __init__(self, root, stage_reader=None):
+    def __init__(self, root, stage_reader=None, stage_stopper=None, stage_owner=None):
         self.root = root
         self.stage_reader = stage_reader
+        self.stage_stopper = stage_stopper
+        self.stage_owner = stage_owner
         self.origin = None
         self.objective = "5x"
         self.frame = 0
@@ -21,7 +23,7 @@ class PreviewAcquisition:
         self.session = uuid4().hex
 
     def owns(self, page):
-        return True
+        return self.stage_owner(page) if self.stage_owner is not None else True
 
     def stage(self):
         if self.stage_reader is not None:
@@ -66,6 +68,8 @@ class PreviewAcquisition:
 
     def move(self, page, target, check):
         check()
+        if self.stage_reader is not None:
+            raise ValueError("Move the shared preview stage through the Motion controls.")
         self.position.update(target)
         self.focus_verified = False
 
@@ -160,9 +164,21 @@ class PreviewAcquisition:
     def stop(self):
         self.epoch += 1
         self.focus_verified = False
+        if self.stage_stopper is not None:
+            return [
+                self.stage_stopper(None),
+                {"device": "microscope", "outcome": "confirmed", "demo": True},
+            ]
         return [
             {"device": d, "outcome": "confirmed", "demo": True} for d in ("stage", "microscope")
         ]
 
     def stop_owned(self, page):
+        if self.stage_stopper is not None:
+            self.epoch += 1
+            self.focus_verified = False
+            return [
+                self.stage_stopper(page),
+                {"device": "microscope", "outcome": "confirmed", "demo": True},
+            ]
         return self.stop()

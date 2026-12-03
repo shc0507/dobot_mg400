@@ -229,10 +229,11 @@ The other devices that the page holds keep the 3-second heartbeat timeout. **Rel
 | `start_recording` | Supply a new `recording_id` containing exactly 32 lowercase hexadecimal characters. Optional fields are `run_name`, `mode`, `capture_interval_seconds`, and `output_fps`. |
 | `stop_recording` | Supply the active `recording_id` owned by the same client. Completion includes capture shutdown, summary compilation, and the archive copy when `MG400_FURNACE_ARCHIVE_DIR` is set. |
 | `record_with_sequence` | Use `enabled: true`, a new `recording_id`, and optional recording fields to arm once. Use `enabled: false` with that ID to cancel. |
-| `set_stabilization` | Supply the boolean `enabled` to change camera stabilization. Stabilization is on when the service starts. |
+| `set_stabilization` | Supply the boolean `enabled` to change camera stabilization. Stabilization is off when the service starts. |
 
 The console offers **Start recording** and **Stop recording**. **Record next furnace sequence** arms sequence recording, and **Cancel sequence recording** cancels it.
-**Turn stabilization on** and **Turn stabilization off** change camera stabilization.
+The **Image stabilization** toggle in **Furnace > Operate** shows the current state and changes camera stabilization. Take microscope control to use it.
+Keep stabilization off while moving the stage. When enabled, it shifts preview and recording images and fills exposed edges with mirrored pixels. Sample Search raw frames bypass stabilization.
 The card sends **Run name**, **Mode**, **Interval s** and **Output fps** as `run_name`, `mode`, `capture_interval_seconds` and `output_fps`. In **Live** mode it sends no interval.
 An optional run name contains at most 80 printable characters. It does not select a file path.
 The `time_lapse` defaults are a 30-second capture interval and 1 output frame per second.

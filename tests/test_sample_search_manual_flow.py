@@ -11,8 +11,8 @@ from orchestrator.sample_search.calibration_profiles import new_calibration
 from orchestrator.sample_search.manager import SampleSearchManager
 from orchestrator.sample_search.profiles import RegistrationProfileStore
 
-MATRIX = np.array([[-100.0, 20.0], [30.0, 200.0]])
-POSES = [(1.0, 2.0), (1.1, 2.0), (1.02, 2.1), (0.9, 1.97)]
+MATRIX = np.array([[-100.0, 30.0], [20.0, 200.0]])
+POSES = [(1.0, 2.0), (1.1, 2.1), (1.2, 2.0), (1.3, 2.1), (0.9, 1.9), (1.05, 2.05)]
 
 
 @pytest.fixture
@@ -36,26 +36,46 @@ def record(manager, adapter, x, y):
     return manager.mutate(
         "page",
         "calibration/point",
-        {"observation_id": state["observation"]["id"], "pixel": pixel_at(x, y)},
+        {
+            "observation_id": state["observation"]["id"],
+            "pixel": pixel_at(x, y),
+        },
     )
 
 
-def four_points(manager, adapter):
+def six_points(manager, adapter):
     state = None
     for x, y in POSES:
         state = record(manager, adapter, x, y)
-    return state
+    assert state["calibration"]["xy"]["progress"]["5x"]["fit"] is None
+    return manager.mutate("page", "calibration/fit", {"objective": "5x"})
 
 
-def test_manual_moves_between_captures_give_full_cross_axis_mapping(manual):
+def test_four_manual_positions_calibrate_full_affine_mapping(manual):
     manager, adapter = manual
-    state = four_points(manager, adapter)
+    for index, pose in enumerate(POSES[:4], start=1):
+        state = record(manager, adapter, *pose)
+        progress = state["calibration"]["xy"]["progress"]["5x"]
+        assert progress["fit"] is None
+        if index >= 3:
+            state = manager.mutate("page", "calibration/fit", {"objective": "5x"})
+            assert state["calibration"]["xy"]["progress"]["5x"]["ready"] is (index == 4)
+    progress = state["calibration"]["xy"]["progress"]["5x"]
+    assert progress["required_points"] == 4
+    assert progress["method"] == "affine_least_squares"
+    assert np.allclose(progress["fit"]["matrix_px_per_rotation"], MATRIX)
+    assert not adapter.commands
+
+
+def test_manual_moves_between_captures_fit_all_affine_observations(manual):
+    manager, adapter = manual
+    state = six_points(manager, adapter)
     progress = state["calibration"]["xy"]["progress"]["5x"]
     assert progress["ready"]
-    assert progress["fit"]["sample_count"] == 4
+    assert progress["fit"]["sample_count"] == 6
     assert np.allclose(progress["fit"]["matrix_px_per_rotation"], MATRIX)
     assert np.allclose(progress["fit"]["matrix_rotations_per_px"], np.linalg.inv(MATRIX))
-    assert len({point["observation_id"] for point in progress["points"]}) == 4
+    assert len({point["observation_id"] for point in progress["points"]}) == 6
     assert [point["position_rotations"]["x"] for point in progress["points"]] == [
         p[0] for p in POSES
     ]
@@ -64,7 +84,7 @@ def test_manual_moves_between_captures_give_full_cross_axis_mapping(manual):
 
 def test_edit_delete_add_and_save_copy_keep_deliberate_profile_identity(manual):
     manager, adapter = manual
-    four_points(manager, adapter)
+    six_points(manager, adapter)
     saved = manager.mutate("page", "profile/save", {"kind": "xy", "name": "Manual XY"})
     profile = saved["calibration"]["xy"]["draft"]
     identifier, first_revision = profile["id"], profile["revision"]
@@ -82,9 +102,12 @@ def test_edit_delete_add_and_save_copy_keep_deliberate_profile_identity(manual):
     deleted = manager.mutate(
         "page", "calibration/point-delete", {"objective": "5x", "id": target["id"]}
     )
-    assert deleted["calibration"]["xy"]["progress"]["5x"]["fit"]["sample_count"] == 3
+    assert len(deleted["calibration"]["xy"]["progress"]["5x"]["points"]) == 5
+    assert deleted["calibration"]["xy"]["progress"]["5x"]["fit"] is None
     assert not deleted["calibration"]["xy"]["progress"]["5x"]["ready"]
     restored = record(manager, adapter, *POSES[-1])
+    assert not restored["calibration"]["xy"]["progress"]["5x"]["ready"]
+    restored = manager.mutate("page", "calibration/fit", {"objective": "5x"})
     assert restored["calibration"]["xy"]["progress"]["5x"]["ready"]
     assert restored["calibration"]["xy"]["progress"]["5x"]["points"][-1]["id"] != target["id"]
     copied = manager.mutate("page", "profile/save", {"kind": "xy", "as_new": True})
@@ -94,7 +117,7 @@ def test_edit_delete_add_and_save_copy_keep_deliberate_profile_identity(manual):
 
 def test_selecting_profiles_preserves_both_unsaved_drafts(manual):
     manager, adapter = manual
-    four_points(manager, adapter)
+    six_points(manager, adapter)
     manager.mutate("page", "profile/new", {"kind": "offset", "name": "Unsaved offsets"})
     state = run(manager, "capture", {"kind": "offset"})
     manager.mutate(
@@ -106,7 +129,9 @@ def test_selecting_profiles_preserves_both_unsaved_drafts(manual):
     }
     pending = copy.deepcopy(before["calibration"]["offset"]["pending_center"])
     for kind in ("xy", "offset"):
-        profile = manager.stores[kind].save(new_calibration(kind, "Selected saved profile"))
+        profile = manager.stores[kind].save(
+            drafts[kind] if kind == "xy" else new_calibration(kind, "Selected saved profile")
+        )
         selected = manager.mutate("page", "profile/select", {"kind": kind, "id": profile["id"]})
         assert selected["calibration"][kind]["selected_id"] == profile["id"]
         for section in ("xy", "offset"):
@@ -183,7 +208,7 @@ def test_native_insert_noise_tolerance_and_large_change_refusal(manual):
 
 def test_draft_save_and_edit_need_no_device_control(manual):
     manager, adapter = manual
-    four_points(manager, adapter)
+    six_points(manager, adapter)
     adapter.control = False
     state = manager.mutate("page", "profile/save", {"kind": "xy"})
     point = state["calibration"]["xy"]["draft"]["lenses"]["5x"]["points"][0]
@@ -192,6 +217,8 @@ def test_draft_save_and_edit_need_no_device_control(manual):
         "calibration/point-edit",
         {"objective": "5x", "id": point["id"], "pixel": point["pixel"]},
     )
-    assert changed["calibration"]["xy"]["progress"]["5x"]["ready"]
+    assert not changed["calibration"]["xy"]["progress"]["5x"]["ready"]
+    fitted = manager.mutate("page", "calibration/fit", {"objective": "5x"})
+    assert fitted["calibration"]["xy"]["progress"]["5x"]["ready"]
     with pytest.raises(ValueError, match="control"):
         run(manager, "capture", {"kind": "xy"})

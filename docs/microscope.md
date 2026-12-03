@@ -229,10 +229,11 @@ go2rtc 通过 HTTP 读取 `/api/camera/microscope/full.mjpeg`，供两个控制�
 | `start_recording` | 提供新的 `recording_id`，恰好包含 32 个小写十六进制字符。可选字段为 `run_name`、`mode`、`capture_interval_seconds` 和 `output_fps`。 |
 | `stop_recording` | 提供同一客户端正在录制的 `recording_id`。完成条件包括采集关闭、摘要视频编译，以及设置 `MG400_FURNACE_ARCHIVE_DIR` 时的归档复制。 |
 | `record_with_sequence` | 用 `enabled: true`、新的 `recording_id` 和可选录像字段预备单次录制。用 `enabled: false` 和该 ID 取消。 |
-| `set_stabilization` | 用布尔值 `enabled` 改变相机防抖状态。服务启动时防抖为开启。 |
+| `set_stabilization` | 用布尔值 `enabled` 改变相机防抖状态。服务启动时防抖为关闭。 |
 
 控制台提供 **Start recording** 和 **Stop recording**。**Record next furnace sequence** 预备序列录制，**Cancel sequence recording** 取消预备。
-**Turn stabilization on** 和 **Turn stabilization off** 切换相机防抖。
+**Furnace > Operate** 中的 **Image stabilization** 开关显示当前状态，并切换相机防抖。先取得显微镜控制权，再使用开关。
+移动位移台时，保持防抖关闭。开启后，防抖会平移预览和录像画面，并用镜像像素填充露出的边缘。Sample Search 原始帧不经过防抖。
 卡片把 **Run name**、**Mode**、**Interval s** 和 **Output fps** 作为 `run_name`、`mode`、`capture_interval_seconds` 和 `output_fps` 发送。**Live** 模式不发送间隔。
 可选运行名称最多包含 80 个可打印字符，不能用来选择文件路径。
 `time_lapse` 默认每隔 30 秒采集一帧，输出帧率为每秒 1 帧。

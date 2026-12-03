@@ -1,0 +1,212 @@
+"""Background status monitoring through simulated serial transport only."""
+
+import os
+import threading
+import time
+from contextlib import contextmanager
+
+import pytest
+from test_microscope_service import demo_rig as _demo_rig
+from test_microscope_service import dispatch, service_post
+
+from microscope.side_capture import SideCaptureCancelled
+
+demo_rig = _demo_rig
+
+
+def until(predicate, *, timeout=3):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "Microscope monitor did not publish expected state"
+        time.sleep(0.002)
+
+
+@contextmanager
+def monitor(service):
+    thread = threading.Thread(target=service._poll, daemon=True)
+    service._poller = thread
+    thread.start()
+    try:
+        yield
+    finally:
+        service._quit.set()
+        thread.join(2)
+        assert not thread.is_alive()
+
+
+def delay_first_status(rig, monkeypatch):
+    """Hold a complete firmware reply until the test revokes the pending read."""
+    pending = threading.Event()
+    rows = []
+    write = rig.port.write
+
+    def delayed_write(payload):
+        if payload.decode("ascii").strip() == "STATUS" and not pending.is_set():
+            with rig.port.lock:
+                rig.port.commands.append("STATUS")
+                rows.extend(rig.port.sim.command("STATUS"))
+            pending.set()
+            return len(payload)
+        return write(payload)
+
+    monkeypatch.setattr(rig.port, "write", delayed_write)
+    return pending, rows
+
+
+def test_revoked_monitor_status_recovers_and_raw_capture_starts_without_motion(
+    demo_rig, monkeypatch, tmp_path
+):
+    rig = demo_rig()
+    service = rig.service
+    before = service._status
+    command_start = len(rig.port.commands)
+    pending, rows = delay_first_status(rig, monkeypatch)
+    if os.name == "nt":
+        # File ownership and mode checks run in the Linux raw snapshot tests.
+        def writer(path, mode):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return open(path, mode)
+
+        monkeypatch.setattr("microscope.raw_snapshot.private_open", writer)
+
+    with monitor(service):
+        assert pending.wait(1)
+        assert service.stop("offline-stop", 1) == "confirmed"
+        rig.port.emit(rows)
+        until(lambda: service._status is not before or service._fault is not None)
+        assert service._fault is None
+        assert service._motor.fault is None
+        assert service._status.reference_epoch == service._motor.reference_epoch
+        assert not service.snapshot()["locked"]
+        assert service_post(rig, "heartbeat").status_code == 200
+        state = dispatch(rig, "snapshot", raw=True, path="monitor-recovery.png")
+        assert state["last_command"]["result"] == "ok", state
+        assert (tmp_path / "runs/monitor-recovery.png").is_file()
+        assert not state["focus_zero_known"]
+        assert not rig.port.sim.focus.enabled and not rig.port.sim.objective.enabled
+        assert set(rig.port.commands[command_start:]) <= {
+            "STATUS",
+            "STOP ALL",
+            "OBJ DISABLE",
+            "FOCUS DISABLE",
+        }
+
+
+def test_revoked_monitor_status_with_missing_tail_still_locks(demo_rig, monkeypatch):
+    rig = demo_rig()
+    service = rig.service
+    pending, rows = delay_first_status(rig, monkeypatch)
+    read_status = service._motor.read_status
+    monkeypatch.setattr(service._motor, "read_status", lambda: read_status(timeout=0.25))
+    with monitor(service):
+        assert pending.wait(1)
+        assert service.stop("offline-stop", 1) == "confirmed"
+        rig.port.emit(rows[:-1])
+        until(lambda: service._fault is not None)
+        assert service._fault == {
+            "code": "monitor",
+            "message": "Microscope status is incomplete",
+        }
+        assert service._motor.fault == "Microscope status is incomplete"
+        assert service._stop_done.wait(1)
+        assert service.snapshot()["locked"]
+        assert service_post(rig, "heartbeat").status_code == 200
+        assert service_post(rig, "command", {"action": "snapshot", "raw": True}).status_code == 409
+
+
+def test_firmware_reset_during_monitor_read_still_locks(demo_rig, monkeypatch):
+    rig = demo_rig()
+    service = rig.service
+    pending, _ = delay_first_status(rig, monkeypatch)
+    with monitor(service):
+        assert pending.wait(1)
+        rig.port.emit(rig.port.sim.reset())
+        until(lambda: service._fault is not None)
+        assert service._fault == {
+            "code": "motor",
+            "message": "Microscope firmware reset; reconnect required",
+        }
+        assert service._stop_done.wait(1)
+        assert service.snapshot()["locked"]
+        assert not rig.port.sim.focus.enabled and not rig.port.sim.objective.enabled
+
+
+def test_stop_between_idle_check_and_status_admission_does_not_lock(demo_rig, monkeypatch):
+    rig = demo_rig()
+    service = rig.service
+    before = service._status
+    entered, resume, cancelled, stopping = (threading.Event() for _ in range(4))
+    read_status, write = service._motor.read_status, rig.port.write
+    stop_reply = []
+
+    def delayed_read():
+        if not entered.is_set():
+            entered.set()
+            assert resume.wait(1)
+        try:
+            return read_status()
+        except SideCaptureCancelled:
+            cancelled.set()
+            raise
+
+    def delayed_stop(payload):
+        if payload.decode("ascii").strip() == "STOP ALL" and not stopping.is_set():
+            with rig.port.lock:
+                rig.port.commands.append("STOP ALL")
+                stop_reply.extend(rig.port.sim.command("STOP ALL"))
+            stopping.set()
+            return len(payload)
+        return write(payload)
+
+    monkeypatch.setattr(service._motor, "read_status", delayed_read)
+    monkeypatch.setattr(rig.port, "write", delayed_stop)
+    with monitor(service):
+        assert entered.wait(1)
+        try:
+            assert service.stop("offline-stop", 0) == "pending"
+            assert stopping.wait(1)
+            resume.set()
+            assert cancelled.wait(1)
+            assert service._fault is None and service._motor.fault is None
+        finally:
+            resume.set()
+            rig.port.emit(stop_reply)
+        assert service._stop_done.wait(1)
+        until(lambda: service._status is not before or service._fault is not None)
+        assert service._fault is None
+        assert service._motor.fault is None
+        assert service._status.reference_epoch == service._motor.reference_epoch
+
+
+@pytest.mark.parametrize("gate", ["_stopping", "_cleaning"])
+@pytest.mark.parametrize("failure", [None, "fault", "disconnected", "handshake"])
+def test_status_stop_admission_preserves_failures_and_normal_command_gate(
+    demo_rig, monkeypatch, gate, failure
+):
+    rig = demo_rig()
+    motor = rig.service._motor
+    with monkeypatch.context() as patch:
+        patch.setattr(motor, gate, 1)
+        if failure == "fault":
+            patch.setattr(motor, "_fault", "Microscope transport failed")
+            message = "transport failed"
+        elif failure == "disconnected":
+            patch.setattr(motor.ser, "is_open", False)
+            message = "not connected"
+        elif failure == "handshake":
+            patch.setattr(motor, "_validated", False)
+            message = "handshake"
+        else:
+            message = "stop is pending"
+        before = list(rig.port.commands)
+        if failure is None:
+            with pytest.raises(SideCaptureCancelled, match="revoked by Stop"):
+                motor.read_status()
+        else:
+            with pytest.raises(RuntimeError, match=message) as error:
+                motor.read_status()
+            assert not isinstance(error.value, SideCaptureCancelled)
+        with pytest.raises(RuntimeError, match=message) as error:
+            motor.focus_enable()
+        assert not isinstance(error.value, SideCaptureCancelled)
+        assert rig.port.commands == before

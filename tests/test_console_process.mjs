@@ -79,7 +79,7 @@ function statusBody(overrides = {}) {
   };
 }
 
-async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null } = {}) {
+async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null, relayOverride = null } = {}) {
   delete require.cache[path];
   const logic = require(path);
   const calls = [];
@@ -104,7 +104,7 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
     owns: device => owns.includes(device),
     take: async device => { calls.push(["take", device]); },
     release: async device => { calls.push(["release", device]); },
-    relay: async (device, action, params) => { calls.push(["relay", device, action, params]); return { outcome: "accepted" }; },
+    relay: async (device, action, params) => { calls.push(["relay", device, action, params]); return relayOverride ? relayOverride(device, action, params) : { outcome: "accepted" }; },
     stop: async device => { calls.push(["stop", device]); return { device, outcome: "confirmed" }; },
     safetyStop: async action => { calls.push(["safety", action]); return { operation_id: "op-" + action }; },
     describe: async device => (device === "furnace" ? FURNACE_DESCRIBE : SCOPE_DESCRIBE),
@@ -426,6 +426,72 @@ test("microscope objective, jog, autofocus and recording go through the relay", 
     ["autofocus", { mode: "local" }],
     ["start_recording", { recording_id: "ab".repeat(16), mode: "time_lapse", output_fps: 1, capture_interval_seconds: 30 }],
   ]);
+});
+
+test("stabilization is a visible switch beside the preview and follows reported state", async () => {
+  const status = statusBody();
+  const { root, calls, logic } = await load({ status });
+  const toggle = role(root, "stabilization");
+  assert(walk(role(root, "scope-operate")).includes(toggle));
+  assert(!walk(root).filter(node => node.tagName === "DETAILS").some(node => walk(node).includes(toggle)));
+  assert.equal(toggle.getAttribute("role"), "switch");
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  assert.equal(role(root, "stabilization-state").textContent, "Off");
+  assert.equal(toggle.getAttribute("aria-label"), "Image stabilization");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay").at(-1), ["relay", "microscope", "set_stabilization", { enabled: true }]);
+  assert.equal(toggle.getAttribute("aria-checked"), "false", "an accepted request is not confirmed camera state");
+  status.microscope.stabilization = true;
+  await logic._internal.poll();
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
+  assert.equal(role(root, "stabilization-state").textContent, "On");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay").at(-1), ["relay", "microscope", "set_stabilization", { enabled: false }]);
+});
+
+test("unknown stabilization has no claimed switch value and sends no command", async () => {
+  const status = statusBody();
+  delete status.microscope.stabilization;
+  const { root, calls } = await load({ status });
+  const toggle = role(root, "stabilization");
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute("role"), "button");
+  assert.equal(toggle.getAttribute("aria-checked"), null);
+  assert.equal(role(root, "stabilization-state").textContent, "Unavailable");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), []);
+});
+
+test("stabilization keeps ownership and idle guards", async () => {
+  for (const setup of [{ owns: [] }, { connected: false }, { busy: true }, { locked: true }]) {
+    const status = statusBody();
+    Object.assign(status.microscope, setup);
+    const { root, calls } = await load({ status, ...(setup.owns ? { owns: setup.owns } : {}) });
+    assert.equal(role(root, "stabilization").disabled, true);
+    role(root, "stabilization").click();
+    await flush();
+    assert.deepEqual(calls.filter(call => call[0] === "relay"), []);
+    assert.equal(role(root, "stop-microscope").disabled, false);
+  }
+});
+
+test("pending stabilization change cannot be sent twice or change the reported value", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { root, calls } = await load({ relayOverride: () => pending });
+  const toggle = role(root, "stabilization");
+  toggle.click();
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute("aria-busy"), "true");
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  toggle.click();
+  assert.equal(calls.filter(call => call[0] === "relay").length, 1);
+  finish({ outcome: "accepted" });
+  await flush();
+  assert.equal(toggle.getAttribute("aria-busy"), "false");
 });
 
 test("direct lens selection allows any order without verified autofocus", async () => {

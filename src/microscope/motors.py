@@ -281,7 +281,7 @@ class MotorController:
                 self._fail("Microscope serial write outcome is unknown")
                 raise
 
-    def _allowed(self, *, pending=False, handshake=False):
+    def _allowed(self, *, pending=False, handshake=False, status=False):
         if not self.connected:
             raise RuntimeError("Arduino is not connected")
         if self._fault:
@@ -289,6 +289,8 @@ class MotorController:
         if not self._validated and not handshake:
             raise RuntimeError("Microscope firmware handshake is not complete")
         if self._stopping or self._cleaning:
+            if status:
+                raise SideCaptureCancelled("Microscope status was revoked by Stop")
             raise RuntimeError("Microscope stop is pending")
         if self._pending_focus is not None and not pending:
             raise RuntimeError("A focus move is still pending")
@@ -304,7 +306,7 @@ class MotorController:
         # Snapshot authority before a command can queue behind another transaction.
         # A stop or reconnect must revoke queued work as well as an active wait.
         with self.response_condition:
-            self._allowed(pending=True, handshake=handshake)
+            self._allowed(pending=True, handshake=handshake, status=command == "STATUS")
             return self._generation_token(command)
 
     def _wait_reply(
@@ -756,7 +758,7 @@ class MotorController:
                     or (cancel_event is not None and cancel_event.is_set())
                 ):
                     raise SideCaptureCancelled("Queued microscope status was revoked")
-                self._allowed(pending=True)
+                self._allowed(pending=True, status=True)
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Microscope status deadline expired before dispatch")
                 sequence = self.response_sequence

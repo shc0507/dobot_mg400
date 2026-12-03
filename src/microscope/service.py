@@ -1535,6 +1535,10 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                     with self._lock:
                         self._status = status
                         self._seq += 1
+            except SideCaptureCancelled:
+                # Stop or a reference change can revoke an idle status read.
+                # The driver drains that response; the next poll reads fresh state.
+                continue
             except Exception as error:
                 if self._latch_fault("monitor", str(error)):
                     self.stop("motor-monitor", 0, keep_recording=True)

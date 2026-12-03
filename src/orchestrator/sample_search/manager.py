@@ -10,12 +10,16 @@ from orchestrator.transfer_profiles import _text
 from .acquisition import LENS_IDS, point, stage_binding, stationary
 from .calibration_profiles import (
     CalibrationProfileStore,
+    calculate_profile,
     calibration_compatibility,
+    calibration_complete,
     import_legacy,
     new_calibration,
+    separate_objective,
     set_offset_pairs,
     set_points,
 )
+from .paired_calibration import paired_progress
 from .registration import LENSES
 from .stage_checks import reached
 from .wizard import centered, microscope_identity, objective, same_pose, validate_targets
@@ -34,8 +38,8 @@ def kind_of(data):
     return kind
 
 
-def section(kind, draft=None, saved=False):
-    draft = draft or new_calibration(kind)
+def section(kind, draft=None, saved=False, objective="5x"):
+    draft = draft or new_calibration(kind, objective=objective)
     return {
         "draft": draft,
         "loaded_revision": draft["revision"] if saved else None,
@@ -49,6 +53,14 @@ def bindings_for(observation):
         **copy.deepcopy(observation["bindings"]),
         "insert_rotations": observation["position_rotations"]["insert"],
     }
+
+
+def require_editable_xy(profile):
+    if profile["schema_version"] == 3:
+        raise ValueError(
+            "This paired XY mapping is read only. "
+            "Select New 4-point calibration to collect points or calculate a new mapping."
+        )
 
 
 class SampleSearchManager:
@@ -75,8 +87,10 @@ class SampleSearchManager:
                 raise ValueError(
                     "Too many calibration pages are open. Restart the Console session."
                 )
+            xy_drafts = {lens: section("xy", objective=lens) for lens in LENSES}
             self.pages[page] = {
-                "calibration": {kind: section(kind) for kind in KINDS},
+                "xy_drafts": xy_drafts,
+                "calibration": {"xy": xy_drafts["5x"], "offset": section("offset")},
                 "observation": None,
                 "captures": {},
                 "operation": {"status": "idle", "message": "Ready."},
@@ -121,11 +135,13 @@ class SampleSearchManager:
                 "Keep Insert fixed during calibration."
             )
 
-    def _compatibility(self, profile, observation, stage, microscope):
+    def _compatibility(self, profile, observation, stage, microscope, lens=None):
         if profile is None:
             return {"compatible": False, "mismatches": ["no_profile_selected"]}
         if observation is None:
             return {"compatible": False, "mismatches": ["fresh_capture_required"]}
+        if lens and observation.get("objective") != lens:
+            return {"compatible": False, "mismatches": ["capture_required_for_objective"]}
         bindings = bindings_for(observation)
         turret = microscope.get("turret_profile") or {}
         bindings.update(
@@ -138,7 +154,11 @@ class SampleSearchManager:
             insert_rotations=coordinates(stage).get("insert"),
         )
         try:
-            return calibration_compatibility(profile, bindings)
+            result = calibration_compatibility(profile, bindings)
+            if not calibration_complete(profile, lens):
+                result["compatible"] = False
+                result["mismatches"].append("calibration_incomplete")
+            return result
         except ValueError as error:
             return {"compatible": False, "mismatches": [str(error)]}
 
@@ -157,7 +177,12 @@ class SampleSearchManager:
             )
         owned, legacy = self.adapter.owns(page), self.store.list()
         saved = {
-            kind: {"profiles": store.list(), "selected": store.selected()}
+            kind: {
+                "profiles": store.list(),
+                "selected": {lens: store.selected(lens) for lens in LENSES}
+                if kind == "xy"
+                else store.selected(),
+            }
             for kind, store in self.stores.items()
         }
         with self.lock:
@@ -171,10 +196,17 @@ class SampleSearchManager:
                     fit = record.get("fit")
                     progress[lens] = {
                         "points": record.get("points", []),
+                        "pairs": paired_progress(record.get("points", []))
+                        if kind == "xy" and value["draft"]["schema_version"] == 3
+                        else record.get("pairs", []),
+                        "method": value["draft"].get(
+                            "method",
+                            "affine_least_squares" if kind == "xy" else "objective_offsets",
+                        ),
+                        "required_points": 6 if value["draft"]["schema_version"] == 3 else 4,
                         "fit": fit,
                         "ready": bool(fit and fit.get("ready")),
                         "offset_count": len(record.get("pairs", [])),
-                        "pairs": record.get("pairs", []),
                         **{
                             key: (fit or {}).get(key)
                             for key in (
@@ -187,7 +219,8 @@ class SampleSearchManager:
                 center = copy.deepcopy(value["center"])
                 if center:
                     center["used"] = sorted(center["used"])
-                selected = stored["selected"]
+                lens = value["draft"].get("objective")
+                selected = stored["selected"][lens] if kind == "xy" else stored["selected"]
                 calibration[kind] = {
                     "draft": value["draft"],
                     "profiles": stored["profiles"],
@@ -196,12 +229,27 @@ class SampleSearchManager:
                     "progress": progress,
                     "pending_center": center,
                     "compatibility": self._compatibility(
-                        selected, session["observation"], stage, microscope
+                        selected, session["observation"], stage, microscope, lens
                     ),
                     "draft_compatibility": self._compatibility(
-                        value["draft"], session["observation"], stage, microscope
+                        value["draft"], session["observation"], stage, microscope, lens
                     ),
                 }
+                if kind == "xy":
+                    calibration[kind].update(
+                        objective=lens,
+                        method=value["draft"].get("method", "affine_least_squares"),
+                        selected_ids={
+                            key: profile["id"] if profile else None
+                            for key, profile in stored["selected"].items()
+                        },
+                        compatibility_by_objective={
+                            key: self._compatibility(
+                                profile, session["observation"], stage, microscope, key
+                            )
+                            for key, profile in stored["selected"].items()
+                        },
+                    )
             return copy.deepcopy(
                 {
                     "demo": self.demo,
@@ -214,15 +262,33 @@ class SampleSearchManager:
                     "observation": session["observation"],
                     "calibration": calibration,
                     "legacy_profiles": legacy,
-                    "defaults": {kind: new_calibration(kind)["name"] for kind in KINDS},
+                    "defaults": {
+                        **{kind: new_calibration(kind)["name"] for kind in KINDS},
+                        "xy_by_objective": {
+                            lens: new_calibration("xy", objective=lens)["name"] for lens in LENSES
+                        },
+                    },
                 }
             )
 
     def _profile_action(self, session, action, data):
         kind = kind_of(data)
         store, value = self.stores[kind], session["calibration"][kind]
-        if action == "profile/new":
-            session["calibration"][kind] = section(kind, new_calibration(kind, data.get("name")))
+        lens = data.get("objective", value["draft"].get("objective", "5x"))
+        if kind == "xy" and lens not in LENSES:
+            raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
+        if kind == "xy" and action not in {"profile/select", "profile/delete"}:
+            value = session["xy_drafts"][lens]
+            if session["calibration"]["xy"] is not value:
+                session["observation"] = None
+            session["calibration"]["xy"] = value
+        if action == "profile/objective":
+            if kind != "xy":
+                raise ValueError("Independent objective drafts are for XY calibration.")
+        elif action == "profile/new":
+            session["calibration"][kind] = section(
+                kind, new_calibration(kind, data.get("name"), objective=lens)
+            )
         elif action == "profile/save":
             draft = copy.deepcopy(value["draft"])
             draft["name"] = _text(data.get("name", draft["name"]), "Profile name", 120)
@@ -234,26 +300,37 @@ class SampleSearchManager:
             )
             value["loaded_revision"] = value["draft"]["revision"]
         elif action == "profile/load":
-            session["calibration"][kind] = section(kind, store.load(data.get("id")), saved=True)
+            loaded = store.load(data.get("id"))
+            draft = separate_objective(loaded, lens) if kind == "xy" else loaded
+            session["calibration"][kind] = section(kind, draft, saved=draft["id"] == loaded["id"])
         elif action == "profile/select":
-            store.select(data.get("id"))
+            store.select(data.get("id"), lens)
         elif action == "profile/delete":
             store.delete(data.get("id"))
-            if value["draft"]["id"] == data.get("id"):
+            if kind == "xy":
+                active = value["draft"]["objective"]
+                for key, draft_value in session["xy_drafts"].items():
+                    if draft_value["draft"]["id"] == data.get("id"):
+                        session["xy_drafts"][key] = section(kind, objective=key)
+                session["calibration"][kind] = session["xy_drafts"][active]
+            elif value["draft"]["id"] == data.get("id"):
                 session["calibration"][kind] = section(kind)
         elif action == "profile/upload":
             payload = data.get("profile")
             if not isinstance(payload, str):
                 raise ValueError("Upload calibration JSON text.")
             session["calibration"][kind] = section(
-                kind, store.upload(payload.encode("utf-8")), saved=True
+                kind, store.upload(payload.encode("utf-8"), lens), saved=True
             )
         elif action == "profile/import-legacy":
-            draft = import_legacy(self.store.load(data.get("id")), kind)
+            draft = import_legacy(self.store.load(data.get("id")), kind, lens)
             session["calibration"][kind] = section(kind, store.save(draft, as_new=True), saved=True)
         else:
             raise ValueError("Unknown calibration profile action.")
+        if kind == "xy" and action not in {"profile/select", "profile/delete"}:
+            session["xy_drafts"][lens] = session["calibration"][kind]
         if action in {
+            "profile/objective",
             "profile/new",
             "profile/load",
             "profile/delete",
@@ -290,20 +367,38 @@ class SampleSearchManager:
         return value, observation
 
     def _record_point(self, session, data, stage, microscope):
+        require_editable_xy(session["calibration"]["xy"]["draft"])
+        if "pair_id" in data or "slot" in data:
+            raise ValueError(
+                "Paired captures cannot be added to a 4-point profile. "
+                "Capture again and mark the same chip feature in every image."
+            )
         value, observation = self._observation(session, "xy", data, stage, microscope)
         lens = observation["objective"]
+        if lens != value["draft"]["objective"]:
+            raise ValueError(
+                "The captured objective differs from the XY profile. "
+                "Choose the matching objective profile and capture again."
+            )
         records = value["draft"]["lenses"].get(lens, {}).get("points", [])
         pixel = point(data.get("pixel"), observation)
         record = {
             key: copy.deepcopy(observation[key])
             for key in ("captured_at", "position_rotations", "width", "height")
         }
-        record.update(id=observation["id"], observation_id=observation["id"], pixel=pixel)
+        record.update(
+            id=observation["id"],
+            observation_id=observation["id"],
+            pixel=pixel,
+        )
         value["draft"] = set_points(value["draft"], lens, [*records, record])
 
     def _edit_point(self, session, action, data):
         value = session["calibration"]["xy"]
+        require_editable_xy(value["draft"])
         lens = data.get("objective")
+        if lens != value["draft"]["objective"]:
+            raise ValueError("Choose the objective assigned to this XY profile.")
         records = copy.deepcopy(value["draft"]["lenses"].get(lens, {}).get("points", []))
         record = next((row for row in records if row["id"] == data.get("id")), None)
         if record is None:
@@ -358,6 +453,10 @@ class SampleSearchManager:
                 self._record_point(session, data, stage, microscope)
             elif action in {"calibration/point-edit", "calibration/point-delete"}:
                 self._edit_point(session, action, data)
+            elif action == "calibration/fit":
+                value = session["calibration"]["xy"]
+                require_editable_xy(value["draft"])
+                value["draft"] = calculate_profile(value["draft"], data.get("objective"))
             elif action == "offset/center":
                 self._record_center(session, data, stage, microscope)
             elif action == "offset/pair-delete":
@@ -383,6 +482,16 @@ class SampleSearchManager:
                     "profile/import-legacy": "Previous calibration imported as a new copy.",
                 }.get(action, "Calibration updated. Save changes to keep this draft."),
             }
+            if action == "calibration/fit":
+                fit = session["calibration"]["xy"]["draft"]["lenses"][data["objective"]]["fit"]
+                session["operation"] = {
+                    "status": "completed" if fit["ready"] else "failed",
+                    "message": fit["message"],
+                    "error_code": fit["error_code"],
+                    "error_type": fit["error_type"],
+                    "mitigation": fit["mitigation"],
+                    "severity": fit.get("severity", "success" if fit["ready"] else "error"),
+                }
             with self.fence:
                 self._assert_token(page, token)
                 self.pages[page] = session
@@ -399,10 +508,20 @@ class SampleSearchManager:
             self._assert_token(page, token)
             session = self._session(page)
             self._available(owned)
+            if kind == "xy":
+                require_editable_xy(session["calibration"]["xy"]["draft"])
             stationary(stage)
             identity = microscope_identity(microscope)
             if microscope.get("busy"):
                 raise ValueError("Wait for the microscope operation to finish.")
+            if (
+                kind == "xy"
+                and objective(microscope) != session["calibration"]["xy"]["draft"]["objective"]
+            ):
+                raise ValueError(
+                    "The microscope objective differs from the XY profile. "
+                    "Select the matching lens or change the editing objective before capture."
+                )
             if kind:
                 self._context_check(session["calibration"][kind], stage, microscope)
                 validate_targets(stage, [coordinates(stage)])
@@ -466,6 +585,14 @@ class SampleSearchManager:
             raise ValueError("The camera returned a missing or repeated observation identity.")
         observation = copy.deepcopy(observation)
         observation["capture_kind"] = job["kind"]
+        if (
+            job["kind"] == "xy"
+            and observation.get("objective") != session["calibration"]["xy"]["draft"]["objective"]
+        ):
+            raise ValueError(
+                "The captured objective differs from the XY profile. "
+                "Capture again with the matching objective."
+            )
         if job["kind"]:
             value = session["calibration"][job["kind"]]
             bindings = bindings_for(observation)
@@ -483,7 +610,7 @@ class SampleSearchManager:
                     "insert": observation["position_rotations"]["insert"],
                 }
         session["observation"] = observation
-        session["captures"][identifier] = True
+        session["captures"][identifier] = copy.deepcopy(observation)
         while len(session["captures"]) > MAX_CAPTURES:
             del session["captures"][next(iter(session["captures"]))]
 
@@ -546,6 +673,9 @@ class SampleSearchManager:
                     self.active = None
 
     def cancel(self, page=None):
+        matching = getattr(self, "matching", None)
+        if matching is not None:
+            matching.cancel(page)
         with self.fence:
             if page is None:
                 self.generation += 1
@@ -563,3 +693,6 @@ class SampleSearchManager:
     def close(self):
         self.closed = True
         self.cancel()
+        matching = getattr(self, "matching", None)
+        if matching is not None:
+            matching.close()

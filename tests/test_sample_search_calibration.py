@@ -9,6 +9,7 @@ import pytest
 from orchestrator.sample_search.calibration import fit_points
 from orchestrator.sample_search.calibration_profiles import (
     CalibrationProfileStore,
+    calculate_profile,
     calibration_compatibility,
     calibration_complete,
     import_legacy,
@@ -87,6 +88,17 @@ def test_centered_affine_fit_reversals_rotation_and_all_observations():
     )
 
 
+def test_new_xy_defaults_to_four_point_affine_calibration():
+    draft = new_calibration("xy", bindings=bindings())
+    assert draft["schema_version"] == 2 and "method" not in draft
+    for count in (3, 4):
+        fitted = calculate_profile(set_points(draft, "5x", points()[:count]), "5x")
+        assert fitted["lenses"]["5x"]["fit"]["ready"] is (count == 4)
+        assert np.allclose(
+            fitted["lenses"]["5x"]["fit"]["matrix_px_per_rotation"], [[-100, 20], [30, 200]]
+        )
+
+
 def test_initial_estimate_and_insufficient_geometry_are_not_ready():
     for count in (0, 1, 2):
         fit = fit_points(points()[:count])
@@ -105,7 +117,12 @@ def test_bad_residual_and_singular_image_mapping_remain_explicit():
     bad = points()
     bad[-1]["pixel"][0] += 30
     fit = fit_points(bad)
-    assert not fit["ready"] and fit["sample_count"] == 5 and fit["max_px"] > 2
+    assert (
+        fit["ready"]
+        and fit["severity"] == "warning"
+        and fit["sample_count"] == 5
+        and fit["max_px"] > 2
+    )
     assert "no points were removed" in fit["message"]
     for p in bad:
         p["pixel"] = [p["position_rotations"]["x"] * 10, 200]
@@ -138,10 +155,14 @@ def test_bad_point_data_raises_instead_of_manufacturing_a_fit(change):
 
 def test_separate_profiles_readiness_bindings_and_recalculated_diagnostics():
     xy = new_calibration("xy", bindings=bindings())
-    assert xy["name"].startswith("XY Calibration ")
-    for lens in ("5x", "20x", "50x"):
-        xy = set_points(xy, lens, points())
+    assert xy["name"].startswith("XY Calibration 5x ")
+    xy = set_points(xy, "5x", points())
+    assert not calibration_complete(xy)
+    assert xy["lenses"]["5x"]["fit"] is None
+    xy = calculate_profile(xy, "5x")
     assert calibration_complete(xy)
+    with pytest.raises(ValueError, match="assigned"):
+        set_points(xy, "20x", points())
     corrupt = copy.deepcopy(xy)
     corrupt["lenses"]["5x"]["fit"]["matrix_px_per_rotation"][0][0] = 999
     assert validate_calibration(corrupt) == xy
@@ -172,7 +193,7 @@ def test_profile_store_edit_in_place_conflict_save_as_new_and_upload(tmp_path):
     assert saved["id"] == original["id"] and saved["revision"] != original["revision"]
     changed = set_points(saved, "5x", points())
     assert changed["revision"] == saved["revision"]
-    edited = store.save(changed)
+    edited = store.save(calculate_profile(changed, "5x"))
     assert edited["id"] == saved["id"]
     with pytest.raises(ValueError, match="changed since"):
         store.save(saved)
@@ -227,7 +248,11 @@ def test_failed_atomic_write_preserves_previous_revision(tmp_path, monkeypatch):
 
 def test_clear_selection_preserves_profile(tmp_path):
     store = CalibrationProfileStore(tmp_path, "xy")
-    profile = store.save(new_calibration("xy"))
+    profile = store.save(
+        calculate_profile(
+            set_points(new_calibration("xy", bindings=bindings()), "5x", points()), "5x"
+        )
+    )
     store.select(profile["id"])
     assert store.select(None) is None
     assert store.selected() is None
@@ -266,7 +291,8 @@ def test_legacy_import_preserves_raw_records_and_does_not_invent_absolute_points
     new = import_legacy(old, "xy")
     assert calibration_complete(new)
     assert new["id"] != old["id"]
-    for lens in old["lenses"]:
+    assert set(new["lenses"]) == {"5x"}
+    for lens in new["lenses"]:
         assert new["lenses"][lens]["points"] == []
         assert new["lenses"][lens]["legacy_registration"] == old["lenses"][lens]
         assert new["lenses"][lens]["fit"]["origin_rotations"] is None
@@ -277,4 +303,4 @@ def test_legacy_import_preserves_raw_records_and_does_not_invent_absolute_points
     replaced = set_points(new, "5x", points())
     assert "legacy_registration" not in replaced["lenses"]["5x"]
     emptied = set_points(replaced, "5x", [])
-    assert not emptied["lenses"]["5x"]["fit"]["ready"]
+    assert emptied["lenses"]["5x"]["fit"] is None

@@ -431,7 +431,9 @@ def test_camera_diagnostics_separate_capture_and_stabilization_and_reset_on_reop
 
 def test_frame_packets_are_new_coherent_copies_and_reset_on_reopen():
     sdk = FakeSDK()
-    camera = MicroscopeCamera(0, (2, 2), stabilization=False, capture_factory=sdk.capture)
+    camera = MicroscopeCamera(0, (2, 2), capture_factory=sdk.capture)
+    camera._stabilize = Mock(side_effect=AssertionError("Default frames must not be stabilized"))
+    assert camera.stabilization_enabled is False
     with camera:
         assert camera.get_frame_packet(wait=False) is None
         sdk.handles[-1].emit(3)
@@ -451,6 +453,7 @@ def test_frame_packets_are_new_coherent_copies_and_reset_on_reopen():
         assert camera.get_frame_packet(wait=False) is None
         sdk.handles[-1].emit(6)
         assert camera.get_frame_packet()[0] == 1
+    camera._stabilize.assert_not_called()
 
 
 def test_recording_interval_segments_and_metadata_are_preserved(tmp_path, monkeypatch):

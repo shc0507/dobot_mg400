@@ -60,11 +60,11 @@ AREAS = [
     ("examples/*", ["test_joint_example.py"]),
     (
         "src/orchestrator/sample_search/*",
-        ["test_sample_search*.py", "test_console_sample_search.py"],
+        ["test_sample_search*.py", "test_console_sample_search*.py"],
     ),
     (
-        "src/orchestrator/web/sample_search.py",
-        ["test_sample_search*.py", "test_console_sample_search.py", "test_console_preview.py"],
+        "src/orchestrator/web/sample_search*.py",
+        ["test_sample_search*.py", "test_console_sample_search*.py", "test_console_preview.py"],
     ),
     (
         "src/orchestrator/transfer_profiles.py",

@@ -10,6 +10,7 @@ import numpy as np
 from orchestrator.transfer_profiles import _fields, _identifier, _text, _timestamp
 
 from .calibration import INSERT_TOLERANCE, fit_points, validate_points
+from .paired_calibration import METHOD, fit_pairs, validate_paired_points
 from .profiles import (
     MAX_PROFILE_BYTES,
     REQUIRED_BINDINGS,
@@ -32,14 +33,21 @@ def _kind(kind):
     return kind
 
 
-def new_calibration(kind, name=None, bindings=None):
+def new_calibration(kind, name=None, bindings=None, objective="5x", method="affine_least_squares"):
     kind = _kind(kind)
     today = date.today().isoformat()
-    label = "XY Calibration" if kind == "xy" else "Lens Offsets"
+    if kind == "xy" and objective not in LENSES:
+        raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
+    if method not in (METHOD, "affine_least_squares"):
+        raise ValueError("Unsupported XY calibration method.")
+    version = (3 if method == METHOD else 2) if kind == "xy" else 1
+    label = f"XY Calibration {objective}" if kind == "xy" else "Lens Offsets"
     return validate_calibration(
         {
             "format": FORMAT,
-            "schema_version": 1,
+            "schema_version": version,
+            **({"method": METHOD} if version == 3 else {}),
+            **({"objective": objective} if kind == "xy" else {}),
             "kind": kind,
             "id": str(uuid4()),
             "revision": str(uuid4()),
@@ -56,7 +64,8 @@ def _legacy_fit(record, lens):
     record = _lens(record, lens)
     fit, verified = record["fit"], record["verification"]
     matrix = fit["matrix_px_per_rotation"]
-    ready = fit["condition"] <= 100 and max(fit["max_px"], verified["max_px"]) <= 2
+    ready = fit["condition"] <= 100
+    warning = ready and max(fit["max_px"], verified["max_px"]) > 2
     return {
         "matrix_px_per_rotation": matrix,
         "matrix_rotations_per_px": np.linalg.inv(matrix).tolist(),
@@ -67,7 +76,25 @@ def _legacy_fit(record, lens):
         "condition": fit["condition"],
         "sample_count": len(fit["observations"]),
         "ready": ready,
+        "severity": "warning" if warning else "success" if ready else "error",
         "message": "Imported legacy mapping; absolute landmark observations are unavailable.",
+        "error_code": "residual_too_large"
+        if warning
+        else None
+        if ready
+        else "legacy_mapping_failed",
+        "error_type": "Calibration variation"
+        if warning
+        else None
+        if ready
+        else "Previous mapping failed its quality checks",
+        "mitigation": None
+        if ready and not warning
+        else (
+            "Review the previous calibration. Create a new 4-point profile "
+            "to replace its mapping if needed."
+        ),
+        "residuals_px": [],
     }
 
 
@@ -106,6 +133,8 @@ def _offset_fit(pairs, lens):
 
 
 def validate_calibration(value):
+    v2 = isinstance(value, dict) and value.get("schema_version") in (2, 3)
+    paired = isinstance(value, dict) and value.get("schema_version") == 3
     _fields(
         value,
         (
@@ -119,13 +148,17 @@ def validate_calibration(value):
             "updated_at",
             "bindings",
             "lenses",
-        ),
+        )
+        + (("objective",) if v2 else ())
+        + (("method",) if paired else ()),
         "Calibration profile",
     )
     if (
         value["format"] != FORMAT
         or type(value["schema_version"]) is not int
-        or value["schema_version"] != 1
+        or value["schema_version"] not in (1, 2, 3)
+        or (paired and value["method"] != METHOD)
+        or (v2 and value["kind"] != "xy")
     ):
         raise ValueError("Unsupported calibration profile format or version.")
     result = copy.deepcopy(value)
@@ -141,6 +174,8 @@ def validate_calibration(value):
             result["bindings"]["insert_rotations"] = number(result["bindings"]["insert_rotations"])
     if not isinstance(result["lenses"], dict) or set(result["lenses"]) - set(LENSES):
         raise ValueError("Calibration supports 5x, 20x, and 50x objectives.")
+    if v2 and (result["objective"] not in LENSES or set(result["lenses"]) - {result["objective"]}):
+        raise ValueError("An XY profile contains only its selected objective.")
     has_data = False
     for lens, record in result["lenses"].items():
         if kind == "xy":
@@ -148,11 +183,21 @@ def validate_calibration(value):
             _fields(
                 record, ("points", "fit") + (("legacy_registration",) if legacy else ()), "XY lens"
             )
-            points = validate_points(record["points"])
-            fit = fit_points(points)
+            if paired and legacy:
+                raise ValueError("A paired profile cannot contain an earlier affine mapping.")
+            points = (
+                validate_paired_points(record["points"])
+                if paired
+                else validate_points(record["points"])
+            )
+            fit = (
+                (fit_pairs(points) if paired else fit_points(points))
+                if record["fit"] is not None
+                else None
+            )
             if legacy:
                 old_fit = _legacy_fit(record["legacy_registration"], lens)
-                if not points:
+                if not points and record["fit"] is not None:
                     fit = old_fit
             if points and result["bindings"] is not None:
                 if any(
@@ -171,8 +216,18 @@ def validate_calibration(value):
             _fields(record, ("pairs", "fit"), "Offset lens")
             record["pairs"], fit = _offset_fit(record["pairs"], lens)
             has_data |= bool(record["pairs"])
-        _fields(record["fit"], tuple(fit), "Calibration diagnostics")
-        _json_value(record["fit"])
+        if record["fit"] is None:
+            if kind != "xy" or not v2:
+                raise ValueError("Previous calibration profiles require fit diagnostics.")
+        else:
+            # Old files lack the new explanatory fields. Recompute all numeric results.
+            extra = {"error_code", "error_type", "mitigation", "residuals_px", "severity"}
+            required = set(fit) - (extra if not v2 else {"severity"} if not paired else set())
+            if not isinstance(record["fit"], dict) or not required <= set(record["fit"]) <= set(
+                fit
+            ):
+                raise ValueError("Calibration diagnostics contain missing or unknown fields.")
+            _json_value(record["fit"])
         record["fit"] = fit
     if has_data and result["bindings"] is None:
         raise ValueError("Measured calibration data needs camera and stage bindings.")
@@ -183,9 +238,55 @@ def set_points(profile, lens, points):
     result = validate_calibration(profile)
     if result["kind"] != "xy" or lens not in LENSES:
         raise ValueError("Choose a supported objective in an XY calibration.")
-    record = {"points": validate_points(points), "fit": fit_points(points)}
+    if result.get("objective") != lens:
+        raise ValueError("Choose the objective assigned to this XY profile.")
+    clean = (
+        validate_paired_points(points) if result["schema_version"] == 3 else validate_points(points)
+    )
+    record = {"points": clean, "fit": None}
     result["lenses"][lens] = record
     result["updated_at"] = _now()
+    return validate_calibration(result)
+
+
+def calculate_profile(profile, lens):
+    """Explicitly calculate a fit; point collection alone never marks a draft ready."""
+    result = validate_calibration(profile)
+    if result["kind"] != "xy" or result.get("objective") != lens:
+        raise ValueError("Choose the objective assigned to this XY profile.")
+    record = result["lenses"].setdefault(lens, {"points": [], "fit": None})
+    if record.get("legacy_registration") and not record["points"]:
+        raise ValueError(
+            "This imported mapping has no absolute points. "
+            "Record at least 4 new points before recalibrating."
+        )
+    record["fit"] = (
+        fit_pairs(record["points"])
+        if result["schema_version"] == 3
+        else fit_points(record["points"])
+    )
+    result["updated_at"] = _now()
+    return validate_calibration(result)
+
+
+def separate_objective(profile, objective):
+    """Read an old combined profile as a new single-lens draft; never overwrite it."""
+    profile = validate_calibration(profile)
+    if profile["kind"] != "xy" or objective not in LENSES:
+        raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
+    if profile.get("objective"):
+        if profile["objective"] != objective:
+            raise ValueError("This XY profile belongs to a different objective.")
+        return profile
+    result = new_calibration(
+        "xy",
+        f"{profile['name'][:110]} {objective}",
+        profile["bindings"],
+        objective,
+        method="affine_least_squares",
+    )
+    if objective in profile["lenses"]:
+        result["lenses"][objective] = copy.deepcopy(profile["lenses"][objective])
     return validate_calibration(result)
 
 
@@ -199,14 +300,20 @@ def set_offset_pairs(profile, lens, pairs):
     return validate_calibration(result)
 
 
-def calibration_complete(profile):
+def calibration_complete(profile, objective=None):
     profile = validate_calibration(profile)
-    required = LENSES if profile["kind"] == "xy" else ("20x", "50x")
+    required = ("20x", "50x")
+    if profile["kind"] == "xy":
+        lens = objective or profile.get("objective")
+        if lens and (lens not in LENSES or profile.get("objective", lens) != lens):
+            return False
+        required = (lens,) if lens else LENSES
     return (
         bool(profile["bindings"])
         and all(profile["bindings"].get(key) is not None for key in REQUIRED_BINDINGS)
         and all(
-            profile["lenses"].get(lens, {}).get("fit", {}).get("ready", False) for lens in required
+            (profile["lenses"].get(lens, {}).get("fit") or {}).get("ready", False)
+            for lens in required
         )
     )
 
@@ -235,11 +342,15 @@ def calibration_compatibility(profile, bindings):
     return {"compatible": not mismatches, "mismatches": mismatches}
 
 
-def import_legacy(profile, kind):
+def import_legacy(profile, kind, objective="5x"):
     old = validate_profile(profile)
-    result = new_calibration(kind, old["name"], old["bindings"])
+    result = new_calibration(
+        kind, old["name"], old["bindings"], objective, method="affine_least_squares"
+    )
     for lens, record in old["lenses"].items():
         if kind == "xy":
+            if lens != objective:
+                continue
             result["lenses"][lens] = {
                 "points": [],
                 "fit": _legacy_fit(record, lens),
@@ -312,15 +423,89 @@ class CalibrationProfileStore(RegistrationProfileStore):
             self._write(self.root / "profiles" / (candidate["id"] + ".json"), candidate)
             return candidate
 
-    def upload(self, payload):
-        return self.save(self._parse(payload), as_new=True)
+    def upload(self, payload, objective="5x"):
+        profile = self._parse(payload)
+        if self.kind == "xy":
+            profile = separate_objective(profile, objective)
+        return self.save(profile, as_new=True)
 
-    def select(self, identifier):
+    def selections(self):
+        """Read new per-lens selection or the previous shared selection without migration."""
         with self.lock:
-            if identifier is None:
-                self._write(self.root / "selection.json", {"profile_id": None})
-                return None
-            return super().select(identifier)
+            try:
+                with (self.root / "selection.json").open("rb") as stream:
+                    raw = stream.read(1025)
+                if len(raw) > 1024:
+                    raise ValueError("The saved calibration selection is invalid.")
+                value = json.loads(raw)
+            except FileNotFoundError:
+                return dict.fromkeys(LENSES)
+            if isinstance(value, dict) and "profile_id" in value:
+                _fields(value, ("profile_id",), "Previous calibration selection")
+                identifier = _identifier(value["profile_id"]) if value["profile_id"] else None
+                if identifier is None:
+                    return dict.fromkeys(LENSES)
+                profile = self.load(identifier)
+                return {
+                    lens: identifier if calibration_complete(profile, lens) else None
+                    for lens in LENSES
+                }
+            _fields(value, ("profile_ids",), "Calibration selections")
+            _fields(value["profile_ids"], LENSES, "Objective selections")
+            return {
+                lens: _identifier(identifier) if identifier is not None else None
+                for lens, identifier in value["profile_ids"].items()
+            }
+
+    def selection(self, objective="5x"):
+        if self.kind != "xy":
+            return super().selection()
+        if objective not in LENSES:
+            raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
+        return self.selections()[objective]
+
+    def selected(self, objective="5x"):
+        with self.lock:
+            identifier = self.selection(objective)
+            return self.load(identifier) if identifier else None
+
+    def select(self, identifier, objective="5x"):
+        with self.lock:
+            if self.kind != "xy":
+                if identifier is None:
+                    self._write(self.root / "selection.json", {"profile_id": None})
+                    return None
+                return super().select(identifier)
+            if objective not in LENSES:
+                raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
+            profile = self.load(identifier) if identifier is not None else None
+            if profile and not calibration_complete(profile, objective):
+                raise ValueError(
+                    "Select a calibrated profile for this objective. Complete the capture pairs, "
+                    "select Calibrate, then save a usable result."
+                )
+            selected = self.selections()
+            selected[objective] = profile["id"] if profile else None
+            self._write(self.root / "selection.json", {"profile_ids": selected})
+            return profile
+
+    def delete(self, identifier):
+        if self.kind != "xy":
+            return super().delete(identifier)
+        with self.lock:
+            profile = self.load(identifier)
+            previous = self.selections()
+            selected = {
+                lens: None if value == profile["id"] else value for lens, value in previous.items()
+            }
+            if selected != previous:
+                self._write(self.root / "selection.json", {"profile_ids": selected})
+            try:
+                (self.root / "profiles" / (profile["id"] + ".json")).unlink()
+            except OSError:
+                if selected != previous:
+                    self._write(self.root / "selection.json", {"profile_ids": previous})
+                raise
 
     def list(self):
         with self.lock:
@@ -332,6 +517,23 @@ class CalibrationProfileStore(RegistrationProfileStore):
                     continue
                 result.append(
                     {key: profile[key] for key in ("id", "revision", "kind", "name", "updated_at")}
-                    | {"complete": calibration_complete(profile), "lenses": list(profile["lenses"])}
+                    | {
+                        "complete": calibration_complete(profile),
+                        "lenses": list(profile["lenses"]),
+                        "objective": profile.get("objective"),
+                        "schema_version": profile["schema_version"],
+                        "method": profile.get(
+                            "method",
+                            "affine_least_squares"
+                            if profile["kind"] == "xy"
+                            else "objective_offsets",
+                        ),
+                        "combined": profile["kind"] == "xy" and profile["schema_version"] == 1,
+                        "complete_by_objective": {
+                            lens: calibration_complete(profile, lens) for lens in LENSES
+                        }
+                        if profile["kind"] == "xy"
+                        else {},
+                    }
                 )
             return sorted(result, key=lambda profile: profile["updated_at"], reverse=True)

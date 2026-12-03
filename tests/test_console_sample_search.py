@@ -1,6 +1,8 @@
 """Human routes, immutable raw evidence, and the simulated calibration workflow."""
 
+import copy
 import importlib.util
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ preview = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(preview)
 BASE = "/lab/api/console/ws/sample-search"
 HEADERS = {"X-MG400-Client": "sample-search-test"}
+XY_POSES = ((2, 2), (2.02, 2), (2.02, 2.02), (2, 2.02))
 
 
 @pytest.fixture
@@ -73,39 +76,52 @@ def adapter(client):
     return client.application.extensions["preview_service"].sample_search.adapter
 
 
-def marked_capture(client, x, y, kind="xy"):
+def marked_capture(client, x, y, kind="xy", pixel=None):
     adapter(client).position.update(x=x, y=y)
     post(client, "capture", {"kind": kind})
     frame = wait(client)["observation"]
     dx, dy = x - 2, y - 2
-    pixel = [320 + 800 * dx + 80 * dy, 240 - 40 * dx + 750 * dy]
-    return post(client, "calibration/point", {"observation_id": frame["id"], "pixel": pixel})
+    return post(
+        client,
+        "calibration/point",
+        {
+            "observation_id": frame["id"],
+            "pixel": pixel or [320 + 800 * dx + 80 * dy, 240 - 40 * dx + 750 * dy],
+        },
+    )
 
 
 def calibrate_xy(client):
     post(client, "profile/new", {"kind": "xy", "name": "Chip XY"})
     report = None
-    for x, y in ((2, 2), (2.02, 2), (2, 2.02), (2.02, 2.02)):
+    for x, y in XY_POSES:
         report = marked_capture(client, x, y)
-    return report
+    assert report["calibration"]["xy"]["progress"]["5x"]["fit"] is None
+    return post(client, "calibration/fit", {"objective": "5x"})
 
 
-def test_manual_points_fit_cross_axes_without_commanding_moves(client, monkeypatch):
+def test_manual_four_points_fit_both_axes_without_commanding_moves(client, monkeypatch):
     physical = adapter(client)
     monkeypatch.setattr(physical, "move", lambda *args: pytest.fail("Automatic calibration move"))
     post(client, "profile/new", {"kind": "xy", "name": "Chip XY"})
-    for x, y in ((2, 2), (2.02, 2), (2, 2.02)):
+    for x, y in XY_POSES[:3]:
         report = marked_capture(client, x, y)
     progress = report["calibration"]["xy"]["progress"]["5x"]
     assert len(progress["points"]) == 3
+    assert progress["required_points"] == 4
+    assert progress["method"] == "affine_least_squares"
     assert not progress["ready"]
-    report = marked_capture(client, 2.02, 2.02)
+    initial = post(client, "calibration/fit", {"objective": "5x"})
+    assert not initial["calibration"]["xy"]["progress"]["5x"]["ready"]
+    report = marked_capture(client, *XY_POSES[-1])
+    assert not report["calibration"]["xy"]["progress"]["5x"]["ready"]
+    report = post(client, "calibration/fit", {"objective": "5x"})
     progress = report["calibration"]["xy"]["progress"]["5x"]
     assert progress["ready"]
     assert len(progress["points"]) == 4
     assert progress["fit"]["matrix_px_per_rotation"][0] == pytest.approx([800, 80])
     assert progress["fit"]["matrix_px_per_rotation"][1] == pytest.approx([-40, 750])
-    assert report["position"] == {"x": 2.02, "y": 2.02, "insert": 5}
+    assert report["position"] == {"x": 2, "y": 2.02, "insert": 5}
 
 
 def test_xy_save_load_edit_delete_and_copy_preserve_full_points(client):
@@ -114,6 +130,7 @@ def test_xy_save_load_edit_delete_and_copy_preserve_full_points(client):
     saved = post(client, "profile/save", {"kind": "xy", "name": "Chip XY"})
     ident = saved["calibration"]["xy"]["draft"]["id"]
     exported = client.get(BASE + "/profile/xy/" + ident, headers=HEADERS).get_json()
+    assert exported["schema_version"] == 2
     assert exported["lenses"]["5x"]["fit"]["matrix_px_per_rotation"][0] == pytest.approx([800, 80])
     post(client, "profile/new", {"kind": "xy", "name": "Another"})
     loaded = post(client, "profile/load", {"kind": "xy", "id": ident})
@@ -130,9 +147,10 @@ def test_xy_save_load_edit_delete_and_copy_preserve_full_points(client):
         },
     )
     assert edited["calibration"]["xy"]["progress"]["5x"]["points"][0]["pixel"] != first["pixel"]
+    assert edited["calibration"]["xy"]["progress"]["5x"]["fit"] is None
     post(client, "calibration/point-delete", {"objective": "5x", "id": restored[-1]["id"]})
     assert len(state(client)["calibration"]["xy"]["progress"]["5x"]["points"]) == 3
-    marked_capture(client, 2.02, 2.02)
+    marked_capture(client, *XY_POSES[-1])
     revision = loaded["calibration"]["xy"]["loaded_revision"]
     changed = post(
         client, "profile/save", {"kind": "xy", "name": "Renamed", "expected_revision": revision}
@@ -156,7 +174,7 @@ def test_xy_save_load_edit_delete_and_copy_preserve_full_points(client):
 
 
 def test_profile_selection_does_not_replace_independent_drafts(client):
-    post(client, "profile/new", {"kind": "xy", "name": "Saved XY"})
+    calibrate_xy(client)
     saved = post(client, "profile/save", {"kind": "xy"})
     ident = saved["calibration"]["xy"]["draft"]["id"]
     post(client, "profile/new", {"kind": "xy", "name": "Unsaved XY"})
@@ -168,6 +186,145 @@ def test_profile_selection_does_not_replace_independent_drafts(client):
     assert selected["offset"]["draft"] == before["offset"]["draft"]
     cleared = post(client, "profile/select", {"kind": "xy", "id": None})
     assert cleared["calibration"]["xy"]["selected_id"] is None
+
+
+def test_xy_objective_drafts_and_selections_remain_independent(client):
+    identifiers, drafts, exports = {}, {}, {}
+    for lens in ("5x", "20x", "50x"):
+        post(client, "profile/objective", {"kind": "xy", "objective": lens})
+        post(client, "objective", {"objective": lens})
+        wait(client)
+        for x, y in XY_POSES:
+            marked_capture(client, x, y)
+        post(client, "calibration/fit", {"objective": lens})
+        saved = post(client, "profile/save", {"kind": "xy", "objective": lens})
+        draft = saved["calibration"]["xy"]["draft"]
+        assert draft["objective"] == lens
+        assert set(draft["lenses"]) == {lens}
+        drafts[lens], identifiers[lens] = draft, draft["id"]
+        exports[lens] = client.get(BASE + "/profile/xy/" + draft["id"], headers=HEADERS).get_json()
+        post(client, "profile/select", {"kind": "xy", "objective": lens, "id": draft["id"]})
+
+    assert state(client)["calibration"]["xy"]["selected_ids"] == identifiers
+    before_position = state(client)["position"]
+    changed = post(client, "profile/objective", {"kind": "xy", "objective": "20x"})
+    assert changed["calibration"]["xy"]["draft"] == drafts["20x"]
+    assert changed["position"] == before_position
+    assert changed["objective"] == "50x"  # Editor choice does not turn the turret.
+    point_id = drafts["20x"]["lenses"]["20x"]["points"][0]["id"]
+    post(client, "calibration/point-delete", {"objective": "20x", "id": point_id})
+    post(client, "profile/save", {"kind": "xy", "objective": "20x"})
+    for lens in ("5x", "50x"):
+        exported = client.get(BASE + "/profile/xy/" + identifiers[lens], headers=HEADERS)
+        assert exported.get_json() == exports[lens]
+    cleared = post(client, "profile/select", {"kind": "xy", "objective": "20x", "id": None})
+    assert cleared["calibration"]["xy"]["selected_ids"] == {**identifiers, "20x": None}
+
+
+def test_undefined_conversion_retains_points_and_can_save_draft(client, monkeypatch):
+    physical = adapter(client)
+    for x, y in XY_POSES:
+        marked_capture(client, x, y, pixel=[320, 240 + (y - 2) * 750])
+    before = state(client)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Computing calibration must not command equipment")
+
+    monkeypatch.setattr(physical, "move", unexpected)
+    monkeypatch.setattr(physical, "command", unexpected)
+    result = post(client, "calibration/fit", {"objective": "5x"})
+    progress = result["calibration"]["xy"]["progress"]["5x"]
+    assert not progress["ready"]
+    assert progress["fit"]["error_code"]
+    assert progress["fit"]["error_type"]
+    assert progress["fit"]["mitigation"]
+    assert progress["points"] == before["calibration"]["xy"]["progress"]["5x"]["points"]
+    assert result["position"] == before["position"]
+    saved = post(client, "profile/save", {"kind": "xy"})
+    assert saved["calibration"]["xy"]["loaded_revision"]
+
+
+@pytest.mark.parametrize("pixel_error", [10, 100])
+def test_high_error_warns_but_profile_can_be_saved_and_selected(client, pixel_error):
+    for index, (x, y) in enumerate(XY_POSES):
+        marked_capture(
+            client,
+            x,
+            y,
+            pixel=[320 + (x - 2) * 800 + (pixel_error if index == 3 else 0), 240 + (y - 2) * 750],
+        )
+    fitted = post(client, "calibration/fit", {"objective": "5x"})
+    fit = fitted["calibration"]["xy"]["progress"]["5x"]["fit"]
+    assert fit["max_px"] > 2 and fit["severity"] == "warning" and fit["ready"]
+    assert fitted["operation"]["status"] == "completed"
+    saved = post(client, "profile/save", {"kind": "xy"})
+    ident = saved["calibration"]["xy"]["draft"]["id"]
+    selected = post(client, "profile/select", {"kind": "xy", "objective": "5x", "id": ident})
+    assert selected["calibration"]["xy"]["selected_ids"]["5x"] == ident
+
+
+def test_old_paired_editor_request_cannot_be_silently_recorded_as_affine(client):
+    post(client, "capture", {"kind": "xy"})
+    frame = wait(client)["observation"]
+    response = client.post(
+        BASE + "/calibration/point",
+        json={"observation_id": frame["id"], "pixel": [320, 240], "pair_id": "pair-1", "slot": "a"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 400
+    assert not state(client)["calibration"]["xy"]["progress"]["5x"]["points"]
+
+
+def test_saved_paired_profiles_remain_selectable_without_reinterpreting_points(client):
+    from orchestrator.sample_search.calibration_profiles import (
+        calculate_profile,
+        new_calibration,
+        set_points,
+    )
+
+    affine = calibrate_xy(client)["calibration"]["xy"]["draft"]
+    original = affine["lenses"]["5x"]["points"]
+    rows = []
+    for pair_index, indexes in enumerate(((0, 2), (1, 3), (0, 2)), 1):
+        for slot, index in zip(("a", "b"), indexes, strict=True):
+            row = copy.deepcopy(original[index])
+            row.pop("image_url", None)
+            row.update(
+                id=f"legacy-{pair_index}-{slot}",
+                observation_id=f"legacy-frame-{pair_index}-{slot}",
+                pair_id=f"pair-{pair_index}",
+                slot=slot,
+            )
+            rows.append(row)
+    paired = new_calibration("xy", bindings=affine["bindings"], method="paired_axis_average")
+    paired = calculate_profile(set_points(paired, "5x", rows), "5x")
+    loaded = post(client, "profile/upload", {"kind": "xy", "profile": json.dumps(paired)})
+    draft = loaded["calibration"]["xy"]["draft"]
+    ident = draft["id"]
+    assert draft["schema_version"] == 3
+    assert draft["lenses"] == paired["lenses"]
+    for path, payload in (
+        ("capture", {"kind": "xy"}),
+        ("calibration/fit", {"objective": "5x"}),
+        ("calibration/point-edit", {"objective": "5x", "id": rows[0]["id"], "pixel": [10, 10]}),
+        ("calibration/point-delete", {"objective": "5x", "id": rows[0]["id"]}),
+    ):
+        response = client.post(BASE + "/" + path, headers=HEADERS, json=payload)
+        assert response.status_code == 400
+        assert state(client)["calibration"]["xy"]["draft"] == draft
+    selected = post(client, "profile/select", {"kind": "xy", "id": ident})
+    assert selected["calibration"]["xy"]["selected_id"] == ident
+    renamed = post(client, "profile/save", {"kind": "xy", "name": "Earlier paired mapping"})
+    assert renamed["calibration"]["xy"]["draft"]["lenses"] == paired["lenses"]
+    fresh = post(client, "profile/new", {"kind": "xy"})["calibration"]["xy"]["draft"]
+    assert fresh["schema_version"] == 2 and fresh["lenses"] == {}
+
+
+def test_cannot_record_different_objective_into_xy_profile(client):
+    post(client, "profile/objective", {"kind": "xy", "objective": "20x"})
+    response = client.post(BASE + "/capture", headers=HEADERS, json={"kind": "xy"})
+    assert response.status_code == 400
+    assert state(client)["calibration"]["xy"]["progress"]["20x"]["points"] == []
 
 
 def test_capture_without_kind_cannot_add_xy_point(client):
@@ -216,6 +373,33 @@ def test_unknown_capture_fields_do_not_move(client):
     assert state(client)["position"] == original
 
 
+def test_removed_automatic_calibration_cannot_start_or_move(client, monkeypatch):
+    from orchestrator.web.sample_search import get_sample_search
+
+    before = state(client)
+    manager = get_sample_search(client.application.extensions["preview_service"])
+    with pytest.raises(ValueError, match="supported acquisition"):
+        manager.start("sample-search-test", "automatic/calibrate", {})
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Removed automatic calibration dispatched work")
+
+    monkeypatch.setattr(manager, "start", unexpected)
+    response = client.post(
+        BASE + "/automatic/calibrate",
+        headers=HEADERS,
+        json={
+            "observation_id": "old-browser-capture",
+            "pixel": [320, 240],
+            "tolerances": {"probe_return_px": 10, "motion_prediction_px": 12},
+        },
+    )
+    assert response.status_code == 404
+    assert manager.active is None
+    assert state(client)["position"] == before["position"]
+    assert state(client)["calibration"] == before["calibration"]
+
+
 @pytest.mark.parametrize(
     "route,payload",
     [
@@ -223,6 +407,8 @@ def test_unknown_capture_fields_do_not_move(client):
         ("autofocus", {}),
         ("objective", {"objective": "5x"}),
         ("calibration/point", {"observation_id": "missing", "pixel": [1, 1]}),
+        ("calibration/fit", {"objective": "5x"}),
+        ("profile/objective", {"kind": "xy", "objective": "20x"}),
         ("profile/new", {"kind": "xy"}),
         ("profile/new", {"kind": "offset"}),
         ("offset/center", {"observation_id": "missing", "pixel": [1, 1]}),

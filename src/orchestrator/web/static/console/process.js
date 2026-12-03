@@ -81,6 +81,7 @@
       "rec.title": "Recording", "rec.off": "off", "rec.snapshot": "Save snapshot", "rec.start": "Start recording", "rec.stop": "Stop recording",
       "rec.arm": "Record next furnace sequence", "rec.disarm": "Cancel sequence recording",
       "rec.stabOn": "Turn stabilization on", "rec.stabOff": "Turn stabilization off",
+      "rec.stabilization": "Image stabilization", "rec.stabEnabled": "On", "rec.stabDisabled": "Off", "rec.stabUnknown": "Unavailable",
       "rec.state": "Recording: {status} · {frames} frames", "rec.armed": "Armed for the next furnace sequence.",
       "rec.path": "Snapshot path", "rec.pathInvalid": "Use a relative snapshot path without empty, . or .. parts.",
       "rec.name": "Run name", "rec.mode": "Mode", "rec.timeLapse": "Time lapse", "rec.live": "Live",
@@ -163,6 +164,7 @@
       "rec.title": "录制", "rec.off": "关", "rec.snapshot": "保存快照", "rec.start": "开始录制", "rec.stop": "停止录制",
       "rec.arm": "录制下一次炉子程序", "rec.disarm": "取消程序录制",
       "rec.stabOn": "开启防抖", "rec.stabOff": "关闭防抖",
+      "rec.stabilization": "图像防抖", "rec.stabEnabled": "开", "rec.stabDisabled": "关", "rec.stabUnknown": "不可用",
       "rec.state": "录制：{status} · {frames} 帧", "rec.armed": "已准备录制下一次炉子程序。",
       "rec.path": "快照路径", "rec.pathInvalid": "快照路径必须是相对路径，不能有空段、. 或 ..。",
       "rec.name": "运行名称", "rec.mode": "模式", "rec.timeLapse": "延时", "rec.live": "实时",
@@ -724,7 +726,10 @@
     n.snapPath = input({ type: "text", maxlength: "4096", class: "pr-input pr-wide", autocomplete: "off", "data-role": "snapshot-path" }, view.snapPath, value => { view.snapPath = value; });
     n.record = button(t("rec.start"), toggleRecording, { "data-role": "record" });
     n.arm = button(t("rec.arm"), toggleArm, { "data-role": "arm" });
-    n.stab = button(t("rec.stabOn"), () => send("microscope", "set_stabilization", { enabled: view.status?.microscope?.stabilization !== true }, "stab"), { "data-role": "stabilization" });
+    n.stabState = el("span", { class: "pr-stab-state", "aria-hidden": "true", "data-role": "stabilization-state" });
+    n.stab = button("", () => send("microscope", "set_stabilization", { enabled: view.status?.microscope?.stabilization !== true }, "stab"), { class: "lc-button pr-stabilization", "data-role": "stabilization" });
+    n.stab.append(el("span", { class: "pr-stab-track", "aria-hidden": "true" }),
+      el("span", { text: t("rec.stabilization") }), n.stabState);
     n.recSummary = el("span", { class: "pr-summary-state" });
     n.recState = el("p", { class: "lc-muted", "data-role": "rec-state" });
     n.recError = messageNode("rec-error", "pr-warn");
@@ -772,7 +777,7 @@
       n.scopeNote, n.power,
       el("div", { class: "pr-tabs", role: "tablist", "aria-label": t("scope.tabs") }, ...n.tabButtons),
       n.operatePanel = el("div", { class: "pr-operate", id: "pr-panel-operate", role: "tabpanel", "aria-labelledby": "pr-tab-operate", "data-role": "scope-operate" },
-      preview, n.profileNote, n.visual, afStatus,
+      preview, el("div", { class: "pr-row pr-camera-controls" }, n.stab), n.profileNote, n.visual, afStatus,
       el("div", { class: "pr-band" },
         el("span", { class: "pr-band-label", id: "pr-obj-title", text: t("obj.title") }),
         el("div", { class: "tr-objective-controls" },
@@ -806,7 +811,7 @@
             el("label", { class: "pr-field" }, t("rec.mode"), n.recMode),
             el("label", { class: "pr-field" }, t("rec.interval"), n.recInterval),
             el("label", { class: "pr-field" }, t("rec.fps"), n.recFps)),
-          el("div", { class: "pr-row" }, n.record, n.arm, n.stab),
+          el("div", { class: "pr-row" }, n.record, n.arm),
           n.recState, n.recError))),
       n.calibrationPanel = el("div", { id: "pr-panel-calibration", role: "tabpanel", "aria-labelledby": "pr-tab-calibration", "data-role": "scope-calibration" }, view.turretCalibration?.element));
 
@@ -1048,8 +1053,15 @@
     n.record.disabled = !mMine || !scope?.connected || busy("record") || (!active && (armed || !idle));
     setText(n.arm, t(armed ? "rec.disarm" : "rec.arm"));
     n.arm.disabled = !mMine || !scope?.connected || busy("arm") || (!armed && (active || !idle));
-    setText(n.stab, t(scope?.stabilization === true ? "rec.stabOff" : "rec.stabOn"));
-    n.stab.disabled = !idle || typeof scope?.stabilization !== "boolean" || busy("stab");
+    const stabilizationKnown = typeof scope?.stabilization === "boolean";
+    setText(n.stabState, t(!stabilizationKnown ? "rec.stabUnknown" : scope.stabilization ? "rec.stabEnabled" : "rec.stabDisabled"));
+    n.stab.setAttribute("role", stabilizationKnown ? "switch" : "button");
+    if (stabilizationKnown) n.stab.setAttribute("aria-checked", String(scope.stabilization));
+    else n.stab.removeAttribute("aria-checked");
+    n.stab.setAttribute("aria-label", t("rec.stabilization") + (stabilizationKnown ? "" : ": " + t("rec.stabUnknown")));
+    n.stab.setAttribute("aria-busy", String(busy("stab")));
+    n.stab.setAttribute("title", t(!stabilizationKnown ? "rec.stabUnknown" : scope.stabilization ? "rec.stabOff" : "rec.stabOn"));
+    n.stab.disabled = !idle || !stabilizationKnown || busy("stab");
     setText(n.recState, armed ? t("rec.armed") : recording.status && recording.status !== "idle"
       ? t("rec.state", { status: recording.status, frames: String(recording.frame_count ?? 0) }) : "");
     setText(n.recSummary, armed ? t("rec.armed") : active ? t("rec.state", { status: recording.status, frames: String(recording.frame_count ?? 0) }) : t("rec.off"));

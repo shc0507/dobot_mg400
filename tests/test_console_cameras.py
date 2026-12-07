@@ -1,4 +1,4 @@
-"""Console Cameras workspace: proxy camera URLs, thermal and detection relays, and secrets."""
+"""Console Cameras workspace: proxy camera URLs, the thermal relay, and secrets."""
 
 import base64
 import io
@@ -51,7 +51,6 @@ class Sources:
         self.fail = set()
         self.thermal_reads = 0
         self.thermal_timestamp = None
-        self.detect_reads = 0
 
     def configured(self, view):
         return view != "camera3"
@@ -70,17 +69,6 @@ class Sources:
 
     def thermal_describe(self):
         return {"regions": {"crucible": {"x0": 10, "y0": 20, "x1": 40, "y1": 60}}}
-
-    def detections(self, camera):
-        self.detect_reads += 1
-        return {
-            "camera": camera,
-            "coordinate_system": "oriented_original_image_pixels",
-            "image_size": {"width": 640, "height": 480},
-            "detections": [
-                {"label": "chip", "confidence": 0.87, "xyxy": [10, 20, 30, 40], "extra": PRIVATE}
-            ],
-        }
 
 
 @pytest.fixture(autouse=True)
@@ -210,16 +198,9 @@ def test_thermal_frame_is_cached_trimmed_and_reports_its_age(rig):
     assert regions.get_json() == {"regions": {"crucible": {"x0": 10, "y0": 20, "x1": 40, "y1": 60}}}
 
 
-def test_detections_only_for_camera_4_and_only_display_fields(rig):
-    path = BASE + "detections/"
-    assert rig.client.get(path + "2", headers=headers()).status_code == 404
-    body = rig.client.get(path + "4", headers=headers()).get_json()
-    assert body["available"] is True
-    assert body["detections"] == [
-        {"label": "chip", "confidence": 0.87, "xyxy": [10.0, 20.0, 30.0, 40.0]}
-    ]
-    rig.client.get(path + "4", headers=headers())
-    assert rig.sources.detect_reads == 1
+def test_detections_are_not_relayed(rig):
+    for camera in ("2", "4"):
+        assert rig.client.get(BASE + "detections/" + camera, headers=headers()).status_code == 404
 
 
 def test_no_secret_in_any_camera_response(rig):
@@ -228,7 +209,6 @@ def test_no_secret_in_any_camera_response(rig):
         rig.client.get("/lab/console-static/cameras.js").get_data(as_text=True),
         rig.client.get("/lab/console-static/cameras.css").get_data(as_text=True),
         json.dumps(rig.client.get(BASE + "status", headers=headers()).get_json()),
-        json.dumps(rig.client.get(BASE + "detections/4", headers=headers()).get_json()),
         json.dumps(rig.client.get("/lab/api/console/state", headers=headers()).get_json()),
     ]
     for text in texts:

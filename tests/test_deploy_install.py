@@ -1833,6 +1833,39 @@ def test_fifth_camera_is_the_wrist_camera_by_its_serial(module):
         module.camera_devices("/dev/v4l/by-id/usb camera-video-index0")
 
 
+CRUCIBLE = (
+    "/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0"
+)
+
+
+def test_fourth_camera_is_the_yuyv_crucible_camera(module):
+    wrist = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0"
+    devices = [*DEVICES, CRUCIBLE, wrist]
+    configured = module.camera_configuration({"MG400_CAMERA_DEVICES": ",".join(devices)})
+    # The crucible camera sends YUYV only. It is not the wrist camera, although it has a by-id name.
+    assert configured.modes[3] == (1920, 1080, 30) and configured.wrist == (wrist,)
+    assert "camera4" not in configured.preloaded and "camera4" not in configured.held
+    assert configured.still_mode(4) == (3840, 2160, 15)
+    rendered = module.render_go2rtc(devices, modes=configured.modes, nvenc=True)
+    assert (
+        "  camera4: exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
+        f" -video_size 1920x1080 -framerate 30 -i {CRUCIBLE}"
+        " -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -f mjpeg -\n"
+    ) in rendered
+    assert "api/stream.mjpeg?src=camera4#input=mjpeg#video=h265#bitrate=3M\n" in rendered
+    assert "camera4_h264" not in rendered and "camera4: video\n" not in rendered
+    settings = {"MG400_CAMERA_DEVICES": ",".join(devices)}
+    settings["MG400_CAMERA_MODES"] = "1280x720@30,1280x720@30,1280x720@30,1280x720@90,1280x720@30"
+    assert module.camera_configuration(settings).modes[3] == (1280, 720, 90)
+    # An AC410 mode that the crucible camera does not offer, and the reverse, are refused.
+    settings["MG400_CAMERA_MODES"] = "1280x720@30,1280x720@30,1280x720@30,1600x1200@30,1280x720@30"
+    with pytest.raises(ValueError, match="crucible camera YUYV mode"):
+        module.camera_configuration(settings)
+    settings["MG400_CAMERA_MODES"] = "1280x720@90,1280x720@30,1280x720@30,1280x720@30,1280x720@30"
+    with pytest.raises(ValueError, match="AC410 MJPEG mode"):
+        module.camera_configuration(settings)
+
+
 @pytest.mark.parametrize(
     "value",
     [

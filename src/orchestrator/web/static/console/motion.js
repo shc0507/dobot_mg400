@@ -360,7 +360,7 @@
       "act.stop": "Stop", "act.stop_sync": "Stop", "act.release_hold": "Release hold", "act.keepalive": "Hold refresh",
       "res.ok": "ok", "res.failed": "failed", "res.refused": "refused",
       "cam.offline": "OFFLINE",
-      "view.arm": "Arm view", "view.stage": "Stage view", "view.camera2": "Insert rail", "view.camera4": "Tray",
+      "view.arm": "Arm view", "view.stage": "Stage view", "view.camera2": "Insert rail", "view.camera4": "Crucible",
       "view.camera3": "Microscope side", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
 
       "position.waiting": "Waiting for fresh encoder feedback",
@@ -491,7 +491,7 @@
       "act.stop": "停止", "act.stop_sync": "停止", "act.release_hold": "松开按住", "act.keepalive": "刷新按住",
       "res.ok": "完成", "res.failed": "失败", "res.refused": "被拒绝",
       "cam.offline": "离线",
-      "view.arm": "机械臂视图", "view.stage": "位移台视图", "view.camera2": "插入导轨", "view.camera4": "托盘",
+      "view.arm": "机械臂视图", "view.stage": "位移台视图", "view.camera2": "插入导轨", "view.camera4": "坩埚",
       "view.camera3": "显微镜侧视", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
 
       "position.waiting": "等待编码器反馈",

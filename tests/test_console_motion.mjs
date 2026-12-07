@@ -603,8 +603,8 @@ test("Disable stays offered while the arm jogs; Enable needs a disabled arm and 
 test("each station switches its view with the tabs inside the frame", async () => {
   const page = await mounted();
   for (const [station, labels] of [
-    ["stage", ["Microscope", "Stage", "Microscope side", "Insert rail", "Tray", "Thermal"]],
-    ["arm", ["Insert rail", "Tray", "Microscope side", "Stage", "Microscope", "Thermal"]],
+    ["stage", ["Microscope", "Stage", "Microscope side", "Insert rail", "Crucible", "Thermal"]],
+    ["arm", ["Insert rail", "Crucible", "Microscope side", "Stage", "Microscope", "Thermal"]],
   ]) {
     const frame = page.root.all().find(node => node.className === "mo-view mo-view-" + station);
     const tabs = frame.all().filter(node => node.className.startsWith("mo-tab") && node.tagName === "BUTTON");

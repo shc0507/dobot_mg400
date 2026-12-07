@@ -329,11 +329,13 @@ test("the wall shows all 7 views without a side panel; Large view puts 1 view la
     page.button("Expand", page.cell("camera4")).click();
     assert.equal(wall.className, "lcam-wall lcam-mode-large");
     assert.equal(page.cell("camera4").className, "lcam-cell lcam-big");
-    // The overlay switches show their new state at once.
-    const detections = page.button("Chip detections");
-    assert.equal(detections.getAttribute("aria-pressed"), "true");
-    detections.click();
-    assert.equal(detections.getAttribute("aria-pressed"), "false");
+    // The overlay switch shows its new state at once. There is no chip detections switch.
+    const markers = page.button("Thermal markers");
+    assert.equal(markers.getAttribute("aria-pressed"), "true");
+    markers.click();
+    assert.equal(markers.getAttribute("aria-pressed"), "false");
+    markers.click();
+    assert.equal(page.rootNode.all().some(node => node.textContent === "Chip detections"), false);
   } finally { page.restore(); }
 });
 
@@ -398,19 +400,17 @@ test("tiles show the role, a dot while live, and 1 mode line without unknown par
     const camera4 = tileOf("camera4");
     cameras.engine.status.set("camera4", { id: "camera4", state: "live", mode: "1280×720", fps: 30 });
     cameras.engine.statusAt = performance.now();
-    cameras.engine.settings.detections = true;
-    cameras.engine.detections = { available: true, detections: [] };
     camera4.running = true;
     camera4.live = true;
     camera4.refresh();
     // The role is the title; the camera ID is in the tooltip.
-    assert.equal(camera4.title.textContent, "Tray");
-    assert.equal(camera4.title.getAttribute("title"), "camera4 · Tray");
+    assert.equal(camera4.title.textContent, "Crucible");
+    assert.equal(camera4.title.getAttribute("title"), "camera4 · Crucible");
     // Live: a dot only, with the word in the tooltip.
     assert.match(camera4.badge.className, /lcam-badge-dot/);
     assert.equal(camera4.badgeText.textContent, "");
     assert.equal(camera4.badge.getAttribute("title"), "LIVE · 0.0 s");
-    assert.equal(camera4.mode.textContent, "1280×720 · 30.0 fps · 0 found");
+    assert.equal(camera4.mode.textContent, "1280×720 · 30.0 fps");
     assert.equal(camera4.note.textContent, "");
     camera4.live = false;
     camera4.refresh();
@@ -439,7 +439,6 @@ test("tiles show the role, a dot while live, and 1 mode line without unknown par
     assert.doesNotMatch(thermal.mode.textContent, /160/);
   } finally {
     cameras.engine.status.clear();
-    cameras.engine.detections = null;
     page.restore();
   }
 });

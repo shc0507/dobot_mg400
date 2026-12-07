@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import assets  # noqa: E402
 
-from cameras.config import camera_configuration  # noqa: E402
+from cameras.config import camera_configuration, source  # noqa: E402
 from cameras.config import camera_devices as camera_devices  # noqa: E402
 from labkit import ports  # noqa: E402
 
@@ -392,6 +392,8 @@ def nvenc_available(run):
 def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
     """Return per-camera MJPEG capture settings and on-demand H.264 previews.
 
+    A YUYV camera (the crucible camera) gets an ffmpeg process that encodes MJPEG.
+
     With nvenc, the previews use the GPU encoder. It needs 3 Mbit/s for the quality
     that libx264 gives at 4 Mbit/s at 1280x720. Each H.264 preview then also has an
     H.265 preview, <name>_h265, at 2 Mbit/s. A camera above 1280x720 gets only an H.265
@@ -418,8 +420,7 @@ def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
     ):
         raise ValueError("Supply one capture mode per camera device.")
     streams = "".join(
-        f"  camera{number}: v4l2:device?video={device}"
-        f"&input_format=mjpeg&video_size={mode[0]}x{mode[1]}&framerate={mode[2]}\n"
+        f"  camera{number}: {source(device, mode)}\n"
         for number, (device, mode) in enumerate(zip(configured.devices, configured.modes), 1)
     )
     # go2rtc starts each ffmpeg encoder for its first viewer and stops it after the last.

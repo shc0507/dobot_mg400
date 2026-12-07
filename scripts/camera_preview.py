@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Condition, Lock, Thread
 
-from cameras.config import camera_configuration
+from cameras.config import camera_configuration, source
 from cameras.jpeg import jpeg_size
 from cameras.rate import SendRate
 from cameras.usb import reset_usb_device
@@ -138,13 +138,8 @@ def still_overlay(stream):
     width, height, fps = still_mode(stream)
     lines = []
     for name, device in zip(CAMERAS.streams, CAMERAS.devices):
-        source = (
-            f"v4l2:device?video={device}&input_format=mjpeg"
-            f"&video_size={width}x{height}&framerate={fps}"
-            if name == stream
-            else ""
-        )
-        lines.append(f'  {name}: "{source}"\n')
+        value = source(device, (width, height, fps)) if name == stream else ""
+        lines.append(f'  {name}: "{value}"\n')
     lines += [f'  {name}_{codec}: ""\n' for name in CAMERAS.preloaded for codec in ("h264", "h265")]
     lines += [f'  {name}_h265: ""\n' for name in CAMERAS.large(SIDE)]
     return "streams:\n" + "".join(lines)

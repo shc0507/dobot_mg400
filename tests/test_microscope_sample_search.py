@@ -1,5 +1,6 @@
 """Simulated acquisition and bounded current-height focus contract checks."""
 
+import copy
 import os
 import threading
 from types import SimpleNamespace
@@ -139,6 +140,69 @@ def test_current_height_skips_rough_only_when_explicit(demo_rig, monkeypatch, cu
     if current_height:
         assert state["last_result"]["focus_evidence"]["focus_roi"] == args["focus_roi"]
         assert state["visual_focus"]["travel_limit_pulses"] == 16 * 62
+
+
+def test_released_native_autofocus_links_to_raw_capture_without_absolute_reference(demo_rig):
+    from test_sample_search_manager import Adapter
+
+    from orchestrator.sample_search.records import finish_record, focus_evidence
+    from orchestrator.transfer_motion import coordinates
+
+    rig = demo_rig()
+    assert service_post(rig, "heartbeat").status_code == 200
+    install_visual_profile(rig)
+    assert (
+        service_post(rig, "autofocus-settings", {"five_x_half_range_pulses": 62}).status_code == 200
+    )
+    roi = {"x": 0.2, "y": 0.2, "width": 0.6, "height": 0.6}
+    dispatch(rig, "autofocus", mode="local", current_height=True, focus_roi=roi)
+    # Use the JSON service payload, including post-release evidence and null position.
+    before = rig.client.get("/api/state").json
+    assert before["last_command"]["action"] == "autofocus"
+    assert before["last_command"]["result"] == "ok"
+    assert before["autofocus_run"]["verified"] is True
+    assert before["focus_position_pulses"] is None
+    assert before["focus_zero_known"] is False
+    assert before["motor_power"]["focus"]["enabled"] is False
+    proof = before["last_result"]["focus_evidence"]
+    assert proof["focus_roi"] == roi
+
+    stage = Adapter().stage()
+    stage["last_command"] = {"id": "stage-settled", "action": "position", "result": "ok"}
+    context = {"focus_evidence": focus_evidence(stage, before)}
+    dispatch(
+        rig,
+        "snapshot",
+        raw=True,
+        expected_instance=before["instance"],
+        expected_camera_session=before["camera_session"],
+    )
+    after = rig.client.get("/api/state").json
+    raw = after["last_result"]
+    assert after["last_command"]["action"] == "snapshot"
+    assert after["last_command"]["result"] == "ok"
+    assert "focus_evidence" not in raw
+    observation = {
+        **raw,
+        "objective": "5x",
+        "position_rotations": coordinates(stage),
+        "stage_before": copy.deepcopy(stage),
+        "stage_after": copy.deepcopy(stage),
+        "bindings": {
+            "microscope_instance": raw["instance"],
+            "camera_session": raw["camera_session"],
+            "image_space": raw["image_space"],
+        },
+    }
+    plain = finish_record(copy.deepcopy(observation), None, before, after)
+    assert plain["focus"]["verified"] is False
+    linked = finish_record(observation, context, before, after)
+    assert linked["focus"]["verified"] is True
+    assert linked["focus"]["evidence"]["completion"] == proof
+    assert linked["focus"]["source"] == "autofocus_before_capture"
+    assert after["focus_position_pulses"] is None and after["focus_zero_known"] is False
+    assert after["motor_power"]["focus"]["enabled"] is False
+    assert rig.service._reference is None
 
 
 @pytest.mark.parametrize(

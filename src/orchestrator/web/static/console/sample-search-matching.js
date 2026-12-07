@@ -6,8 +6,11 @@
 })(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
   const LENSES = ["5x", "20x", "50x"], MAX_IMAGE_BYTES = 20 * 1024 * 1024, MAX_IMAGE_PIXELS = 40_000_000;
+  const CONFIDENCE_KEY = "ai-chemistry.sample-search.match-confidence-v1";
+  const validThreshold = value => value !== "" && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100;
   const i18n = {
     en: {
+      threshold: "Acceptance threshold (0–100)", thresholdHelp: "Default 60. Lower values accept weaker evidence. Change this value, then select Test matching to calculate a new result.", thresholdInvalid: "Enter an acceptance threshold from 0 to 100.", thresholdChanged: "Threshold changed. Select Test matching to evaluate it. The result below still uses its saved threshold.", confidence: "Confidence score", confidenceHelp: "A combined matching-quality score, not a probability that the target is correct. Image geometry checks still apply.", accepted: "Meets threshold", belowThreshold: "Below threshold", low_confidence: "Below threshold", savedThreshold: "Result threshold", factors: "Score breakdown", agreement: "Consistent matches", support: "Number of supporting points", accuracy: "Geometric accuracy", spread: "Feature spread", weight: "weight", confidenceUnknown: "This report has no confidence score.",
       references: "Reference images", matching: "Test matching", set: "Reference set", name: "Set name", chip: "Chip ID (optional)", clear: "Clear message",
       newSet: "New reference set", save: "Save changes", remove: "Delete set", reload: "Reload saved set", none: "No saved reference sets", saved: "Saved", unsaved: "Unsaved changes", saving: "Saving…", revision: "Revision",
       deleteConfirm: "Delete this reference set and all its images?", discardConfirm: "Discard unsaved changes to this reference set?", nameError: "Enter a reference set name.",
@@ -28,6 +31,7 @@
       savedImageMissing: "This saved set has no image for the selected objective.", captureFailed: "The microscope image was not captured. Check acquisition status and try again.", captureInvalid: "The new capture has no usable image. Capture again.", previousResult: "Previous result (earlier inputs)", exportPrevious: "Export previous result", editor: "Reference editor", updated: "Updated",
     },
     zh: {
+      threshold: "接受阈值（0–100）", thresholdHelp: "默认 60。降低阈值会接受较弱的证据。修改后点击测试匹配，重新计算结果。", thresholdInvalid: "请输入 0 到 100 的接受阈值。", thresholdChanged: "阈值已修改。点击测试匹配才能重算。下方结果仍使用已存阈值。", confidence: "置信分数", confidenceHelp: "这是综合匹配质量分数，不是目标正确的概率。图像几何检查仍适用。", accepted: "达到阈值", belowThreshold: "低于阈值", low_confidence: "低于阈值", savedThreshold: "结果阈值", factors: "分数明细", agreement: "一致匹配比例", support: "支持点数量", accuracy: "几何精度", spread: "特征分布", weight: "权重", confidenceUnknown: "此报告没有置信分数。",
       references: "参考图像", matching: "匹配测试", set: "参考集", name: "参考集名称", chip: "芯片 ID（可选）", clear: "清除消息",
       newSet: "新建参考集", save: "保存修改", remove: "删除参考集", reload: "重新加载已存参考集", none: "没有已存参考集", saved: "已保存", unsaved: "未保存", saving: "保存中…", revision: "版本",
       deleteConfirm: "删除此参考集及其全部图像？", discardConfirm: "放弃此参考集的未存修改？", nameError: "请输入参考集名称。",
@@ -73,6 +77,8 @@
     let state = null, matching = { operation: { status: "idle" } }, source = null, snapshot = null, candidate = 0, pendingCapture = null;
     let matchSelected = "", matchObjective = "5x", loadedReference = null, referenceNotice = "", activeJob = null, previousResult = null;
     let visible = false, busy = false, polling = false, timer = null, generation = 0, referenceGeneration = 0, refreshQueued = false, newIndex = 0, renderSignature = "", dismissedStatus = "";
+    let confidenceThreshold = "60";
+    try { const saved = environment.localStorage?.getItem(CONFIDENCE_KEY); if (saved !== null && saved !== undefined && validThreshold(saved)) confidenceThreshold = saved; } catch (_) { /* Browser storage is optional. */ }
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
     const t = key => i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key;
     const displayTime = value => { const date = new Date(typeof value === "number" ? value * 1000 : value); return value && Number.isFinite(date.getTime()) ? date.toLocaleString(api.lang?.() === "zh" ? "zh-CN" : "en-US", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"; };
@@ -243,11 +249,12 @@
     async function start() {
       const reference = loadedReference;
       if (busy || running() || !reference || !source || source.objective !== reference.objective) return;
+      if (!validThreshold(confidenceThreshold)) { setError(t("thresholdInvalid")); return; }
       if (savedSet(reference.id)?.revision !== reference.revision) { checkLoadedReference(); render(); return; }
       busy = true; ++generation; error = ""; dismissedStatus = ""; candidate = 0;
       snapshot = { reference: copy(reference.lens), image: copy(source), objective: reference.objective, reference_id: reference.id, revision: reference.revision };
       render();
-      try { matching = await api.request("matching/start", { reference_id: reference.id, reference_revision: reference.revision, objective: reference.objective, ...(source.observation_id ? { observation_id: source.observation_id } : { image_id: source.image_id }) }); activeJob = matching.operation?.id || null; }
+      try { matching = await api.request("matching/start", { reference_id: reference.id, reference_revision: reference.revision, objective: reference.objective, confidence_threshold: Number(confidenceThreshold), ...(source.observation_id ? { observation_id: source.observation_id } : { image_id: source.image_id }) }); activeJob = matching.operation?.id || null; }
       catch (failure) { error = failure.message; if (/reference.*(changed|exist)/i.test(error)) { loadedReference = null; referenceNotice = t("referenceChanged"); refreshQueued = true; } }
       finally { await finishMutation(); }
     }
@@ -354,6 +361,8 @@
       nodes.load = button("load", loadReference);
       nodes.testUpload = h("input", { type: "file", accept: "image/png,image/jpeg,.png,.jpg,.jpeg", "data-role": "ssm-upload-test", onchange: event => upload(event, true) });
       nodes.capture = button("capture", capture); nodes.start = button("start", start, "start", true); nodes.cancel = button("cancel", cancel);
+      nodes.threshold = h("input", { type: "number", min: 0, max: 100, step: "any", value: confidenceThreshold, "data-role": "ssm-confidence-threshold", oninput: event => { confidenceThreshold = event.target.value; if (validThreshold(confidenceThreshold)) { try { environment.localStorage?.setItem(CONFIDENCE_KEY, confidenceThreshold); } catch (_) { /* Browser storage is optional. */ } } render(); } });
+      nodes.thresholdNotice = h("p", { class: "ss-muted", "data-role": "ssm-threshold-notice", role: "status" });
       nodes.sourceInfo = h("p", { class: "ss-muted", "data-role": "ssm-source-info" }); nodes.captureNote = h("p", { class: "ss-muted", "data-role": "ssm-capture-note" });
       nodes.matchReferenceStatus = h("p", { class: "ss-muted", "data-role": "ssm-match-reference-status" });
       nodes.matchStatus = h("span", { "data-role": "ssm-match-status" }); nodes.clearStatus = button("clear", () => { dismissedStatus = JSON.stringify(matching.operation); render(); }, "clear-status");
@@ -364,7 +373,7 @@
           h("div", { class: "ss-row ssm-load-row" }, h("div", { class: "ssm-selectors" }, field("set", nodes.matchSet), field("objective", nodes.matchObjective)), nodes.load), nodes.matchReferenceStatus,
           h("div", { class: "ssm-input-grid" }, h("div", { class: "ss-stack" }, field("uploadTest", nodes.testUpload), h("p", { class: "ss-muted", text: t("fileHelp") })),
             h("div", { class: "ss-stack" }, h("div", { class: "ss-row" }, nodes.capture), nodes.captureNote)),
-          nodes.sourceInfo, h("div", { class: "ss-row" }, nodes.start, nodes.cancel), status), nodes.results);
+          nodes.sourceInfo, h("div", { class: "ssm-threshold-setting" }, field("threshold", nodes.threshold), h("p", { class: "ss-muted", text: t("thresholdHelp") })), nodes.thresholdNotice, h("div", { class: "ss-row" }, nodes.start, nodes.cancel), status), nodes.results);
       host.replaceChildren(nodes.error, nodes.referencePanel, nodes.matchPanel);
       render();
     }
@@ -375,8 +384,19 @@
       for (const [key, control] of Object.entries(nodes.modes || {})) { control.setAttribute("aria-pressed", String(key === mode)); control.disabled = busy || !lens(); }
       if (nodes.save) nodes.save.disabled = busy || item?.conflict || !dirty(item);
       if (nodes.reload) nodes.reload.hidden = !item?.set.id;
-      if (nodes.start) nodes.start.disabled = busy || running() || !loadedReference || !source || source.objective !== loadedReference.objective;
+      if (nodes.start) nodes.start.disabled = busy || running() || !loadedReference || !source || source.objective !== loadedReference.objective || !validThreshold(confidenceThreshold);
       renderManager();
+    }
+    function confidenceView(data, chosen) {
+      const scored = Number.isFinite(chosen?.confidence_score), threshold = Number.isFinite(data?.confidence_threshold) ? data.confidence_threshold : null;
+      const acceptance = typeof chosen?.accepted === "boolean" ? t(chosen.accepted ? "accepted" : "belowThreshold") : t("unknown");
+      const factors = Object.entries(chosen?.confidence_factors || {}).filter(([, value]) => Number.isFinite(value?.score) && Number.isFinite(value?.weight));
+      const factorCards = factors.map(([key, value]) => h("div", { class: "ss-confidence-factor" }, h("span", { text: t(key) }), h("meter", { min: 0, max: 100, value: value.score, "aria-label": t(key) }), h("span", { text: `${value.score.toFixed(1)} / 100 · ${t("weight")} ${Math.round(value.weight * 100)}%` })));
+      return h("section", { class: "ss-confidence", "data-role": "ssm-confidence" },
+        h("div", { class: "ss-confidence-summary" }, h("div", {}, h("span", { class: "ss-muted", text: t("confidence") }), h("strong", { text: scored ? chosen.confidence_score.toFixed(1) + " / 100" : "—" })),
+          h("div", {}, h("span", { class: "ss-muted", text: t("savedThreshold") }), h("strong", { text: threshold === null ? t("unknown") : String(threshold) })), h("span", { class: "ss-badge", text: scored ? acceptance : t("unknown") })),
+        h("p", { class: "ss-muted", text: scored ? t("confidenceHelp") : t("confidenceUnknown") }),
+        ...(factors.length ? [h("details", {}, h("summary", { text: t("factors") }), h("div", { class: "ss-confidence-factors" }, ...factorCards)), h("small", { class: "ss-muted", text: data.confidence_version || t("unknown") })] : []));
     }
     function renderResults() {
       const data = result(), signature = JSON.stringify([data, candidate, source, loadedReference, previousResult?.operation?.id, api.lang?.()]); if (signature === renderSignature) return; renderSignature = signature;
@@ -387,11 +407,12 @@
       const images = h("div", { class: "ssm-comparison" }, h("div", { class: "ss-stack" }, h("h3", { text: t("reference") }), imageView(reference, "loadFirst", { reference: true, points: referencePoints })),
         h("div", { class: "ss-stack" }, h("h3", { text: t("testImage") }), imageView(observed, "testEmpty", { anchor: chosen?.target_anchor || chosen?.anchor, polygon: chosen?.polygon || chosen?.projected_polygon, points: observedPoints })));
       if (!data) { nodes.results.replaceChildren(h("h2", { text: t("result") }), h("p", { class: "ss-muted", text: t("noResult") }), images, ...previousResult ? [h("div", { class: "ssm-previous ss-toolbar-inline" }, h("span", { class: "ss-muted", text: t("previousResult") }), button("exportPrevious", () => exportResult(previousResult)))] : []); return; }
-      const candidateSelect = h("select", { "data-role": "ssm-candidate", onchange: event => { candidate = Number(event.target.value); renderResults(); } }, ...options.map((value, index) => h("option", { value: index, text: `${t("candidate")} ${index + 1} · ${t("inliers")}: ${value.inliers ?? value.inlier_count ?? "—"}` })));
+      const candidateSelect = h("select", { "data-role": "ssm-candidate", onchange: event => { candidate = Number(event.target.value); renderResults(); } }, ...options.map((value, index) => h("option", { value: index, text: `${t("candidate")} ${index + 1} · ${Number.isFinite(value.confidence_score) ? value.confidence_score.toFixed(1) + " / 100 · " + t(value.accepted === true ? "accepted" : value.accepted === false ? "belowThreshold" : "unknown") : t("inliers") + ": " + (value.inliers ?? value.inlier_count ?? "—")}` })));
       candidateSelect.value = String(candidate);
       const metrics = [["rotation", chosen?.rotation_deg ?? chosen?.rotation], ["scale", chosen?.scale], ["inliers", chosen?.inliers ?? chosen?.inlier_count], ["error", chosen?.residual_px ?? chosen?.reprojection_error_px ?? chosen?.rms_error_px ?? chosen?.error_px]], anchor = chosen?.target_anchor || chosen?.anchor;
       const evidence = matching.operation?.reference;
       nodes.results.replaceChildren(...[h("div", { class: "ss-toolbar-inline" }, h("h2", { text: t("result") + " · " + t(data.status || data.outcome || "unknown"), "data-role": "ssm-result-outcome" }), button("export", () => exportResult())),
+        confidenceView(data, chosen),
         evidence ? h("p", { class: "ss-muted", text: `${evidence.name} · ${evidence.objective} · ${t("revision")} ${evidence.revision}` }) : null,
         observed ? h("p", { class: "ss-muted", text: sourceInfo({ ...observed, objective: evidence?.objective || snapshot?.objective }) }) : null,
         data.message ? h("p", { class: "ss-muted", text: data.message }) : null, options.length ? field("candidate", candidateSelect) : null, options.length > 1 ? h("p", { class: "ss-muted", text: t("candidateHelp") }) : null,
@@ -404,7 +425,10 @@
       nodes.referencePanel.hidden = section !== "references"; nodes.matchPanel.hidden = section !== "matching";
       nodes.error.hidden = !error; nodes.errorText.textContent = error;
       for (const key of ["objective", "name", "chip", "reload", "referenceUpload", "newSet", "refresh"]) if (nodes[key]) nodes[key].disabled = busy;
-      for (const key of ["matchSet", "matchObjective", "testUpload"]) nodes[key].disabled = busy || running() || pendingCapture !== null;
+      for (const key of ["matchSet", "matchObjective", "testUpload", "threshold"]) nodes[key].disabled = busy || running() || pendingCapture !== null;
+      const savedThreshold = result()?.confidence_threshold;
+      nodes.thresholdNotice.textContent = !validThreshold(confidenceThreshold) ? t("thresholdInvalid") : Number.isFinite(savedThreshold) && Number(confidenceThreshold) !== savedThreshold ? t("thresholdChanged") : "";
+      nodes.thresholdNotice.hidden = !nodes.thresholdNotice.textContent;
       nodes.load.disabled = busy || running() || !matchSelected;
       nodes.capture.disabled = busy || running() || pendingCapture !== null || !captureCurrent || !canCapture();
       nodes.cancel.disabled = !running();

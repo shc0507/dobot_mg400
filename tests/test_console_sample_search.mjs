@@ -67,6 +67,15 @@ test("manual calibration keeps competing edits disabled during capture and leave
   assert.equal(p.role("stop").disabled, false);
 });
 
+test("active scan state blocks competing calibration when the scan view is not polled", () => {
+  const p = setup(); p.role("tab-xy").click();
+  p.ui._test.apply(state({ scan_busy: true }));
+  for (const role of ["name", "pixel-x", "pixel-y", "objective", "capture", "record", "save"]) assert.equal(p.role(role).disabled, true, role);
+  assert.equal(p.role("stop").disabled, false);
+  p.ui._test.apply(state({ scan_busy: false }));
+  assert.equal(p.role("capture").disabled, false);
+});
+
 test("server DEMO uses only the real local stage lease while live calibration still requires both devices", async () => {
   const demo = setup(state({ has_control: false }), undefined, { api: { owns: device => device === "stage" } });
   assert.equal(demo.role("take").textContent, "Take stage control");

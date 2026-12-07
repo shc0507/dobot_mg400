@@ -133,6 +133,9 @@ class SampleSearchManager:
             raise ValueError("Sample Search is closed.")
         if self.active is not None:
             raise ValueError("Wait for the current Sample Search operation or press Stop.")
+        scan = getattr(self, "scan", None)
+        if scan is not None and scan.busy:
+            raise ValueError("Pause or stop automatic search before another operation.")
         if not owned:
             raise ValueError("Take control of both stage and microscope first.")
 
@@ -297,6 +300,7 @@ class SampleSearchManager:
                 {
                     "demo": self.demo,
                     "has_control": owned,
+                    "scan_busy": bool(getattr(self, "scan", None) and self.scan.busy),
                     "operation": session["operation"],
                     "position": coordinates(stage),
                     "stage_ready": stage_ready,
@@ -767,6 +771,9 @@ class SampleSearchManager:
                     self.active = None
 
     def cancel(self, page=None):
+        scan = getattr(self, "scan", None)
+        if scan is not None:
+            scan.cancel(page)
         matching = getattr(self, "matching", None)
         if matching is not None:
             matching.cancel(page)
@@ -787,6 +794,9 @@ class SampleSearchManager:
     def close(self):
         self.closed = True
         self.cancel()
+        scan = getattr(self, "scan", None)
+        if scan is not None:
+            scan.close()
         matching = getattr(self, "matching", None)
         if matching is not None:
             matching.close()

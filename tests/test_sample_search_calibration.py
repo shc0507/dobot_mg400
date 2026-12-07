@@ -167,9 +167,7 @@ def test_separate_profiles_readiness_bindings_and_recalculated_diagnostics():
     corrupt["lenses"]["5x"]["fit"]["matrix_px_per_rotation"][0][0] = 999
     assert validate_calibration(corrupt) == xy
     assert calibration_compatibility(xy, bindings())["compatible"]
-    assert not calibration_compatibility(xy, bindings() | {"camera_session": "restarted"})[
-        "compatible"
-    ]
+    assert calibration_compatibility(xy, bindings() | {"camera_session": "restarted"})["compatible"]
     unknown = new_calibration("xy")
     assert not calibration_complete(unknown)
     with pytest.raises(ValueError, match="bindings"):
@@ -184,6 +182,28 @@ def test_separate_profiles_readiness_bindings_and_recalculated_diagnostics():
     assert other["lenses"]["20x"]["fit"]["repeatability_max_rotations"] > 0
     with pytest.raises(ValueError):
         set_points(other, "5x", points())
+
+
+@pytest.mark.parametrize("kind", ["xy", "offset"])
+@pytest.mark.parametrize("saved_session", ["previous-session", None])
+def test_calibration_reuse_keeps_session_metadata_without_requiring_a_match(kind, saved_session):
+    saved = bindings() | {
+        "camera_session": saved_session,
+        "microscope_instance": saved_session,
+    }
+    profile = new_calibration(kind, bindings=saved)
+    if kind == "xy":
+        profile = calculate_profile(set_points(profile, "5x", points()), "5x")
+    else:
+        for lens in ("20x", "50x"):
+            profile = set_offset_pairs(profile, lens, offsets())
+    before = copy.deepcopy(profile)
+    current = bindings() | {"camera_session": "new-camera", "microscope_instance": "new-service"}
+    assert calibration_complete(profile)
+    assert calibration_compatibility(profile, current) == {"compatible": True, "mismatches": []}
+    assert profile == before
+    changed = calibration_compatibility(profile, current | {"stage_reference_revision": 3})
+    assert changed == {"compatible": False, "mismatches": ["stage_reference_revision"]}
 
 
 def test_profile_store_edit_in_place_conflict_save_as_new_and_upload(tmp_path):

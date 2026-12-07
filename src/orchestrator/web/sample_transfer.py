@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from labkit.errors import ServiceError
+from orchestrator.transfer_feedback import CompletionFeedback
 from orchestrator.transfer_motion import (
     AXES,
     JOG_ROTATIONS,
@@ -31,6 +32,13 @@ from orchestrator.transfer_profiles import (
     position_name,
     record_endpoint,
     record_position,
+)
+from orchestrator.transfer_retry import (
+    MAX_RETRIES,
+    NATIVE_MISS,
+    PositionMiss,
+    failure_details,
+    position_with_retries,
 )
 from stage_controller.protocol import ENCODER_NOISE_COUNTS
 
@@ -62,8 +70,10 @@ class LiveTransferAdapter:
         state = item.adapter.state()
         return item.adapter.owned(state) and console._owned("stage", page) is item
 
-    def stage_state(self, page):
-        return self.service.console.read("stage", "api/state")
+    def stage_state(self, page, *, timeout=None):
+        if timeout is None:
+            return self.service.console.read("stage", "api/state")
+        return self.service.console.read("stage", "api/state", timeout=timeout)
 
     def position(self, page, **params):
         return self.service.console.command("stage", page, "move_to_position_guarded", params)
@@ -178,6 +188,12 @@ class SampleTransfer:
                     "phase",
                     "completed_axes",
                     "total_axes",
+                    "position_retry",
+                    "position_retry_history",
+                    "feedback_recovery",
+                    "feedback_recovery_history",
+                    "error_code",
+                    "failure",
                 )
             }
             operation.update(mine=current["page"] == page, settling=not current["done"].is_set())
@@ -306,6 +322,13 @@ class SampleTransfer:
         self._check(operation)
         stage = self.adapter.stage_state(operation["page"])
         self._check(operation)
+        self._stage_context(operation, stage)
+        if not stage.get("connected"):
+            raise ValueError("Fresh stage encoder feedback is unavailable.")
+        return stage
+
+    def _stage_context(self, operation, stage):
+        """Check identity and Stop independently of temporary feedback availability."""
         if (
             stage.get("instance") != operation["instance"]
             or stage.get("reference_revision") != operation["reference_revision"]
@@ -317,9 +340,6 @@ class SampleTransfer:
             raise ValueError("The stage process or reference changed. Start a new move.")
         if stage.get("stop_epoch") != operation["stop_epoch"]:
             raise Cancelled()
-        if not stage.get("connected"):
-            raise ValueError("Fresh stage encoder feedback is unavailable.")
-        return stage
 
     @staticmethod
     def _all_idle(stage):
@@ -334,11 +354,29 @@ class SampleTransfer:
         self._all_idle(stage)
         return stage
 
-    def _wait(self, operation, motor, target, command_id, slack_counts=0):
+    def _wait(
+        self,
+        operation,
+        motor,
+        target,
+        command_id,
+        slack_counts=0,
+        *,
+        receipt=None,
+        fixed_positions=None,
+        previous_command=None,
+    ):
         if not isinstance(command_id, str) or not command_id.strip():
             raise ValueError("The stage returned no command completion ID.")
+        feedback = (
+            CompletionFeedback(
+                self, operation, motor, target, receipt, fixed_positions, previous_command
+            )
+            if receipt is not None
+            else None
+        )
         while True:
-            stage = self._stage(operation)
+            stage = feedback.read() if feedback is not None else self._stage(operation)
             axes = motors(stage)
             axis = axes.get(motor, {})
             if not fresh(stage, axis):
@@ -346,15 +384,41 @@ class SampleTransfer:
             if any(not idle(item) for name, item in axes.items() if name != motor):
                 raise ValueError("Another stage axis moved during the move.")
             last = stage.get("last_command") or {}
+            if receipt is not None:
+                if stage.get("instance") != receipt["instance"]:
+                    raise ValueError("The stage process changed during the move.")
+                if (
+                    stage.get("fault")
+                    or stage.get("locked")
+                    or not all(fresh(stage, item) for item in axes.values())
+                ):
+                    raise ValueError("Fresh, healthy encoder feedback is unavailable.")
             if last.get("id") == command_id:
+                if receipt is not None and (
+                    last.get("client") != receipt["client"]
+                    or last.get("action") != "move_to_position_guarded"
+                ):
+                    raise ValueError("The stage command identity changed. The move is not retried.")
                 if last.get("result") == "stopped":
                     raise Cancelled()
                 if last.get("result") not in (None, "ok", "pending", "running"):
+                    if (
+                        receipt is not None
+                        and last.get("result") == "failed"
+                        and last.get("message") == NATIVE_MISS
+                    ):
+                        raise PositionMiss(NATIVE_MISS, axis.get("position_rotations"), last)
                     raise ValueError(last.get("message") or "The stage command failed.")
             if idle(axis) and axis.get("cooldown", 0) <= 0:
                 # The command result must be known before accepting even a near target.
                 if last.get("id") == command_id and last.get("result") == "ok":
                     if not reached(axis, target, slack_counts):
+                        if receipt is not None:
+                            raise PositionMiss(
+                                "The motor stopped before reaching its encoder target.",
+                                axis.get("position_rotations"),
+                                last,
+                            )
                         raise ValueError("The motor stopped before reaching its encoder target.")
                     return
             operation["cancelled"].wait(SAMPLE_INTERVAL)
@@ -375,7 +439,9 @@ class SampleTransfer:
                     operation.update(
                         motor=motor, target_rotations=target, message=f"Moving {motor}."
                     )
-                if not reached(axis, target):
+                if jog is None and operation.get("position_retries", 0):
+                    position_with_retries(self, operation, motor, target, stage)
+                elif not reached(axis, target):
                     self._check(operation)
                     params = {
                         "motor": motor,
@@ -421,6 +487,14 @@ class SampleTransfer:
             with self.lock:
                 if not operation["cancelled"].is_set():
                     operation.update(status="failed", message=str(exc))
+                    if operation.get("position_retries"):
+                        failure = failure_details(operation, exc)
+                        operation.update(error_code=failure["code"], failure=failure)
+                        if (
+                            operation.get("position_retry")
+                            and operation["position_retry"]["outcome"] != "exhausted"
+                        ):
+                            operation["position_retry"]["outcome"] = "aborted"
             self._stop_owned(operation)
         finally:
             operation["done"].set()
@@ -434,16 +508,55 @@ class SampleTransfer:
             return {"outcome": "unknown"}
         return None
 
-    def _launch(self, page, label, stage, targets, jog=None):
+    def _launch(
+        self,
+        page,
+        label,
+        stage,
+        targets,
+        jog=None,
+        *,
+        position_retries=0,
+        retry_guard=None,
+        feedback_guard=None,
+    ):
         operation = self._begin(page, label, stage.get("stop_epoch"), len(targets), stage=stage)
+        if position_retries:
+            operation.update(
+                position_retries=position_retries,
+                retry_guard=retry_guard,
+                feedback_guard=feedback_guard,
+                position_retry_history=[],
+                feedback_recovery_history=[],
+                retry_limits={
+                    name: [axis.get("lower_limit_rotations"), axis.get("upper_limit_rotations")]
+                    for name, axis in motors(stage).items()
+                },
+            )
         threading.Thread(target=self._run, args=(operation, targets, jog), daemon=True).start()
         return self.operation_state(page)
 
-    def start_coordinates(self, page, target, stop_epoch=None):
+    def start_coordinates(
+        self,
+        page,
+        target,
+        stop_epoch=None,
+        *,
+        position_retries=0,
+        retry_guard=None,
+        feedback_guard=None,
+    ):
         """Move X/Y or Insert to rotations without creating or selecting a profile.
 
         With stop_epoch (the stage stop count when the operator chose the target),
-        refuse the move when the stage stopped since then."""
+        refuse the move when the stage stopped since then. Internal callers can
+        opt into bounded retries of confirmed absolute-position misses."""
+        if type(position_retries) is not int or not 0 <= position_retries <= MAX_RETRIES:
+            raise ValueError("Position retries must be an integer from 0 to 10.")
+        if retry_guard is not None and not callable(retry_guard):
+            raise ValueError("The internal position retry guard must be callable.")
+        if feedback_guard is not None and not callable(feedback_guard):
+            raise ValueError("The internal feedback guard must be callable.")
         if not isinstance(target, dict) or set(target) not in ({"x", "y"}, {"insert"}):
             raise ValueError("Send target with x and y, or insert only.")
         if not all(finite(value) for value in target.values()):
@@ -457,7 +570,21 @@ class SampleTransfer:
             raise ServiceError(409, "The stage stopped after this target was chosen.")
         if not all(target_ready(stage, motor, value) for motor, value in targets):
             raise ValueError("Auto calibrate the stage and keep targets within its current limits.")
-        return self._launch(page, target, stage, targets)
+        if position_retries and (
+            not isinstance(stage.get("instance"), str)
+            or not stage["instance"].strip()
+            or type(stage.get("reference_revision")) is not int
+        ):
+            raise ValueError("Position retries require the stage process and reference identities.")
+        return self._launch(
+            page,
+            target,
+            stage,
+            targets,
+            position_retries=position_retries,
+            retry_guard=retry_guard,
+            feedback_guard=feedback_guard,
+        )
 
     def start(self, page, target):
         if target not in ("fully_out", "fully_in"):

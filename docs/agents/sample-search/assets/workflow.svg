@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1286" height="1084" viewBox="0 0 1286 1084" role="img" aria-labelledby="title desc">
 <title id="title">Proposed Sample Search workflow</title>
-<desc id="desc">Explore the furnace window opening at 5x with brief capture stops. Map the boundary and match each view, then save a candidate image and physical footprint. Try direct alignment at 20x. A usable image with no match permits a search only within the saved 5x footprint. After 20x confirmation, save its footprint and try direct alignment at 50x. A usable image with no match permits the 50x fallback only within the confirmed 20x footprint. Success requires final verification. A rejected 20x candidate returns to the saved 5x exploration queue. An unresolved 50x result stops for review and preserves the confirmed 20x result. Only a supported opening boundary and complete usable coverage without a match support a not-found result. Unresolved results do not permit a whole-window high-magnification search.</desc>
+<desc id="desc">Explore the furnace window at 5x with brief capture stops. Record all views, infer all four edge directions, then rank distinct target areas after the survey. Return to the best eligible area if it meets the threshold. Save its checked image and footprint. Later proposed phases try direct alignment at 20x, with fallback only within the saved 5x footprint, then at 50x within the confirmed 20x footprint. Partial survey evidence does not authorize automatic target selection. Unconfirmed final images remain explicit. An unresolved 50x result preserves the confirmed 20x result. Unresolved results do not permit a whole-window high-magnification search.</desc>
 <style>
 :root { color-scheme: light dark; }
 .ink { fill: #173044; }
@@ -41,16 +41,17 @@
 <text x="36" y="80" font-size="20" class="muted" font-weight="400" text-anchor="start">Proposed workflow · Direct alignment comes before a bounded local search.</text>
 <rect x="36" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
 <text x="60" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">5x · WINDOW OPENING</text>
-<text x="60" y="204" font-size="24" class="ink" font-weight="700" text-anchor="start">Search for a rough match</text>
+<text x="60" y="204" font-size="24" class="ink" font-weight="700" text-anchor="start">Explore, then rank areas</text>
 <text x="60" y="241" font-size="20" class="muted" font-weight="400" text-anchor="start">Brief stops, overlapping views.</text>
-<text x="60" y="270" font-size="20" class="muted" font-weight="400" text-anchor="start">Map opening and match each view.</text>
+<text x="60" y="270" font-size="20" class="muted" font-weight="400" text-anchor="start">Record all views and edge evidence.</text>
 <rect x="490" y="130" width="365" height="158" rx="16" class="blue" stroke-width="1.5"/>
-<text x="514" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">SAVE THE 5x VIEW</text>
-<text x="514" y="207" font-size="21" class="muted" font-weight="400" text-anchor="start">Save the image, stage position,</text>
-<text x="514" y="236" font-size="21" class="muted" font-weight="400" text-anchor="start">and physical footprint.</text>
-<text x="514" y="265" font-size="21" class="muted" font-weight="400" text-anchor="start">Keep the candidate identity.</text>
+<text x="514" y="166" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">RETURN TO THE BEST 5x AREA</text>
+<text x="514" y="207" font-size="21" class="muted" font-weight="400" text-anchor="start">If eligible and threshold met,</text>
+<text x="514" y="236" font-size="21" class="muted" font-weight="400" text-anchor="start">return and check a fresh image.</text>
+<text x="514" y="265" font-size="21" class="muted" font-weight="400" text-anchor="start">Save measured pose and footprint.</text>
 <path d="M401 209 H490" class="line" marker-end="url(#arrow)"/>
-<text x="445" y="194" font-size="17" class="muted" font-weight="400" text-anchor="middle">Found</text>
+<text x="445" y="174" font-size="16" class="muted" font-weight="400" text-anchor="middle">Survey</text>
+<text x="445" y="194" font-size="16" class="muted" font-weight="400" text-anchor="middle">finished</text>
 <path d="M672 288 V349" class="line" marker-end="url(#arrow)"/>
 <rect x="490" y="350" width="365" height="142" rx="16" class="paper" stroke-width="1.5"/>
 <text x="514" y="386" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">20x · DIRECT ALIGNMENT</text>
@@ -94,10 +95,10 @@
 <rect x="36" y="350" width="365" height="468" rx="16" class="amber" stroke-width="1.5"/>
 <text x="60" y="388" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">IF VERIFICATION STILL FAILS</text>
 <text x="60" y="429" font-size="24" class="ink" font-weight="700" text-anchor="start">Keep the result explicit</text>
-<text x="60" y="470" font-size="20" class="muted" font-weight="400" text-anchor="start">Usable coverage complete:</text>
-<text x="60" y="502" font-size="20" class="muted" font-weight="400" text-anchor="start">No match: not found.</text>
-<text x="60" y="534" font-size="20" class="muted" font-weight="400" text-anchor="start">Multiple matches: ambiguous.</text>
-<text x="60" y="566" font-size="20" class="muted" font-weight="400" text-anchor="start">Missing evidence: incomplete.</text>
+<text x="60" y="470" font-size="20" class="muted" font-weight="400" text-anchor="start">Partial survey: no target return.</text>
+<text x="60" y="502" font-size="20" class="muted" font-weight="400" text-anchor="start">No accepted area: retain ranking.</text>
+<text x="60" y="534" font-size="20" class="muted" font-weight="400" text-anchor="start">Final match failed: unconfirmed.</text>
+<text x="60" y="566" font-size="20" class="muted" font-weight="400" text-anchor="start">Inferred edges do not prove coverage.</text>
 <path d="M60 592 H377" class="amber-line"/>
 <text x="60" y="632" font-size="20" class="muted" font-weight="400" text-anchor="start">20x rejection: next 5x candidate.</text>
 <text x="60" y="663" font-size="20" class="muted" font-weight="400" text-anchor="start">50x unresolved: stop for review.</text>

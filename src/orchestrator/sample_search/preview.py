@@ -16,6 +16,7 @@ class PreviewAcquisition:
         stage_stopper=None,
         stage_owner=None,
         *,
+        stage_mover=None,
         clock=None,
         sleep=None,
     ):
@@ -23,12 +24,16 @@ class PreviewAcquisition:
         self.stage_reader = stage_reader
         self.stage_stopper = stage_stopper
         self.stage_owner = stage_owner
+        self.stage_mover = stage_mover
         self.origin = None
         self.objective = "5x"
         self.frame = 0
         self.position = {"x": 2.0, "y": 2.0, "insert": 5.0}
         self.epoch = 0
         self.focus_verified = False
+        self.focus_run = None
+        self.last_command = None
+        self.stage_command = {"id": uuid4().hex, "action": "preview_initial_state", "demo": True}
         self.session = uuid4().hex
         self.stage_seq = 0
         self.clock = clock or time.monotonic
@@ -47,6 +52,7 @@ class PreviewAcquisition:
             "stop_epoch": self.epoch,
             "connected": True,
             "demo": True,
+            "last_command": copy.deepcopy(self.stage_command),
             "seq": self.stage_seq,
             "sampled_at": self.clock(),
             "motors": [
@@ -79,15 +85,32 @@ class PreviewAcquisition:
             "busy": False,
             "locked": False,
             "demo": True,
+            "focus_position_pulses": 0,
+            "last_command": copy.deepcopy(self.last_command),
             "turret_profile": {"id": "preview", "digest": "preview", "ready": True},
-            "autofocus_run": {"verified": self.focus_verified, "demo": True},
+            "autofocus_run": {
+                "id": self.focus_run,
+                "objective_id": LENS_IDS[self.objective],
+                "verified": self.focus_verified,
+                "demo": True,
+            },
         }
 
     def move(self, page, target, check):
         check()
+        if self.stage_mover is not None:
+            self.stage_mover(page, target, check)
+            self.focus_verified = False
+            return
         if self.stage_reader is not None:
             raise ValueError("Move the shared preview stage through the Motion controls.")
         self.position.update(target)
+        self.stage_command = {
+            "id": uuid4().hex,
+            "action": "position",
+            "result": "ok",
+            "demo": True,
+        }
         self.focus_verified = False
 
     def command(self, page, action, params, check):
@@ -97,6 +120,14 @@ class PreviewAcquisition:
             self.focus_verified = False
         elif action == "autofocus":
             self.focus_verified = True
+            self.focus_run = uuid4().hex
+        self.last_command = {
+            "id": uuid4().hex,
+            "client": page,
+            "action": action,
+            "result": "ok",
+            "demo": True,
+        }
         return {"demo": True, "verified": action == "autofocus"}, self.microscope()
 
     def capture(self, page, check, *, progress=None, context=None):

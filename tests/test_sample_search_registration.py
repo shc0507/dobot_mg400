@@ -134,7 +134,6 @@ def test_profile_strict_roundtrip_and_exact_binding():
     for key, replacement in [
         ("stage_instance", "stage-b"),
         ("stage_reference_revision", 2),
-        ("camera_session", "camera-b"),
         ("crop", [0, 0, 640, 480]),
         ("optical_setup", "window-b"),
         ("turret_profile_revision", "revision-b"),
@@ -146,6 +145,39 @@ def test_profile_strict_roundtrip_and_exact_binding():
     unknown = new_profile("Unknown", bindings() | {"stage_instance": None})
     assert not is_complete(unknown)
     assert not compatibility(unknown, unknown["bindings"])["compatible"]
+
+
+def test_legacy_profile_reuse_ignores_session_metadata_without_rewriting_it():
+    value = profile()
+    assert compatibility(
+        value, bindings() | {"camera_session": "camera-b", "microscope_instance": "service-b"}
+    ) == {"compatible": True, "mismatches": []}
+    assert value["bindings"] == bindings()
+
+
+@pytest.mark.parametrize("current_insert", [{}, {"insert_rotations": 28}])
+def test_legacy_registration_and_imported_calibration_reuse_ignore_insert(current_insert):
+    from orchestrator.sample_search.calibration_profiles import (
+        calibration_compatibility,
+        calibration_complete,
+        import_legacy,
+    )
+
+    value = profile()
+    value["bindings"]["insert_rotations"] = 3
+    before = copy.deepcopy(value)
+    assert is_complete(value)
+    current = bindings() | current_insert
+    assert compatibility(value, current) == {"compatible": True, "mismatches": []}
+    for kind in ("xy", "offset"):
+        imported = import_legacy(value, kind)
+        assert calibration_complete(imported)
+        assert calibration_compatibility(imported, current) == {
+            "compatible": True,
+            "mismatches": [],
+        }
+        assert imported["bindings"]["insert_rotations"] == 3
+    assert value == before
 
 
 @pytest.mark.parametrize(

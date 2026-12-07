@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from .match_confidence import DEFAULT_CONFIDENCE_THRESHOLD, confidence_threshold
 from .reference_sets import LENSES, decode_image
 
 MAX_PAGES = 32
@@ -140,6 +141,9 @@ class MatchJobs:
         return path
 
     def start(self, page, data, observation=None, capture_path=None):
+        threshold = confidence_threshold(
+            data.get("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD)
+        )
         with self.lock, self.references.lock:
             session = self._page(page)
             if self.active is not None:
@@ -183,6 +187,7 @@ class MatchJobs:
                 "status": "running",
                 "message": "Matching saved images. Equipment does not move.",
                 "started_at": now(),
+                "confidence_threshold": threshold,
                 "reference": {
                     "id": reference["id"],
                     "revision": reference["revision"],

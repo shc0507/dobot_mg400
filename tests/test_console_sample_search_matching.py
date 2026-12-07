@@ -110,21 +110,40 @@ def test_reference_crud_routes_defaults_revisions_and_images(client):
     assert client.get(value["lenses"]["5x"]["image_url"]).status_code == 404
 
 
-def test_uploaded_matching_never_calls_device_operations(client, monkeypatch):
+@pytest.mark.parametrize("threshold", [None, 42.5])
+def test_uploaded_matching_never_calls_device_operations(client, monkeypatch, threshold):
     physical = adapter(client)
     for name in ("move", "command", "capture", "stop", "stop_owned"):
         monkeypatch.setattr(physical, name, lambda *args: pytest.fail("Image match used equipment"))
     monkeypatch.setattr(match_jobs.subprocess, "Popen", completed_process)
     value = reference(client)
     test = post(client, "matching/upload", {"image_base64": encoded()})
-    response = client.post(BASE + "/matching/start", headers=HEADERS, json=start_data(value, test))
+    data = start_data(value, test)
+    if threshold is not None:
+        data["confidence_threshold"] = threshold
+    response = client.post(BASE + "/matching/start", headers=HEADERS, json=data)
     assert response.status_code == 202, response.get_json()
     operation = finished(matching_jobs(client), HEADERS["X-MG400-Client"])
     state = client.get(BASE + "/matching/state", headers=HEADERS).get_json()
     assert operation["status"] == "complete"
+    assert operation["confidence_threshold"] == (60 if threshold is None else threshold)
     assert state["operation"]["test_image"]["source"] == "upload"
     assert client.get(state["operation"]["report_url"]).get_json()["id"] == operation["id"]
     assert client.get(state["operation"]["reference"]["lens"]["image_url"]).status_code == 200
+
+
+@pytest.mark.parametrize("threshold", [True, "60", None, -1, 101])
+def test_matching_route_rejects_invalid_confidence(client, threshold):
+    value = reference(client)
+    test = post(client, "matching/upload", {"image_base64": encoded()})
+    response = client.post(
+        BASE + "/matching/start",
+        headers=HEADERS,
+        json={**start_data(value, test), "confidence_threshold": threshold},
+    )
+    assert response.status_code == 400
+    assert "Confidence threshold" in response.get_json()["error"]
+    assert matching_jobs(client).active is None
 
 
 def test_matching_existing_raw_capture_does_not_capture_again_or_move(client, monkeypatch):

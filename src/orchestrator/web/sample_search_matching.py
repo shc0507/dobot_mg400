@@ -36,14 +36,18 @@ def fields(allowed, required=()):
     return data
 
 
+def get_matching(manager):
+    """Share the saved reference store without starting an image job."""
+    with LOCK:
+        if not hasattr(manager, "matching"):
+            references = ReferenceSetStore(manager.store.root / "references")
+            manager.matching = MatchJobs(manager.evidence_root / "matching", references)
+        return manager.matching
+
+
 def register(blueprint, get_manager, page):
     def workbench():
-        manager = get_manager()
-        with LOCK:
-            if not hasattr(manager, "matching"):
-                references = ReferenceSetStore(manager.store.root / "references")
-                manager.matching = MatchJobs(manager.evidence_root / "matching", references)
-            return manager.matching
+        return get_matching(get_manager())
 
     def prefix():
         return request.path.split("/sample-search", 1)[0] + "/sample-search"
@@ -159,7 +163,14 @@ def register(blueprint, get_manager, page):
     def start():
         client = page()
         data = fields(
-            {"reference_id", "reference_revision", "objective", "image_id", "observation_id"},
+            {
+                "reference_id",
+                "reference_revision",
+                "objective",
+                "image_id",
+                "observation_id",
+                "confidence_threshold",
+            },
             {"reference_id", "reference_revision", "objective"},
         )
         if ("image_id" in data) == ("observation_id" in data):

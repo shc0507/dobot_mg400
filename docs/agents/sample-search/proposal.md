@@ -4,10 +4,11 @@
 
 Status: Phase 0 is accepted and complete for reference images and image-only test matching. Additional image tests are deferred.
 Phase 1 implements measured capture settlement, independent objective compatibility, pinned calibration revisions, and read-only coordinate previews.
-Scanning and physical alignment remain proposed from Phase 2 onward.
+Phase 2 implements bounded automatic 5x exploration, inferred rim handling, checkpoints, per-view scores, top-5 area ranking, and return to the best accepted area after the survey.
 Use the [operating manual](../../sample-search.en.md) for their current controls and limits.
 Phase 0 matching accepts saved or uploaded images without moving equipment, selecting an objective, or running autofocus.
-Window recognition, automatic scanning, and agent commands remain outside the implemented scope.
+The circular or oval furnace opening can exceed the camera view. Rim classification remains an image inference, not proof of complete coverage.
+Automatic 20x/50x refinement and agent commands remain proposed.
 Cross-microscope validation remains necessary before relying on automatic physical alignment.
 
 Find one marked feature within a chip already inside the chamber. Use supplied images from another microscope at **5×, 20×, and 50×**.
@@ -61,12 +62,14 @@ The feature does not depend on an LLM planning individual stage moves or on gene
 
 ## 2. End-to-end workflow
 
+This section describes the complete target workflow. Current execution ends after the 5x candidate check; later phases add 20x and 50x refinement and agent commands.
+
 ![Search workflow and restricted fallback paths](assets/workflow.svg)
 
 1. Select the reference set and microscope registration profile. Start from a view inside the window opening.
 2. Check current stage references, fixed Insert position, selected turret profile, camera, and device availability.
 3. Focus at 5× and start overlapping acquisition. Update window coverage and check the target in each view.
-4. When a plausible candidate appears, pause the broad scan and center it coarsely.
+4. Explore available areas toward all 4 edge directions and retain each view's score and measured coordinates. Rank distinct candidate areas after the survey. Return to the best eligible area only if it meets the saved threshold.
 5. Save a fresh accepted 5× image and its complete physical field footprint.
 6. Switch directly to 20×, compensate for the measured lens-center offset, focus, and try the 20× reference.
 7. If matched, correct its XY offset and verify alignment. Do not start a scan merely because the feature is off-center.
@@ -79,11 +82,11 @@ The feature does not depend on an LLM planning individual stage moves or on gene
 The optional existing 5× → 10× → 20× → 50× autofocus sequence is not the search sequence.
 This feature uses 5× → 20× → 50× and separate focus operations.
 
-A rejected 5× candidate can return the workflow to the remaining 5× queue.
+A rejected higher-magnification candidate can return the future workflow to the saved 5× candidate ranking. Current 5× execution reports failed final verification without silently selecting another area.
 An unresolved 50× search reports the confirmed 20× location and stops for review by default.
 It does not silently expand its search to the whole window.
 
-Once all levels verify the target, the search can finish early. Record unvisited tiles and unresolved boundaries so success does not imply complete window coverage.
+After the 5× survey, higher-magnification work can finish once all required levels verify the target. Record unresolved boundaries so success does not imply complete physical chip coverage.
 
 ## 3. What alignment means
 
@@ -204,6 +207,7 @@ Here, `q` is the stage position that would center the feature under 5×.
 Map each saved field's corner pixels into this common coordinate frame to define its physical search footprint.
 
 Record camera identity, dimensions, crop, binning, orientation, objective, optical setup, and selected turret-profile revision.
+Saved calibration retains `insert_rotations`, `camera_session`, and `microscope_instance` as evidence but ignores mismatches against current state or raw observations. A missing saved Insert coordinate does not require recalibration. Sample Search assumes that the human operator places Insert fully in the furnace; it does not verify this starting position. The operator checks the physical setup before calibration reuse and keeps Insert fixed while collecting points and during an active search. Other calibration bindings remain enforced. Active Insert movement or a restart during an operation still stops further work and invalidates pending frame evidence.
 Record the stage reference used for validation. A new stage reference requires explicit validation before reusing absolute search coordinates.
 Relative scale may remain useful, but it does not restore a previous chip placement.
 
@@ -212,10 +216,15 @@ A planar image transform is not a general correction for radial lens distortion.
 
 ## 6. The 5× search
 
+Current Phase 2 behavior uses calibrated pixel steps, optional initial autofocus, per-view matching, and saved checkpoints. It explores before choosing a destination. A finished survey permits return to the highest-scoring eligible area that meets the saved threshold; partial exploration retains ranking without automatic return. Final image verification is reported separately from arrival.
+The `initial_autofocus` option defaults to true and runs only at the beginning. Setting it to false sends no autofocus commands during the search. Later views, centering, and Resume retain the initial height and record `height_retained` with `verified: false`. This is not a new focus measurement or an absolute height measurement.
+The following design also describes later refinements: specimen-versus-holder classification, cross-tile matching, and recovery from failed higher-magnification candidates are not implemented.
+Rim estimates can limit exploration but never establish complete optical coverage or target absence. The operator supplies the initial view inside the circular or oval opening.
+
 ### Boundary and coverage
 
 Start from a user-positioned view inside the opening. Insert remains fixed at its current inserted position.
-The first version discovers the opening during the search. It does not require the user to teach the chip's corners or map the entire rim first.
+The current version gathers rim evidence during the search without claiming a complete opening outline. It does not require the user to teach the chip's corners or map the entire rim first.
 
 Create an overlapping grid in measured stage coordinates. Maintain a queue of nearby positions whose window coverage remains unknown.
 These positions form the exploration frontier: the boundary between inspected and uninspected space.
@@ -228,15 +237,26 @@ These positions form the exploration frontier: the boundary between inspected an
 6. Confirm suspected rim boundaries from overlapping views. Preserve uncertain edges for further bounded exploration.
 7. Fill unvisited interior regions and coverage gaps before claiming an exhaustive negative result.
 
-Do not infer the window rim from a chip edge, blank image, dark patch, or failed target match.
+A broad dark region connected to the image border is inferred exterior-edge evidence, not a confirmed window rim. A blank image, isolated dark patch, or failed target match alone does not establish an edge.
 Both chip and empty holder can be inside the opening. Their shared movement also cannot distinguish them from the rim.
 Use rim appearance, geometry, and agreement between overlapping observations together.
+
+A usable view can contain a partial side edge. Its direction limits travel toward the dark side while permitting movement along or away from the edge. A side edge alone does not require turnback. When turnback is required, abandon the current target and return along the recorded interior route in calibrated, bounded steps. Each return step waits for settlement and captures another image without autofocus. A usable measured return view can retain a partial side edge as the new route anchor. Pause when no recorded return route exists, return motion makes no measured progress, or the final view remains unusable. Native limits, faults, identity/control checks, and time/view budgets remain enforced. A budget can end the return as incomplete. Keep edge observations as unresolved coverage gaps.
+
+An arrival warning does not discard usable, overlapping measured route connections. Retain these connections as approximate and plan from actual measured positions. Defer destinations without a supported approach while ready views continue. New supporting evidence permits a bounded retry. Repeated captures at the same known pose do not reopen deferred destinations.
+
+Report searched, ready, deferred, and edge-limited grid counts separately. Searched fields are usable views compared with the reference, including no-match results. Edge-limited fields are an inferred subset of deferred destinations. Missing counts in old reports remain unavailable. Distinguish deferred work with no supported approach from budget limits and an empty scheduled queue. None of these outcomes proves complete window coverage or target absence.
+
+Explore toward the opening's left, right, top, and bottom in raw-image directions even after finding candidates. The opening can be circular or oval. These directions do not define straight walls. Record inferred edge evidence for each direction and show directions not yet observed. Evidence in all 4 directions does not establish complete coverage. A finished survey also requires no reachable unsearched area or unresolved interior gap. Inferred boundary exclusions remain visible. Native checks and search budgets still apply.
+
+Route checks use the accepted measured pose rather than an old graph coordinate. If current readings agree with the accepted image, preserve that anchor despite a difference from the old node. If evidence needs repair, capture at most 1 fresh image at the current position and check overlap. This check sends no movement or autofocus. Unusable or non-overlapping evidence pauses the search. Actual movement outside the accepted run pose and existing context changes remain blocking. Show this check in the activity area and retain its result in the saved log.
 
 The native XY bounds and a finite acquisition/time budget limit exploration. They are not substitutes for the optical window boundary.
 If an unresolved frontier reaches a limit or budget, report incomplete coverage rather than classifying it as outside.
 Do not assume that the opening is rectangular or circular unless observations support that model.
 
-Calculate tile centers from the calibrated field footprint. Use **25% overlap as a provisional starting value**, then validate it with the supplied feature sizes.
+New searches use `step_px`, default 200 raw pixels, with an integer range from 1 to 2000 and a maximum of half the smaller raw image dimension. Convert the requested image displacement through the full XY calibration matrix into fixed encoder-rotation targets. Wait for native command success and fresh, healthy, stationary encoder readings before capture. A post-move X/Y target discrepancy becomes a persisted warning, and the search continues from measured coordinates. Native faults and other continuity checks remain blocking.
+The pixel step sets distance, not velocity. Native motion speed remains unchanged. Old saved overlap-based plans retain their original spacing. Small steps do not guarantee that a view stays inside an unknown opening.
 Nominal magnification ratios must not determine tile spacing.
 If the camera is rotated relative to the stages, use the actual field polygons to detect coverage gaps.
 
@@ -257,14 +277,15 @@ Do not wait for a full-window mosaic or completed boundary map before matching t
 ### Per-tile operation
 
 ```text
+Initial autofocus once, if enabled; otherwise use manual focus
 Check authority and references
   -> Move Bottom/Y if needed
   -> Wait for measured completion
   -> Move Top/X if needed
   -> Wait for measured completion and settling
   -> Capture a fresh survey frame and estimate the opening mask
-  -> Attempt bounded local focus and record its result
-  -> Capture a fresh raw frame
+  -> Retain the initial focus height; do not repeat autofocus
+  -> Record retained-height evidence without renewed focus verification
   -> Check image quality and coordinate consistency
   -> Classify visible opening, rim/outside, and uncertainty
   -> Save tile evidence
@@ -272,17 +293,16 @@ Check authority and references
   -> Update explored coverage and pending positions
 ```
 
-Use the survey frame to exclude the rim from the focus region before autofocus starts.
-Add a validated image-region option to the microscope focus operation if the existing scoring interface cannot apply that mask.
-If the opening mask is uncertain, do not focus on a guessed rim region. Preserve the observation as uncertain and follow bounded imaging recovery.
+Use the initial survey frame to exclude the rim from the optional initial autofocus region. Later survey frames do not trigger autofocus.
+If image quality becomes unusable at the retained height, preserve that evidence and report the imaging problem. Do not label retained height as newly verified focus.
 
 Use nearby frontier positions to extend rows and minimize travel. Test reversal error before accepting alternating row directions for precise work.
 If measured backlash prevents reliable positioning, use a consistent final approach direction where the configured bounds allow it.
 Encoder rotation does not by itself prove that the specimen moved without mechanical slack.
 
-Keep a ranked queue of plausible candidates and deduplicate matches from overlapping tiles.
-Pause the broad scan when a candidate passes the rough-location criteria.
-Save visited tiles, unresolved frontiers, pending matches, and candidate history before advancing to 20×.
+Keep a ranked queue of plausible candidates and deduplicate matches from overlapping tiles. Show the top 5 distinct areas with their saved images, scores, measured capture coordinates, and estimated target coordinates.
+Continue the broad scan when a candidate passes the rough-location criteria. Record each processed capture, including no-match and below-threshold outcomes. After a finished survey, return to the highest-scoring eligible area if it meets the saved threshold.
+Save visited tiles, unresolved frontiers, pending matches, and candidate history. Current execution ends after positioning and checking the selected 5× candidate; 20× advancement remains proposed.
 If the candidate fails at 20×, restore 5×, recheck focus and registration, and resume the saved queue without restarting window discovery.
 
 ### Meaning of continuous scanning
@@ -337,7 +357,16 @@ If the 50× fallback fails, preserve the verified 20× result and report why fin
 ## 8. Matching and acceptance
 
 Phase 0 implements a bounded SIFT matcher with ratio filtering and RANSAC similarity fits.
-Its results are `matched`, `ambiguous`, or `no_match`, with raw-pixel overlays and geometric evidence.
+Its results are `matched`, `ambiguous`, `low_confidence`, or `no_match`, with raw-pixel overlays and geometric evidence.
+Test matching and automatic search expose an acceptance threshold from 0 to 100, default 60. Each search saves its threshold across Resume.
+The versioned `geometric-quality-v1` score combines agreement, support, accuracy, and spread, with weights 35%, 20%, 25%, and 20%.
+These factors describe matching quality, not a probability of target identity. The operator tunes the total threshold with known positive and negative images.
+Keep valid candidates below the threshold visible. Geometry checks still reject undefined or degenerate transforms.
+Test matching distinguishes unique accepted matches from ambiguous or incomplete candidate enumeration. Automatic exploration records these outcomes without pausing or centering.
+After a finished survey, rank distinct areas and select the highest-scoring eligible area that meets the saved threshold. Partial surveys and candidates below threshold do not authorize a return move.
+Final verification must pass the saved threshold and confirm the selected location. Report verified positioning, unconfirmed image matching, or unpositioned outcomes separately. Do not replace a failed verification with a silent selection of a different area.
+Save the score version, threshold, factor values, and acceptance decision with the result. Do not recalculate old reports when an input changes.
+Older results without these fields show unavailable scores. They do not inherit the current threshold or a new acceptance decision.
 These results do not verify physical identity or prove target absence.
 Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
 The proposed scanning matcher extends this baseline:
@@ -390,26 +419,25 @@ Changed selected profiles require a new capture. Each objective retains independ
 
 | Current implementation | Use in the proposed workflow |
 | --- | --- |
-| The default 5× `autofocus` invokes rough positioning, while Sample Search provides current-height autofocus | Use the bounded current-height path for repeated tile work. Preserve the default autofocus behavior |
+| The default 5× `autofocus` invokes rough positioning, while Sample Search provides current-height autofocus | Use the bounded current-height path only for optional initial focus. Preserve the standalone default autofocus behavior |
 | Visual operations release focus and invalidate its relative pulse reference | Treat each focus operation as relative. Do not save or replay absolute focus pulse positions |
 | Sample Search provides raw, unstabilized capture with image-space metadata | Use that capture path. Preserve the existing processed snapshot default |
 | Toupcam already retains raw frames internally | Obtain them through the owning microscope service. Do not open another capture device |
 | Objective switching aligns turret X but does not focus | Request and verify autofocus separately at 20× and 50× |
 
 Rough 5× positioning belongs at initialization or explicit recovery. It must not repeatedly reset the local focus starting point during a scan.
-For the first supervised version, attempt bounded local autofocus at each acquired tile.
+Automatic 5x searches focus only at the beginning when enabled. All later captures retain that height without another autofocus command.
 Separate a failed focus attempt from a motor fault. A motor fault stops the affected operation through the existing service behavior.
 At 5×, usable boundary observations can continue the map even when focus cannot verify a target-search observation.
 At 20× and 50×, require usable focus before matching or local fallback scanning.
-After measuring reliability and timing, reduce focus frequency where a fresh quality check supports it.
-Do not assume that saved focus success applies after moving to another part of the chip.
+Image quality still needs review after motion. Retained height does not establish that the chip is in focus at another position.
 
 Use raw frames for registration and matching. Stabilization can hide real specimen displacement or introduce artificial borders.
 The human preview can remain stabilized because the raw acquisition path is separate.
 
 ### Evidence required for one acquisition
 
-- Verified stage arrival and stable encoder readings.
+- Successful native movement and fresh, healthy, stationary encoder readings. Record target discrepancies as warnings, with measured coordinates used for capture.
 - A camera sequence fence established after stage settling and optical changes.
 - A newer raw frame after the required exposure and pipeline settling interval.
 - Stage and objective state checked before and after acquisition.
@@ -547,6 +575,8 @@ While the opening's extent is unknown, show visited tiles and pending work inste
 
 ## 13. Pause, Stop, and recovery
 
+Automatic search rechecks transient missing, outdated, non-idle, or unavailable encoder readings and status-read failures every 0.1 s for up to 10 s. Capture settlement shares that deadline. These are read-only checks, not repeated movement or autofocus commands. Show the check count, remaining time, and cause. Log the start and recovery or timeout. On timeout, stop with an error. Stop, cancellation, native faults or locks, unknown command outcomes, and control or setup changes remain blocking.
+
 | Event | Required behavior |
 | --- | --- |
 | Pause | Finish the current bounded primitive, save a checkpoint, and issue no next primitive. Immediate stopping uses Stop |
@@ -574,7 +604,7 @@ Search cancellation does not change furnace heat, gas, cooling, or recovery poli
 | --- | --- | --- |
 | 0 — Reference feasibility | Accepted and complete: saved references, target marking, bounded image-only matching, overlays, and JSON results. | Additional real cross-microscope target pairs, negative images, and repeated-pattern tests are deferred. Window/rim classification belongs to Phase 2. |
 | 1 — Acquisition and registration | Implemented: measured capture settlement, raw frame evidence, separate current-height autofocus, per-lens XY mappings and compatibility, objective offsets, pinned profile revisions, and read-only coordinate previews. | Test distinct telemetry samples, deceleration, cancellation, stale or reused frames, reversed axes, rotated cameras, changed identities/revisions, and invalid mappings. Preserve snapshot/autofocus defaults. |
-| 2 — 5× scan executor | Window discovery, overlapping coverage, candidate queue, checkpointing, and local progress UI | Test windows larger than one field, chips larger/smaller than the window, false rim detections, and interrupted exploration. Exercise limits, budgets, coverage gaps, Stop, lease loss, restarts, disk failures, and unknown motion results |
+| 2 — 5× scan executor | Implemented: bounded exploration before target selection, inferred rim estimates, per-view scores, top-5 distinct-area ranking, checkpoints, Pause/Resume/Stop, map, and reports. A finished survey permits bounded return to the fixed best eligible target at or above threshold. Final image verification is separate from arrival. Complete physical chip coverage is not claimed. | Test windows larger than one field, chips larger/smaller than the window, false rim detections, repeated targets, ranking, below-threshold results, incomplete surveys without return, and interrupted exploration. Exercise limits, budgets, gaps, Stop, lease loss, restarts, disk failures, and unknown motion results. Supervised physical acceptance remains separate. |
 | 3 — 20× refinement | Direct alignment plus fallback inside the accepted 5× footprint | Inject offset-only matches, no-match frames, bad focus, and distractors outside the parent area. Assert that direct matches never launch a scan |
 | 4 — 50× refinement | Direct final alignment plus fallback inside the confirmed 20× footprint | Repeat the bounded tests at 50×. Test near-resolution corrections, false 20× candidates, incomplete 50× results, and final verification after release |
 | 5 — Agent integration | Catalog actions, compact state, artifacts, documentation, and portal visualization | Use the existing local portal with simulated adapters. Check grants, preconditions, cancellation, reconnects, and agreement between UI and machine results |

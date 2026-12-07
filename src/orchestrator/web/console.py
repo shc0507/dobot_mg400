@@ -823,11 +823,13 @@ class Console:
             control = self.entry(item, page) if item is not None else None
         return {"device": device, "state": value, "control": control}
 
-    def read(self, device, path):
+    def read(self, device, path, *, timeout=None):
         """Read one service route with a fresh identity and no lease."""
         _, adapter = self._client(device, "read")
         try:
-            value = adapter.request(path)
+            value = (
+                adapter.request(path) if timeout is None else adapter.request(path, timeout=timeout)
+            )
         except Exception as exc:
             if classify(exc) == "refused":
                 raise ServiceError(409, self.service.dashboard.text(str(exc))) from exc

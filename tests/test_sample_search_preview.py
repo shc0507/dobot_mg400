@@ -155,7 +155,7 @@ def test_calibration_capture_waits_for_deceleration_then_checks_native_readiness
             assert preview.frame == 1
         else:
             assert state["operation"]["status"] == "failed"
-            assert "bounds" in state["operation"]["message"]
+            assert "not ready for positioning" in state["operation"]["message"]
             assert state["observation"] is None
             assert preview.frame == 0
             assert not list(tmp_path.rglob("*.png"))

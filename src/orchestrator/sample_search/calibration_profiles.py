@@ -12,6 +12,7 @@ from orchestrator.transfer_profiles import _fields, _identifier, _text, _timesta
 from .calibration import INSERT_TOLERANCE, fit_points, validate_points
 from .paired_calibration import METHOD, fit_pairs, validate_paired_points
 from .profiles import (
+    CALIBRATION_SESSION_FIELDS,
     MAX_PROFILE_BYTES,
     REQUIRED_BINDINGS,
     RegistrationProfileStore,
@@ -310,7 +311,10 @@ def calibration_complete(profile, objective=None):
         required = (lens,) if lens else LENSES
     return (
         bool(profile["bindings"])
-        and all(profile["bindings"].get(key) is not None for key in REQUIRED_BINDINGS)
+        and all(
+            profile["bindings"].get(key) is not None
+            for key in REQUIRED_BINDINGS - CALIBRATION_SESSION_FIELDS
+        )
         and all(
             (profile["lenses"].get(lens, {}).get("fit") or {}).get("ready", False)
             for lens in required
@@ -325,18 +329,12 @@ def calibration_compatibility(profile, bindings):
     current = validate_bindings(bindings)
     mismatches = sorted(
         key
-        for key in saved.keys() | current.keys()
+        for key in (saved.keys() | current.keys())
+        - CALIBRATION_SESSION_FIELDS
+        - {"insert_rotations"}
         if key not in saved
         or key not in current
-        or (
-            saved[key] != current[key]
-            and not (
-                key == "insert_rotations"
-                and type(saved[key]) in (int, float)
-                and type(current[key]) in (int, float)
-                and abs(saved[key] - current[key]) <= INSERT_TOLERANCE
-            )
-        )
+        or saved[key] != current[key]
         or (key in REQUIRED_BINDINGS and saved[key] is None)
     )
     return {"compatible": not mismatches, "mismatches": mismatches}

@@ -67,19 +67,36 @@ def inputs(jobs, page="page"):
     }
 
 
-def test_real_worker_isolated_import_and_retained_report(jobs, monkeypatch, tmp_path):
+@pytest.mark.parametrize("threshold", [None, 72.5])
+def test_real_worker_isolated_import_and_retained_report(jobs, monkeypatch, tmp_path, threshold):
     _, request = inputs(jobs)
+    if threshold is not None:
+        request["confidence_threshold"] = threshold
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PYTHONPATH", raising=False)
     jobs.start("page", request)
     operation = finished(jobs)
     assert operation["status"] == "complete", operation
     assert operation["result"]["status"] == "no_match"
+    expected = 60 if threshold is None else threshold
+    assert (
+        operation["confidence_threshold"] == operation["result"]["confidence_threshold"] == expected
+    )
+    assert operation["result"]["confidence_version"] == "geometric-quality-v1"
     assert operation["result"]["environment"]["opencv"]
     assert operation["result"]["environment"]["python"]
     assert operation["input_sha256"]["reference"] == operation["input_sha256"]["test"]
     report = json.loads(jobs.artifact(operation["id"], "report.json").read_text())
     assert report == operation and report["finished_at"]
+
+
+@pytest.mark.parametrize("threshold", [True, "60", None, -1, 101, float("nan"), float("inf")])
+def test_invalid_confidence_does_not_create_matching_job(jobs, threshold):
+    _, request = inputs(jobs)
+    with pytest.raises(ValueError, match="Confidence threshold"):
+        jobs.start("page", {**request, "confidence_threshold": threshold})
+    assert jobs.active is None
+    assert not list(jobs.jobs.iterdir())
 
 
 def test_running_job_keeps_snapshots_after_reference_and_upload_replacement(jobs, monkeypatch):

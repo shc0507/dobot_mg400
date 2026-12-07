@@ -5,7 +5,16 @@ import math
 import cv2
 import numpy as np
 
-ALGORITHM = "sift-ratio-ransac-similarity-v1"
+from .match_confidence import (
+    CONFIDENCE_VERSION,
+    DEFAULT_CONFIDENCE_THRESHOLD,
+    score_candidate,
+)
+from .match_confidence import (
+    confidence_threshold as validate_confidence_threshold,
+)
+
+ALGORITHM = "sift-ratio-ransac-similarity-v2"
 MAX_INPUT_PIXELS = 48_000_000
 MAX_WORK_PIXELS = 1_200_000
 MAX_WORK_EDGE = 1400
@@ -148,15 +157,13 @@ def _candidate(source, target, matrix, inliers, roi, anchor, dimensions, thresho
     inverse = cv2.invertAffineTransform(matrix)
     local = _inside(_transform(target, inverse), roi)
     matches = max(count, int(local.sum()))
-    if count / matches < 0.4:
-        return None
     residual = float(
         np.sqrt(np.mean(np.sum((_transform(source_inliers, matrix) - target_inliers) ** 2, axis=1)))
     )
     if not math.isfinite(residual) or residual > threshold:
         return None
     indexes = np.linspace(0, count - 1, min(count, MAX_CORRESPONDENCES), dtype=int)
-    return {
+    candidate = {
         "anchor": mapped_anchor.tolist(),
         "polygon": polygon.tolist(),
         # Positive angles turn clockwise in image coordinates (Y points down).
@@ -167,11 +174,16 @@ def _candidate(source, target, matrix, inliers, roi, anchor, dimensions, thresho
         "inlier_ratio": count / matches,
         "residual_px": residual,
         "reference_coverage": float(coverage),
+        "reference_spread": spread.tolist(),
+        "reference_shape_ratio": float(singular[-1] / singular[0]),
+        "reprojection_threshold_px": threshold,
         "correspondences": [
             {"reference": source_inliers[i].tolist(), "test": target_inliers[i].tolist()}
             for i in indexes
         ],
     }
+    candidate.update(score_candidate(candidate))
+    return candidate
 
 
 def _fit_candidates(source, target, roi, anchor, dimensions, threshold):
@@ -214,11 +226,21 @@ def _fit_candidates(source, target, roi, anchor, dimensions, threshold):
         ):
             continue
         candidates.append(candidate)
-    candidates.sort(key=lambda item: (-item["inliers"], item["residual_px"]))
+    candidates.sort(
+        key=lambda item: (-item["confidence_score"], -item["inliers"], item["residual_px"])
+    )
     return candidates, attempts, bool(remaining.sum() >= MIN_INLIERS and attempts >= MAX_FITS)
 
 
-def match_images(reference, test, *, anchor, roi, exclusions=None):
+def match_images(
+    reference,
+    test,
+    *,
+    anchor,
+    roi,
+    exclusions=None,
+    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+):
     """Find image candidates without equipment access or physical identity claims.
 
     ``anchor``, ``roi`` and ``exclusions`` use full reference-image pixels. Rectangles
@@ -226,7 +248,10 @@ def match_images(reference, test, *, anchor, roi, exclusions=None):
     coordinates and residuals use original image pixels, including after resizing.
     Invalid inputs raise ValueError. A result reports geometric evidence, not a
     probability or proof that the pictured object is the same physical sample.
+    Confidence is a geometric quality score from 0 to 100. The threshold changes
+    acceptance only. It does not alter the image features, fits, or score.
     """
+    confidence_threshold = validate_confidence_threshold(confidence_threshold)
     reference_dimensions = _image(reference, "Reference")
     test_dimensions = _image(test, "Test")
     roi = _rectangle(roi, reference_dimensions, "ROI")
@@ -258,6 +283,8 @@ def match_images(reference, test, *, anchor, roi, exclusions=None):
         "candidates": [],
         "diagnostics": diagnostics,
         "algorithm": ALGORITHM,
+        "confidence_threshold": confidence_threshold,
+        "confidence_version": CONFIDENCE_VERSION,
     }
     if min(len(ref_points), len(test_points)) < MIN_INLIERS:
         result["message"] = "Too few distinct image features. Select a larger textured region."
@@ -285,14 +312,22 @@ def match_images(reference, test, *, anchor, roi, exclusions=None):
         fit_attempts=attempts, search_limited=limited or len(candidates) >= MAX_CANDIDATES
     )
     result["candidates"] = candidates
-    if len(candidates) > 1 or (candidates and diagnostics["search_limited"]):
+    for candidate in candidates:
+        candidate["accepted"] = candidate["confidence_score"] >= confidence_threshold
+    accepted = sum(candidate["accepted"] for candidate in candidates)
+    if accepted > 1 or (accepted and diagnostics["search_limited"]):
         result.update(
             status="ambiguous",
             message="Multiple or unresolved image candidates remain. Inspect the overlays.",
         )
-    elif candidates:
+    elif accepted:
         result.update(
             status="matched",
-            message="One image candidate passed the geometric checks. Inspect the overlay.",
+            message="One image candidate reached the confidence threshold. Inspect the overlay.",
+        )
+    elif candidates:
+        result.update(
+            status="low_confidence",
+            message="Image candidates were found, but none reached the confidence threshold.",
         )
     return result

@@ -2,7 +2,7 @@
 
 import math
 
-from orchestrator.transfer_motion import AXES, motors, target_ready
+from orchestrator.transfer_motion import AXES, finite, motors, target_ready
 
 from .acquisition import point, stationary
 from .stage_checks import reached
@@ -29,13 +29,32 @@ def microscope_identity(state):
 
 
 def validate_targets(stage, targets):
+    axes = motors(stage)
     for target in targets:
-        if not all(
-            target_ready(stage, motor, target[axis])
-            for motor, axis in AXES.items()
-            if axis in target
-        ):
-            raise ValueError("The requested calibration move exceeds calibrated stage bounds.")
+        for motor, axis in AXES.items():
+            if axis not in target:
+                continue
+            value = target[axis]
+            label = axis.upper() if axis in ("x", "y") else "Insert"
+            if not finite(value):
+                raise ValueError(f"Stage {label} target must be a finite number of rotations.")
+            state = axes.get(motor, {})
+            lower = state.get("lower_limit_rotations")
+            upper = state.get("upper_limit_rotations")
+            if not finite(lower) or not finite(upper) or lower > upper:
+                raise ValueError(
+                    f"Stage {label} calibrated travel limits are unavailable or invalid."
+                )
+            if not lower <= value <= upper:
+                raise ValueError(
+                    f"Stage {label} target {value:.9g} rotations is outside calibrated bounds "
+                    f"[{lower:.9g}, {upper:.9g}] rotations."
+                )
+            if not target_ready(stage, motor, value):
+                raise ValueError(
+                    f"Stage {label} is not ready for positioning. "
+                    "Wait for fresh, healthy feedback and the stage cooldown to finish."
+                )
 
 
 def same_pose(stage, position):

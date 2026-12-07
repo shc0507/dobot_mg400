@@ -39,11 +39,12 @@ const revision = value => value.toString(16).padStart(32, "0");
 const lens = (id = "ref-five") => ({ image_id: id, image_url: "/lab/reference-image/" + id, width: 1000, height: 800, anchor: [500, 400], roi: [0, 0, 1000, 800], exclusions: [] });
 const reference = (id = "set1", number = 3) => ({ id, name: "Chip reference " + id, chip_id: "chip-7", revision: revision(number), updated_at: "2026-12-02T12:00:00Z", lenses: { "5x": lens(), "20x": lens("ref-twenty") } });
 const observation = (objective = "5x", id = "capture-1") => ({ id, objective, width: 1000, height: 800, image_url: "/lab/image/" + id, captured_at: 1790000000 });
-function setup({ handler, captureCurrent = async () => true, canCapture = () => true, imageWidth = 1200, imageHeight = 900, initial = [reference()] } = {}) {
+function setup({ handler, captureCurrent = async () => true, canCapture = () => true, imageWidth = 1200, imageHeight = 900, initial = [reference()], localStorage } = {}) {
   const catalog = new Map(initial.map(set => [set.id, structuredClone(set)]));
   let language = "en", allowConfirm = true, interval = null, revisionNumber = 100, created = 0;
   const calls = [], confirmations = [], downloads = [], revoked = [], root = el("div");
   const environment = {
+    localStorage,
     document: { createElementNS: (_, tag) => new Element(tag), body: el("body"), hidden: false },
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; },
     confirm: message => { confirmations.push(message); return allowConfirm; }, Blob,
@@ -75,6 +76,24 @@ function setup({ handler, captureCurrent = async () => true, canCapture = () => 
 async function editor(p, id = "set1") { await p.ui.show("references"); p.role("edit-" + id).click(); }
 async function captureImage(p, objective = "5x", id = "capture-2") { await p.role("capture").click(); p.ui.update({ observation: observation(objective, id) }); }
 async function prepareMatch(p) { await p.ui.show("matching"); await p.role("load").click(); await captureImage(p); }
+
+test("confidence is explicit, bounded, stored separately, and never rejudges a saved result", async () => {
+  const storage = new Map(), localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  const p = setup({ localStorage }); await prepareMatch(p); p.calls.length = 0;
+  for (const value of ["", "-1", "101", "NaN"]) { p.role("confidence-threshold").type(value); assert.equal(p.role("start").disabled, true); await p.ui._test.start(); assert.equal(p.calls.length, 0); }
+  p.role("confidence-threshold").type("65.25"); await p.role("start").click(); assert.equal(p.calls.at(-1)[1].confidence_threshold, 65.25);
+  const candidate = { confidence_score: 65.2499, accepted: false, anchor: [300, 200], polygon: [[0, 0], [600, 0], [600, 600]], confidence_factors: { agreement: { score: 35, weight: .35 }, accuracy: { score: 87, weight: .25 } } };
+  const saved = { operation: { id: "job1", status: "complete", test_image: observation(), result: { status: "low_confidence", confidence_threshold: 65.25, confidence_version: "geometric-quality-v1", candidates: [candidate] } } };
+  p.ui._test.applyMatching(saved); assert.match(p.role("confidence").textContent, /65.2 \/ 100.*65.25.*Below threshold/);
+  assert.ok(walk(p.role("results")).some(node => node.getAttribute("class") === "ssm-polygon"));
+  p.calls.length = 0; p.role("confidence-threshold").type("0"); assert.equal(p.calls.length, 0);
+  assert.match(p.role("threshold-notice").textContent, /saved threshold/); assert.match(p.role("confidence").textContent, /65.25.*Below threshold/);
+  p.lang("zh"); assert.equal(p.role("confidence-threshold").value, "0"); assert.match(p.role("confidence").textContent, /65.25.*低于阈值/);
+  p.lang("en"); p.ui._test.applyMatching(saved); assert.match(p.role("confidence").textContent, /Below threshold/);
+  const next = setup({ localStorage }); await prepareMatch(next); assert.equal(next.role("confidence-threshold").value, "0"); await next.role("start").click(); assert.equal(next.calls.at(-1)[1].confidence_threshold, 0);
+  p.ui._test.applyMatching({ operation: { id: "legacy", status: "complete", result: { status: "matched", candidates: [{ inliers: 9 }] } } }); assert.match(p.role("confidence").textContent, /no confidence score/); assert.doesNotMatch(p.role("confidence").textContent, /Meets threshold/);
+  p.ui.hide(); next.ui.hide();
+});
 const uploadImage = (p, role) => p.role(role).listeners.change({ target: { files: [{ type: "image/png", size: 200 }], value: "file" } });
 test("raw image coordinates and anchor validation include ROI and exclusions", () => {
   const { imagePoint, rectBetween, lensValid, safeURL } = matching.logic;
@@ -151,7 +170,7 @@ test("capture is pinned to its identity and objective and matching sends no devi
   const p = setup(); await prepareMatch(p); p.calls.length = 0;
   p.ui.update({ observation: observation("20x", "capture-3") });
   assert.equal(p.ui._test.source().observation_id, "capture-2"); assert.match(p.role("source-info").textContent, /5x.*2026-/);
-  await p.role("start").click(); assert.deepEqual(p.calls, [["matching/start", { reference_id: "set1", reference_revision: revision(3), objective: "5x", observation_id: "capture-2" }]]);
+  await p.role("start").click(); assert.deepEqual(p.calls, [["matching/start", { reference_id: "set1", reference_revision: revision(3), objective: "5x", confidence_threshold: 60, observation_id: "capture-2" }]]);
   assert.equal(p.role("cancel").disabled, false); await p.role("cancel").click(); assert.match(p.role("match-status").textContent, /Cancelled/);
 });
 test("capture delegates only to acquisition and waits for a new frame of the selected objective", async () => {

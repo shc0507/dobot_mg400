@@ -152,11 +152,8 @@ def test_high_residual_remains_a_warning_with_a_defined_conversion():
         lambda item: item.pop("bindings"),
         lambda item: item["bindings"].update(stage_instance=None),
         lambda item: item["bindings"].update(stage_reference_revision=3),
-        lambda item: item["bindings"].update(camera_session="camera-2"),
-        lambda item: item["bindings"].update(microscope_instance="microscope-2"),
         lambda item: item["bindings"].update(turret_profile_revision="revision-2"),
         lambda item: item["bindings"].update(insert_rotations=3.1),
-        lambda item: item["position_rotations"].update(insert=3.1),
         lambda item: item["position_rotations"].update(x=float("nan")),
         lambda item: item["position_rotations"].update(y=True),
         lambda item: item["position_rotations"].update(x=1_000_001),
@@ -167,6 +164,23 @@ def test_invalid_observations_and_changed_references_do_not_define_targets(chang
     change(source)
     with pytest.raises(ValueError):
         preview_coordinates(source, [320, 240], xy_profile())
+
+
+def test_reused_xy_and_offset_profiles_keep_the_same_conversion_in_a_new_session():
+    source = observation()
+    xy, offsets = xy_profile(), offset_profile()
+    before = copy.deepcopy((xy, offsets))
+    expected = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    source["bindings"].update(camera_session="camera-2", microscope_instance="microscope-2")
+    actual = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    for key in (
+        "delta_rotations",
+        "target_rotations",
+        "common_5x_rotations",
+        "destination_target_rotations",
+    ):
+        assert actual[key] == expected[key]
+    assert (xy, offsets) == before
 
 
 @pytest.mark.parametrize("pixel", [[-1, 0], [640, 0], [0, 480], [True, 10], [float("inf"), 0], [1]])
@@ -186,11 +200,27 @@ def test_draft_wrong_objective_and_singular_mapping_are_rejected():
         preview_coordinates(observation(), [320, 240], xy_profile(matrix=[[100, 0], [0, 0]]))
 
 
-def test_missing_insert_binding_does_not_infer_reference_continuity():
+def test_insert_metadata_is_optional_for_reusing_ready_calibration():
     profile = xy_profile()
     del profile["bindings"]["insert_rotations"]
-    with pytest.raises(ValueError, match="insert_rotations"):
-        preview_coordinates(observation(), [320, 240], profile)
+    result = preview_coordinates(observation(), [320, 240], profile)
+    assert result["target_rotations"] == observation()["position_rotations"]
+
+
+def test_changed_insert_keeps_xy_and_offset_conversions_and_recorded_metadata():
+    source = observation()
+    xy, offsets = xy_profile(), offset_profile()
+    original = copy.deepcopy((xy, offsets))
+    expected = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    source["position_rotations"]["insert"] = 28
+    actual = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    assert actual["delta_rotations"] == expected["delta_rotations"]
+    assert actual["target_rotations"] == {**expected["target_rotations"], "insert": 28}
+    assert actual["destination_target_rotations"] == {
+        **expected["destination_target_rotations"],
+        "insert": 28,
+    }
+    assert (xy, offsets) == original
 
 
 def test_optional_incompatible_offsets_keep_current_preview_but_reject_destination():

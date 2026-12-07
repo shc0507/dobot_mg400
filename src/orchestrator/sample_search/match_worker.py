@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 
+from .match_confidence import DEFAULT_CONFIDENCE_THRESHOLD
 from .matching import match_images
 
 
@@ -21,6 +22,7 @@ def main(directory):
         anchor=lens["anchor"],
         roi=lens["roi"],
         exclusions=lens["exclusions"],
+        confidence_threshold=request.get("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD),
     )
     result["environment"] = {"opencv": cv2.__version__, "python": platform.python_version()}
     temporary = directory / "result.tmp"

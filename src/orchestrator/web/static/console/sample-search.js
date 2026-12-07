@@ -345,7 +345,7 @@
     const emptyName = () => ({ value: "", dirty: false, initialized: false, dataDirty: false });
     const xyNames = Object.fromEntries(LENSES.map(lens => [lens, emptyName()]));
     const names = { get xy() { return xyNames[state?.calibration?.xy?.objective || "5x"]; }, offset: emptyName() }, marks = new Map();
-    let liveTile = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null;
+    let liveTile = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null, scan = null;
     const imageOnly = () => section === "references" || section === "matching";
     const calibrationTab = () => section === "xy" || section === "offset";
     const jogSpeed = { x: "0.01", y: "0.01" };
@@ -357,7 +357,7 @@
     const focusROI = { x: "0.1", y: "0.1", width: "0.8", height: "0.8" };
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
     const t = (key, vars = {}) => (i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ""));
-    const busy = () => pending || ["running", "moving", "focusing", "waiting", "capturing", "settling", "stopping"].includes(state?.operation?.status);
+    const busy = () => pending || state?.scan_busy || scan?.busy() || ["running", "moving", "focusing", "waiting", "capturing", "settling", "stopping"].includes(state?.operation?.status);
     const controlDevices = () => state?.demo === true ? ["stage"] : ["stage", "microscope"];
     const ownsDevices = () => !api.owns || controlDevices().every(device => api.owns(device));
     const writable = () => available && state?.has_control === true && ownsDevices() && !jog?.active && !busy();
@@ -424,7 +424,7 @@
       if (previousMark !== markKey()) syncMarkInputs();
       render();
     }
-    function changeSection(value) { invalidateLive(); jog?.stop(); section = value; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (imageOnly()) { liveTile?.labCameras?.stop?.(); matching?.show(section); } else matching?.hide(); historical = null; tableSignature = profileSignature = progressSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
+    function changeSection(value) { invalidateLive(); jog?.stop(); section = value; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (imageOnly()) { liveTile?.labCameras?.stop?.(); matching?.show(section); } else matching?.hide(); if (visible && section === "acquisition") scan?.show(); historical = null; tableSignature = profileSignature = progressSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
     async function reviewObjective(lens) {
       if (!metadataWritable()) return;
       invalidateLive(); jog?.stop(); historical = null;
@@ -533,8 +533,9 @@
       nodes.legacyList = h("ul", { class: "ss-profiles" }); nodes.legacy = h("details", { class: "ss-card" }, h("summary", { text: t("legacy") }), h("p", { class: "ss-muted", text: t("legacyHelp") }), nodes.legacyList);
       nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence, nodes.coordinates), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard));
       nodes.matching = h("div", { class: "ss-stack", "data-role": "ss-image-tools" }); matching?.mount(nodes.matching);
+      nodes.scan = h("div", { class: "ss-stack", "data-role": "ss-automatic-search" }); scan?.mount(nodes.scan);
       host.replaceChildren(h("div", { class: "ss-toolbar" }, h("div", { class: "ss-tabs", role: "tablist", "aria-label": t("title") }, ...Object.values(nodes.tabs)), h("div", { class: "ss-row" }, nodes.demo, nodes.control, button("stop", stop, "stop", "ss-stop"))),
-        nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.calibrationHeading, nodes.equipment, nodes.legacy, nodes.matching);
+        nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.calibrationHeading, nodes.scan, nodes.equipment, nodes.legacy, nodes.matching);
       render();
     }
     function syncMarkInputs() { if (nodes.pixelX) { nodes.pixelX.value = mark()[0]; nodes.pixelY.value = mark()[1]; } }
@@ -711,6 +712,7 @@
       if (stopResults) text(nodes.stops, [t("stopResults"), ...["stage", "microscope"].map(key => t(key) + ": " + (stopResults[key]?.outcome || stopResults[key]?.stop || stopResults[key] || "unknown"))].join(" · "));
       for (const [key, tab] of Object.entries(nodes.tabs)) tab.setAttribute("aria-selected", String(key === section));
       nodes.equipment.hidden = imageOnly(); nodes.matching.hidden = !imageOnly(); matching?.update(state);
+      nodes.scan.hidden = section !== "acquisition" || !scan; scan?.update(state);
       nodes.jogPanel.hidden = !calibrationTab();
       nodes.acquisition.hidden = section !== "acquisition"; nodes.profileCard.hidden = section === "acquisition";
       for (const node of [nodes.focus, nodes.capture, nodes.selectLens]) node.disabled = !writable();
@@ -830,12 +832,13 @@
       id: "sample-search", i18n: {},
       mount(node, shellApi) { host = node; api = shellApi;
         matching = environment.SampleSearchMatching?.create({ api, environment, canCapture: () => writable() && captureReady(), captureCurrent: () => { invalidateLive(); if (captureReady()) return command("capture", {}); } });
+        scan = environment.SampleSearchScan?.create({ api, environment, canStart: writable, onChange: render });
         jog = environment.SampleSearchJog?.create({ api, getStage: () => stage, onChange: () => { invalidateLive(); render(); }, onError: message => { error = message; render(); } });
         api.onState?.(() => { if (!ownsDevices()) { invalidateLive(); jog?.update(); render(); } });
         environment.document?.addEventListener?.("visibilitychange", () => { if (environment.document.hidden) { invalidateLive(); jog?.setVisible(false); } else jog?.setVisible(visible && calibrationTab()); });
         build(); api.onLanguage?.(() => { jog?.stop(); invalidateLive(); build(); }); },
-      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); await Promise.all([refresh(), refreshStage()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
-      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
+      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); await Promise.all([refresh(), refreshStage(), scan?.show()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
+      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); scan?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
       _test: { apply, refresh, refreshStage, liveClick, state: () => state, shown },
     };
   }

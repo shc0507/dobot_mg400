@@ -26,7 +26,8 @@ def rig():
     }
     outcome = {"outcome": "accepted", "result": state}
 
-    def read(device, path):
+    def read(device, path, *, timeout=None):
+        assert timeout is None
         calls.append(("read", device, path))
         return state
 
@@ -70,7 +71,10 @@ def rig():
 
 def test_rig_stubs_match_the_real_console_methods():
     """The stubs below stand in for these Console methods; a removed method fails here."""
-    expected = {"read": ["device", "path"], "operator": ["device", "page", "path", "data"]}
+    expected = {
+        "read": ["device", "path", "timeout"],
+        "operator": ["device", "page", "path", "data"],
+    }
     expected["control"] = ["page"]
     for name, params in expected.items():
         assert list(inspect.signature(getattr(Console, name)).parameters)[1:] == params

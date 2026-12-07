@@ -20,6 +20,8 @@ from .registration import LENSES, fit_mapping, fit_offsets, number, verify_mappi
 
 FORMAT = "sample-search.registration-profile"
 MAX_PROFILE_BYTES = 256 * 1024
+# Capture provenance, not a condition for reusing a human-selected calibration.
+CALIBRATION_SESSION_FIELDS = {"camera_session", "microscope_instance"}
 REQUIRED_BINDINGS = {
     "stage_instance",
     "stage_reference_revision",
@@ -203,7 +205,8 @@ def set_lens(
 
 def is_complete(profile):
     return set(profile["lenses"]) == set(LENSES) and all(
-        profile["bindings"].get(key) is not None for key in REQUIRED_BINDINGS
+        profile["bindings"].get(key) is not None
+        for key in REQUIRED_BINDINGS - CALIBRATION_SESSION_FIELDS
     )
 
 
@@ -211,7 +214,9 @@ def compatibility(profile, bindings):
     saved, current = validate_profile(profile)["bindings"], validate_bindings(bindings)
     mismatches = sorted(
         key
-        for key in saved.keys() | current.keys()
+        for key in (saved.keys() | current.keys())
+        - CALIBRATION_SESSION_FIELDS
+        - {"insert_rotations"}
         if key not in saved
         or key not in current
         or saved[key] != current[key]

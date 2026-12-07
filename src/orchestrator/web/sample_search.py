@@ -68,6 +68,9 @@ def get_sample_search(service):
                 stage_stopper=stop_stage,
                 stage_owner=lambda page: service.console._owned("stage", page) is not None,
             )
+            adapter.stage_mover = LiveAcquisition(
+                service, microscope_reader=adapter.microscope
+            ).move
         else:
             adapter = LiveAcquisition(service)
         adapter = getattr(service, "sample_search_adapter", None) or adapter
@@ -111,6 +114,10 @@ def register(blueprint, service):
     from .sample_search_matching import register as register_matching
 
     register_matching(blueprint, lambda: get_sample_search(service), page)
+
+    from .sample_search_scan import register as register_scan
+
+    register_scan(blueprint, lambda: get_sample_search(service), page)
 
     @blueprint.get("/state")
     def state():

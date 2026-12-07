@@ -42,18 +42,13 @@ def captured_setup():
         ("camera_session", "camera-new"),
         ("turret_profile_id", "turret-new"),
         ("turret_profile_revision", "revision-new"),
-        ("insert_rotations", 4),
     ],
 )
 def test_new_profile_bound_to_current_setup_cannot_validate_old_capture(field, replacement):
     observed, stage, microscope, selected = captured_setup()
     assert compatibility(selected, observed, stage, microscope, "5x")["compatible"]
     selected["bindings"][field] = replacement
-    if field == "insert_rotations":
-        stage["motors"][2]["position_rotations"] = replacement
-        for point in selected["lenses"]["5x"]["points"]:
-            point["position_rotations"]["insert"] = replacement
-    elif field.startswith("stage_"):
+    if field.startswith("stage_"):
         stage[field.removeprefix("stage_")] = replacement
     elif field.startswith("turret_profile_"):
         key = "id" if field == "turret_profile_id" else "digest"
@@ -100,3 +95,26 @@ def test_same_setup_later_lens_capture_keeps_original_lens_evidence():
     assert result["compatible"] is True
     assert result["observation_id"] == observed["id"]
     assert result["checked_at"] == observed["captured_at"]
+
+
+def test_new_session_capture_reuses_saved_calibration_but_old_capture_stays_outdated():
+    observed, stage, microscope, selected = captured_setup()
+    before = copy.deepcopy(selected)
+    microscope.update(instance="microscope-new", camera_session="camera-new")
+    old = compatibility(selected, observed, stage, microscope, "5x")
+    assert old["mismatches"] == ["camera_session", "microscope_instance"]
+    fresh = copy.deepcopy(observed)
+    fresh.update(id="fresh-image", captured_at=1700000001.0)
+    fresh["bindings"].update(microscope_instance="microscope-new", camera_session="camera-new")
+    assert compatibility(selected, fresh, stage, microscope, "5x")["compatible"]
+    assert selected == before
+
+
+def test_saved_calibration_and_raw_observation_do_not_require_current_insert_match():
+    observed, stage, microscope, selected = captured_setup()
+    before = copy.deepcopy((observed, selected))
+    stage["motors"][2]["position_rotations"] = 28
+    result = compatibility(selected, observed, stage, microscope, "5x")
+    assert result["compatible"] and result["mismatches"] == []
+    assert (observed, selected) == before
+    assert observed["position_rotations"]["insert"] == selected["bindings"]["insert_rotations"] == 3

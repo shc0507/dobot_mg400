@@ -37,7 +37,11 @@ def assert_serializable(result):
     json.dumps(result, allow_nan=False)
     assert result["algorithm"]
     assert len(result["candidates"]) <= MAX_CANDIDATES
+    scores = [candidate["confidence_score"] for candidate in result["candidates"]]
+    assert scores == sorted(scores, reverse=True)
     for candidate in result["candidates"]:
+        assert type(candidate["accepted"]) is bool
+        assert 0 <= candidate["confidence_score"] <= 100
         assert 0 <= candidate["inlier_ratio"] <= 1
         assert candidate["inliers"] <= candidate["matches"]
         assert len(candidate["correspondences"]) <= MAX_CORRESPONDENCES

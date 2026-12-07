@@ -321,7 +321,12 @@ def test_offset_center_requires_calibrated_bounds_and_idle_microscope(harness, c
         return result
 
     adapter.stage, adapter.microscope = stage, microscope
-    with pytest.raises(ValueError, match="bounds|microscope operation"):
+    expected_error = {
+        "uncalibrated": "not ready for positioning",
+        "out_of_bounds": "outside calibrated bounds",
+        "microscope_busy": "microscope operation",
+    }[change]
+    with pytest.raises(ValueError, match=expected_error):
         manager.mutate(
             "page",
             "offset/center",

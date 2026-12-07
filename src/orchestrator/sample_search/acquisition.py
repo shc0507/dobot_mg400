@@ -16,6 +16,28 @@ from .stage_checks import reached
 LENS_IDS = {"5x": 0, "20x": 2, "50x": 3}
 
 
+class KnownCommandFailure(ValueError):
+    """A failed native command with the exact accepted receipt, not an unknown result."""
+
+    def __init__(self, action, command_id, message):
+        super().__init__(message)
+        self.action, self.command_id = action, command_id
+
+
+class StageMoveFailure(ValueError):
+    """The owned stage operation failed; retain its cause through stop cleanup."""
+
+    def __init__(self, operation):
+        super().__init__(operation.get("message") or "The stage move failed.")
+        self.operation = copy.deepcopy(operation)
+        code = operation.get("error_code")
+        self.code = (
+            code
+            if code in {"stage_retry_exhausted", "stage_feedback_timeout"}
+            else "stage_move_failed"
+        )
+
+
 def camera_geometry(result):
     before, after = result.get("camera_settings_before"), result.get("camera_settings_after")
     if not isinstance(before, dict) or not isinstance(after, dict):
@@ -55,19 +77,30 @@ def unchanged(before, after):
 
 
 class LiveAcquisition:
-    def __init__(self, service, *, clock=None, sleep=None):
+    def __init__(self, service, *, clock=None, sleep=None, microscope_reader=None):
         self.service = service
         self.clock = clock
         self.sleep = sleep
+        self.microscope_reader = microscope_reader
 
     def owns(self, page):
         return all(self.service.console._owned(device, page) for device in ("stage", "microscope"))
 
-    def stage(self):
-        return self.service.console.read("stage", "api/state")
+    def stage(self, *, timeout=None):
+        options = {"timeout": timeout} if timeout is not None else {}
+        return self.service.console.read("stage", "api/state", **options)
 
-    def microscope(self):
-        return self.service.console.read("microscope", "api/state")
+    def microscope(self, *, timeout=None):
+        if self.microscope_reader is not None:
+            options = (
+                {"timeout": timeout}
+                if timeout is not None
+                and "timeout" in inspect.signature(self.microscope_reader).parameters
+                else {}
+            )
+            return self.microscope_reader(**options)
+        options = {"timeout": timeout} if timeout is not None else {}
+        return self.service.console.read("microscope", "api/state", **options)
 
     def stop(self):
         def stop_one(device):
@@ -94,8 +127,9 @@ class LiveAcquisition:
             return list(executor.map(stop_one, ("stage", "microscope")))
 
     def command(self, page, action, params, check):
+        read_microscope = getattr(check, "microscope_reader", self.microscope)
         check()
-        before = self.microscope()
+        before = read_microscope()
         if before.get("busy"):
             raise ValueError("Wait for the microscope operation to finish.")
         instance, epoch = before.get("instance"), before.get("stop_epoch")
@@ -114,13 +148,17 @@ class LiveAcquisition:
             raise ValueError("The microscope returned no verifiable command receipt.")
         while True:
             check()
-            state = self.microscope()
+            state = read_microscope()
             if state.get("instance") != instance:
                 raise ValueError("The microscope restarted during this operation.")
             last = state.get("last_command") or {}
             if last.get("id") == ident:
                 if last.get("client") != client or last.get("action") != action:
                     raise ValueError("The microscope command identity changed.")
+                if last.get("result") == "failed":
+                    raise KnownCommandFailure(
+                        action, ident, last.get("message") or "The microscope command failed."
+                    )
                 if last.get("result") != "ok":
                     raise ValueError(last.get("message") or "The microscope command failed.")
                 return state.get("last_result") or {}, state
@@ -132,19 +170,71 @@ class LiveAcquisition:
         transfer = get_sample_transfer(self.service)
         if "stop_epoch" not in inspect.signature(transfer.start_coordinates).parameters:
             raise ValueError("Update Sample Transfer to support caller-supplied Stop revisions.")
+        retry_limit = getattr(check, "position_retries", 0)
+        options = {}
+        guard_failure = []
+
+        def retry_guard():
+            try:
+                return check.stage_retry_guard(target)
+            except Exception as error:
+                guard_failure.append(error)
+                raise
+
+        def feedback_guard(stage):
+            try:
+                return check.stage_feedback_guard(stage)
+            except Exception as error:
+                guard_failure.append(error)
+                raise
+
+        def failed(operation):
+            if operation.get("status") == "failed":
+                if guard_failure:
+                    raise guard_failure[0]
+                raise StageMoveFailure(operation)
+
+        if retry_limit:
+            parameters = inspect.signature(transfer.start_coordinates).parameters
+            if not {"position_retries", "retry_guard", "feedback_guard"}.issubset(parameters):
+                raise ValueError("Update Sample Transfer to support bounded position retries.")
+            options = {
+                "position_retries": retry_limit,
+                "retry_guard": retry_guard,
+                "feedback_guard": feedback_guard,
+            }
         check()
-        before = self.stage()
+        before = getattr(check, "stage_reader", self.stage)()
         stationary(before)
-        if self.microscope().get("busy"):
+        if getattr(check, "microscope_reader", self.microscope)().get("busy"):
             raise ValueError("Wait for the microscope to stop before moving the stage.")
         check()
-        result = transfer.start_coordinates(page, target, stop_epoch=before["stop_epoch"])
+        result = transfer.start_coordinates(
+            page, target, stop_epoch=before["stop_epoch"], **options
+        )
         ident = result["id"]
         while True:
-            check()
             state = transfer.operation_state(page)
             if state.get("id") != ident:
                 raise ValueError("Another stage operation replaced this calibration move.")
+            progress = getattr(check, "stage_move_progress", None)
+            if progress is not None:
+                progress(state)
+            # Failure cleanup can invalidate the search token. Preserve the
+            # already-recorded operation failure before checking that token.
+            # This path only reports failure; it cannot authorize another move.
+            failed(state)
+            try:
+                check()
+            except Exception:
+                # Cleanup can cancel between the status read and the guard.
+                # Re-read only this operation to retain its completed failure.
+                latest = transfer.operation_state(page)
+                if latest.get("id") == ident:
+                    if progress is not None:
+                        progress(latest)
+                    failed(latest)
+                raise
             if not state.get("settling"):
                 if state.get("status") != "completed":
                     raise ValueError(state.get("message") or "The stage move failed.")
@@ -155,9 +245,11 @@ class LiveAcquisition:
         from .records import finish_record
         from .settlement import settle_stage
 
+        read_stage = (context or {}).get("stage_reader", self.stage)
+        read_microscope = getattr(check, "microscope_reader", self.microscope)
         check()
         before, settlement = settle_stage(
-            self.stage, check, progress=progress, clock=self.clock, sleep=self.sleep
+            read_stage, check, progress=progress, clock=self.clock, sleep=self.sleep
         )
         position = stationary(before)
         if progress is not None:
@@ -171,8 +263,8 @@ class LiveAcquisition:
             )
         check()
         # Frames are received after settlement, not hardware exposure timestamps.
-        unchanged(before, self.stage())
-        microscope = self.microscope()
+        unchanged(before, read_stage())
+        microscope = read_microscope()
         objective = next(
             (k for k, v in LENS_IDS.items() if v == microscope.get("objective_id")), None
         )
@@ -199,7 +291,7 @@ class LiveAcquisition:
             check,
         )
         check()
-        after = self.stage()
+        after = read_stage()
         unchanged(before, after)
         if result.get("image_space") != "raw" or result.get("objective_id") != LENS_IDS[objective]:
             raise ValueError("The snapshot objective or raw coordinate space changed.")

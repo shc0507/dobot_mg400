@@ -96,7 +96,7 @@ def test_an_uncaptured_objective_does_not_borrow_another_lens_evidence(phase1):
 
 
 @pytest.mark.parametrize(
-    "change", ["reference", "stage_instance", "microscope", "camera", "turret", "insert"]
+    "change", ["reference", "stage_instance", "microscope", "camera", "turret"]
 )
 def test_live_identity_change_invalidates_cached_state_and_coordinate_preview(phase1, change):
     manager, adapter, _ = phase1
@@ -104,8 +104,6 @@ def test_live_identity_change_invalidates_cached_state_and_coordinate_preview(ph
     assert preview(manager, observed)["coordinate_preview"]
     if change == "reference":
         adapter.revision += 1
-    elif change == "insert":
-        adapter.position["insert"] += 0.1
     elif change == "microscope":
         adapter.instance = "microscope-restarted"
     elif change == "stage_instance":
@@ -128,6 +126,24 @@ def test_live_identity_change_invalidates_cached_state_and_coordinate_preview(ph
     assert not state["calibration"]["xy"]["compatibility_by_objective"]["5x"]["compatible"]
     with pytest.raises(ValueError, match="incompatible"):
         preview(manager, observed)
+
+
+def test_current_insert_change_preserves_historical_preview_and_calibration_readiness(phase1):
+    manager, adapter, profiles = phase1
+    observed = capture_at(manager, adapter)
+    recorded_pose = copy.deepcopy(observed["position_rotations"])
+    previous = preview(manager, observed)["coordinate_preview"]
+    adapter.position["insert"] = 8
+    state = manager.state("page")
+    assert state["coordinate_preview"] == previous
+    assert state["calibration"]["xy"]["compatibility_by_objective"]["5x"]["compatible"]
+    repeated = preview(manager, observed)["coordinate_preview"]
+    assert repeated == previous
+    assert repeated["captured_position_rotations"] == recorded_pose
+    assert repeated["target_rotations"]["insert"] == recorded_pose["insert"]
+    assert state["position"]["insert"] == 8
+    assert manager.stores["xy"].selected("5x") == profiles["5x"]
+    assert not adapter.moves and not adapter.commands and not adapter.stops
 
 
 def test_later_capture_geometry_change_invalidates_cached_other_lens_evidence(phase1):

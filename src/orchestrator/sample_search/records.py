@@ -5,7 +5,6 @@ import math
 
 from orchestrator.transfer_motion import AXES, coordinates, motors
 
-from .calibration import INSERT_TOLERANCE
 from .calibration_profiles import calibration_compatibility, calibration_complete
 from .registration import LENSES
 from .stage_checks import reached
@@ -67,10 +66,6 @@ def compatibility(profile, observation, stage, microscope, lens=None, latest=Non
         for key, value in observation["bindings"].items()
         if key != "insert_rotations" and bindings.get(key) != value
     }
-    old_insert = observation["position_rotations"]["insert"]
-    new_insert = bindings["insert_rotations"]
-    if type(new_insert) not in (int, float) or abs(old_insert - new_insert) > INSERT_TOLERANCE:
-        changed_evidence.add("insert_rotations")
     try:
         result = calibration_compatibility(profile, bindings)
         result["mismatches"] = sorted(set(result["mismatches"]) | changed_evidence)
@@ -100,11 +95,51 @@ def focus_evidence(stage, microscope):
                 "stop_epoch",
                 "objective_id",
                 "focus_position_pulses",
+                "focus_zero_known",
+                "focus_reference",
+                "visual_focus",
+                "motor_power",
                 "autofocus_run",
                 "last_command",
             )
         },
+        "completion": copy.deepcopy((microscope.get("last_result") or {}).get("focus_evidence")),
     }
+
+
+def _focus_completed(saved, before, after):
+    """Use native completion evidence when motor release clears the relative reference."""
+    prior = saved["microscope"]
+    position = prior.get("focus_position_pulses")
+    if type(position) in (int, float) and math.isfinite(position):
+        return True
+    proof = saved.get("completion")
+    run = prior.get("autofocus_run") or {}
+    if (
+        position is not None
+        or run.get("phase") != "complete"
+        or not isinstance(proof, dict)
+        or type(proof.get("objective_id")) is not int
+        or proof["objective_id"] != prior.get("objective_id")
+        or proof != (before.get("last_result") or {}).get("focus_evidence")
+    ):
+        return False
+    quality = proof.get("quality")
+    if (
+        not isinstance(quality, (list, tuple))
+        or len(quality) != 2
+        or not all(type(value) in (int, float) and math.isfinite(value) for value in quality)
+    ):
+        return False
+    return all(
+        "focus_position_pulses" in state
+        and state["focus_position_pulses"] is None
+        and state.get("focus_zero_known") is False
+        and state.get("focus_reference") == "relative_command"
+        and (state.get("visual_focus") or {}).get("phase") == "idle_released"
+        and ((state.get("motor_power") or {}).get("focus") or {}).get("enabled") is False
+        for state in (prior, before, after)
+    )
 
 
 def finish_record(observation, context, before, after):
@@ -145,10 +180,7 @@ def finish_record(observation, context, before, after):
     if saved:
         prior = saved["microscope"]
         run = prior.get("autofocus_run") or {}
-        position = prior.get("focus_position_pulses")
-        valid = (
-            bool(run.get("verified")) and type(position) in (int, float) and math.isfinite(position)
-        )
+        valid = run.get("verified") is True and _focus_completed(saved, before, after)
         valid = valid and all(
             isinstance(prior.get(key), str) and prior[key] for key in ("instance", "camera_session")
         )

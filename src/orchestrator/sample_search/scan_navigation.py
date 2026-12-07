@@ -129,6 +129,7 @@ class ScanNavigation:
                 "artifact": observed["artifact"],
                 "edge": copy.deepcopy(visible.get("edge")),
             }
+        navigation.setdefault("unavailable_nodes", {}).pop(node, None)
         navigation["observations"][observed["id"]] = node
         source = navigation["current"]
         connectivity = False
@@ -316,6 +317,7 @@ class ScanNavigation:
                     position_rotations=copy.deepcopy(observation["position_rotations"]),
                 )
                 defer_tile(plan, tile_id, "detected_dark_edge")
+                plan.setdefault("frontier_rechecks", {})[tile_id] = plan.get("evidence_revision", 0)
             plan["gaps"]["edge:" + observation["id"]] = {
                 "reason": "detected_dark_edge",
                 "observation_id": observation["id"],
@@ -327,6 +329,9 @@ class ScanNavigation:
         returned = {
             "source_node": source,
             "edge_observation_id": observation["id"],
+            "edge": copy.deepcopy(visible["edge"]),
+            "edge_position_rotations": copy.deepcopy(observation["position_rotations"]),
+            "abandoned_tile_id": tile_id,
             "waypoints": _points(
                 [
                     step.get("commanded_corner", _corner(step["before"], step["after"])),
@@ -402,102 +407,16 @@ class ScanNavigation:
             )
 
     def return_inside(self):
-        from .scan_runtime import SearchEnd
+        from .scan_edge_return import return_inside
 
-        if (self.run.get("edge_return") or {}).get("uncertain"):
-            raise SearchEnd(
-                "paused",
-                "edge_return_route_uncertain",
-                "The return corner was not reached. Start a new search from the inspected view.",
-            )
-        data = None
-        while self.run.get("edge_return", {}).get("waypoints"):
-            self.runtime.boundary()
-            state = copy.deepcopy(self.run["edge_return"])
-            target = state["waypoints"][0]
-            self.runtime.update(
-                phase="edge_backtracking",
-                message="Returning through the recorded interior route; focus is unchanged.",
-            )
-            if not same_pose(self.runtime.check()[0], target):
-                leg = self.runtime.next_step(target)
-                self.check_route_leg(state, leg)
-                data = self.runtime.move_step(leg, purpose="edge_return")
-                self.route_result(state, leg, data, "edge_return")
-                if not data[2] and not edge_detected(data[1]):
-                    raise SearchEnd(
-                        "paused",
-                        "edge_return_image_unusable",
-                        "The return view is unusable without clear edge evidence. Inspect it.",
-                    )
-                if not leg["reaches_target"] and not same_pose(data[0]["stage_after"], target):
-                    continue
-            state["completed_waypoints"].append(state["waypoints"].pop(0))
-            self.runtime.update(edge_return=state)
-        if data is None:
-            data = self.runtime.image_tile(purpose="edge_return")
-        observation, visible, usable, _ = data
-        navigation = self.state()
-        source = self.run["edge_return"]["source_node"]
-        source_view = navigation["nodes"][source]
-        at_source = same_pose(observation["stage_after"], source_view["position_rotations"])
-        old_edge, new_edge = source_view.get("edge"), visible.get("edge")
-        restored_anchor = bool(
-            at_source
-            and old_edge
-            and new_edge
-            and np.dot(old_edge["normal_px"], new_edge["normal_px"]) >= 0.9
-            and new_edge["dark_fraction"] <= old_edge["dark_fraction"] + 0.1
-        )
-        if not usable or (
-            edge_detected(visible)
-            and visible["edge"]["dark_fraction"] >= 0.6
-            and not restored_anchor
-        ):
-            raise SearchEnd(
-                "paused",
-                "edge_return_view_unconfirmed",
-                "The saved interior position still shows an edge or unusable image. "
-                "Inspect the view.",
-            )
-        source_overlap = self.overlapping(source_view["position_rotations"], observation)
-        if not at_source and not source_overlap:
-            self.runtime.warn(
-                "route_overlap_unverified",
-                "The measured return view has no verified connection to the old anchor. "
-                "Unsupported destinations remain deferred.",
-                {"position_rotations": observation["position_rotations"]},
-            )
-        navigation["current"] = source if at_source else None
-        self.runtime.update(
-            navigation=navigation,
-            edge_return=None,
-            phase="searching",
-            message="A usable measured view is available. Continuing with another frontier.",
-        )
-        self.observe(data, purpose="restored_anchor")
-        if not at_source and source_overlap:
-            self.associate_anchor(
-                source, observation, visible, "overlapping_return_anchor_association"
-            )
-        self.runtime.warn(
-            "edge_returned",
-            "A usable measured view is available; search will continue elsewhere.",
-            {
-                "observation_id": observation["id"],
-                "position_rotations": observation["position_rotations"],
-                "anchor_status": "within_native_tolerance"
-                if at_source
-                else "approximate"
-                if source_overlap
-                else "overlap_unverified",
-            },
-        )
-        return data
+        return return_inside(self)
 
     def _path(self, destination):
         navigation = self.state()
         current = navigation["current"]
+        unavailable = navigation.get("unavailable_nodes", {})
+        if current in unavailable or destination in unavailable:
+            return None
         queue, seen = deque([(current, [])]), {current}
         while queue:
             node, path = queue.popleft()
@@ -512,7 +431,7 @@ class ScanNavigation:
                     other, waypoints = link["from"], link["reverse"]
                 else:
                     continue
-                if other not in seen:
+                if other not in seen and other not in unavailable:
                     seen.add(other)
                     steps = [
                         {

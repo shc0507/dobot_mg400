@@ -429,7 +429,12 @@ class SampleTransfer:
                 stage = self._stage(operation)
                 self._all_idle(stage)
                 axis = motors(stage).get(motor, {})
-                if jog is None and not target_ready(stage, motor, target):
+                recovering_fault = (
+                    operation.get("position_retries", 0)
+                    and operation.get("fault_recovery") is not None
+                    and axis.get("fault") not in (None, "none")
+                )
+                if jog is None and not recovering_fault and not target_ready(stage, motor, target):
                     raise ValueError(
                         "Auto calibrate the stage and keep targets within its current limits."
                     )
@@ -519,6 +524,7 @@ class SampleTransfer:
         position_retries=0,
         retry_guard=None,
         feedback_guard=None,
+        fault_recovery=None,
     ):
         operation = self._begin(page, label, stage.get("stop_epoch"), len(targets), stage=stage)
         if position_retries:
@@ -526,6 +532,7 @@ class SampleTransfer:
                 position_retries=position_retries,
                 retry_guard=retry_guard,
                 feedback_guard=feedback_guard,
+                fault_recovery=fault_recovery,
                 position_retry_history=[],
                 feedback_recovery_history=[],
                 retry_limits={
@@ -545,6 +552,7 @@ class SampleTransfer:
         position_retries=0,
         retry_guard=None,
         feedback_guard=None,
+        fault_recovery=None,
     ):
         """Move X/Y or Insert to rotations without creating or selecting a profile.
 
@@ -557,6 +565,8 @@ class SampleTransfer:
             raise ValueError("The internal position retry guard must be callable.")
         if feedback_guard is not None and not callable(feedback_guard):
             raise ValueError("The internal feedback guard must be callable.")
+        if fault_recovery is not None and not callable(fault_recovery):
+            raise ValueError("The internal stage fault recovery must be callable.")
         if not isinstance(target, dict) or set(target) not in ({"x", "y"}, {"insert"}):
             raise ValueError("Send target with x and y, or insert only.")
         if not all(finite(value) for value in target.values()):
@@ -584,6 +594,7 @@ class SampleTransfer:
             position_retries=position_retries,
             retry_guard=retry_guard,
             feedback_guard=feedback_guard,
+            fault_recovery=fault_recovery,
         )
 
     def start(self, page, target):

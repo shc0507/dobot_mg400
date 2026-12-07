@@ -202,8 +202,59 @@ def test_calibration_reuse_keeps_session_metadata_without_requiring_a_match(kind
     assert calibration_complete(profile)
     assert calibration_compatibility(profile, current) == {"compatible": True, "mismatches": []}
     assert profile == before
-    changed = calibration_compatibility(profile, current | {"stage_reference_revision": 3})
-    assert changed == {"compatible": False, "mismatches": ["stage_reference_revision"]}
+    changed = calibration_compatibility(profile, current | {"turret_profile_revision": "new"})
+    assert changed == {"compatible": False, "mismatches": ["turret_profile_revision"]}
+
+
+@pytest.mark.parametrize("kind", ["xy", "offset"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"stage_instance": "stage-2"},
+        {"stage_reference_revision": 3},
+        {"stage_instance": "stage-2", "stage_reference_revision": 3},
+    ],
+)
+def test_known_stage_restart_or_recalibration_reuses_saved_conversion_without_rewriting(
+    kind, changed
+):
+    profile = new_calibration(kind, bindings=bindings())
+    if kind == "xy":
+        profile = calculate_profile(set_points(profile, "5x", points()), "5x")
+    else:
+        for lens in ("20x", "50x"):
+            profile = set_offset_pairs(profile, lens, offsets())
+    original = copy.deepcopy(profile)
+    assert calibration_complete(profile)
+    assert calibration_compatibility(profile, bindings() | changed) == {
+        "compatible": True,
+        "mismatches": [],
+    }
+    assert profile == original
+
+
+@pytest.mark.parametrize("kind", ["xy", "offset"])
+@pytest.mark.parametrize("field", ["stage_instance", "stage_reference_revision"])
+def test_unknown_stage_metadata_never_becomes_compatible_for_reuse(kind, field):
+    profile = new_calibration(kind, bindings=bindings())
+    if kind == "xy":
+        profile = calculate_profile(set_points(profile, "5x", points()), "5x")
+    else:
+        for lens in ("20x", "50x"):
+            profile = set_offset_pairs(profile, lens, offsets())
+    assert calibration_complete(profile)
+    current = bindings() | {field: None}
+    assert calibration_compatibility(profile, current) == {
+        "compatible": False,
+        "mismatches": [field],
+    }
+    profile["bindings"][field] = None
+    assert not calibration_complete(profile)
+    for current in (bindings(), current):
+        assert calibration_compatibility(profile, current) == {
+            "compatible": False,
+            "mismatches": [field],
+        }
 
 
 def test_profile_store_edit_in_place_conflict_save_as_new_and_upload(tmp_path):

@@ -9,6 +9,7 @@
   const CONFIDENCE_KEY = "ai-chemistry.sample-search.scan-confidence-v1";
   const i18n = {
     en: {
+      faultStatistics: "Stage fault statistics", faultStatisticsHelp: "Automatic searches only, across saved runs. Reset clears these counters. It does not clear device faults, delete search logs, or move equipment.", resetFaultStatistics: "Reset fault statistics", faultTotal: "Faults recorded", faultRecovered: "Recovered", faultFailed: "Recovery failed", faultTop: "X / Top", faultBottom: "Y / Bottom", faultInsert: "Insert", faultLast: "Last fault", faultTypes: "Fault types", faultResetAt: "Counters reset", faultRecovering: "Recovering stage fault", faultAttempt: "Attempt", fault_recovery: "Recovering stage fault", recovered: "Recovered", unresolved: "Not recovered",
       seed: "Starting view", initial_focus: "Initial focus", interior_route: "Observed route", anchor_recheck: "Route check", best_return: "Candidate return", best_position: "Candidate positioning", positioning_best: "Positioning best candidate", not_matched: "Not compared", verified: "Verified", unconfirmed: "Unconfirmed",
       survey_no_accepted_candidate: "Exploration finished · no eligible candidate meets the threshold", survey_best_positioned: "Best candidate positioned and checked", survey_best_unconfirmed: "Best candidate return · unconfirmed", survey_best_unpositioned: "Best candidate not positioned", finalMeasured: "Last measured X / Y (rot)", finalVerification: "Final image check", positioned_verified: "Positioned and checked", positioned_unconfirmed: "Return · unconfirmed", unpositioned: "Not positioned", returning: "Returning", positioning: "Positioning",
       rankedTitle: "Top 5 candidate areas", rankedHelp: "Ranking updates during exploration. After all reachable areas are searched and all four edge directions are observed, the stage returns to the highest-scoring eligible area if it meets your threshold.", rankedEmpty: "No geometric candidate has been recorded yet.", rankedLegacy: "This older search has no ranked survey evidence.", bestObserved: "Best observed score", capturePosition: "Captured X / Y (rot)", estimatedPosition: "Estimated target X / Y (rot)", selectedDestination: "Selected destination", ineligible: "Not eligible for automatic return", viewImage: "Open saved image", rankedPartial: "Partial results · exploration is not finished. No final destination has been selected.", rankedFinished: "Exploration finished within the inferred boundary. Review remaining evidence; this is not proof of complete physical chip coverage.", rankingLive: "Exploring · candidates are recorded without interrupting the scan.", ranking: "Ranking candidate areas", returning_best: "Returning to best candidate", best_positioning: "Positioning best candidate", best_verification: "Checking final view", survey_no_candidate: "Exploration finished · no eligible candidate meets the threshold", completed_best_positioned: "Best candidate positioned", completed_best_unverified: "Best candidate return · unconfirmed", no_scored_candidate: "No geometric score", captureLog: "Captured views and scores", captureLogHelp: "Every processed view retains its measured coordinates and matching result. A missing score means no geometric candidate was available; it does not mean zero confidence.", captureIndex: "View", captureTime: "Captured", capturePurpose: "Purpose", captureScore: "Best score", matchState: "Match result", insertPosition: "Insert (rot)", captureLogEmpty: "No processed views recorded.", scan: "Exploration", edge_return: "Edge return", transit: "Travel", anchor: "Route check", verification: "Verification", eligible: "Eligible", bestMatchVerified: "Final image match verified", bestMatchUnknown: "Final image match unconfirmed",
@@ -28,7 +29,7 @@
       evidence: "Search evidence", report: "Download report JSON", history: "Saved searches", noHistory: "No saved searches.", clear: "Clear message", result: "Result", resultHelp: "A verified 5× candidate does not prove uniqueness in unvisited regions. Review the image before higher-magnification work.",
       position: "X / Y (rot)", error: "Center error (px)", reason: "Reason", mitigation: "Next action", stopResults: "Stop results", stage: "Stage", microscope: "Microscope", noResult: "No candidate has been verified.",
       requestedStep: "Last requested step", pixelMove: "Image ΔX / ΔY (raw px)", targetPosition: "Target X / Y (rot)",
-      waiting_for_readings: "Waiting for ready readings", recoveryCheck: "Readiness check", recoveryRemaining: "remaining", recoveryCause: "Cause", recoveryHelp: "Reading sensor status only. Physical commands are not repeated.",
+      waiting_for_readings: "Waiting for ready readings", recovering_stage_fault: "Recovering stage fault", detected: "Detected", recoveryCheck: "Readiness check", recoveryRemaining: "remaining", recoveryCause: "Cause", recoveryHelp: "Reading sensor status only. Physical commands are not repeated.",
       edge_detected: "Dark edge detected", edge_backtracking: "Turning back from edge", routing_inside: "Following the observed route", checking_anchor: "Checking a fresh view at the measured position",
       searched: "Searched fields", readyViews: "Ready", deferredViews: "Deferred", boundaryExcluded: "Edge-limited fields", countsHelp: "Searched fields are usable grid views compared with the reference. Edge-limited fields are included in Deferred and may be reconsidered. Processed views also include travel and verification captures.", deferred_frontier: "Deferred areas remain, but no observed approach route is available", frontier_exhausted: "No further grid views are scheduled; complete window coverage is unverified", view_budget: "View budget reached", tile_budget: "Grid-view budget reached", time_budget: "Time budget reached",
       boundaryDirections: "Window edge evidence", boundaryHelp: "Directions follow the raw camera image. The opening can be oval. Edge observations in all four directions do not prove complete coverage.", left: "Left", right: "Right", top: "Top", bottom: "Bottom", edgeObserved: "Edge observed", edgeNotObserved: "Not yet observed", missingDirections: "Still to observe", allDirections: "All four directions have inferred edge evidence. Coverage remains unverified.", boundaryUnknown: "Some directions have no recorded evidence.",
@@ -36,6 +37,7 @@
       invalidSettings: "Use an integer scan step from 1–2000 raw pixels, 1–500 views, 0.5–240 minutes, and 1–100 center tolerance pixels.", referenceChanged: "The selected reference changed. Review the saved reference before starting.", oldRun: "Saved search", noCoverage: "Window coverage is incomplete or unverified.", candidate_centered_5x: "5× candidate centered and checked",
     },
     zh: {
+      faultStatistics: "位移台故障统计", faultStatisticsHelp: "仅统计自动搜索，跨搜索记录累计。重置只清除计数，不清除设备故障、不删除搜索日志，也不移动设备。", resetFaultStatistics: "重置故障统计", faultTotal: "故障次数", faultRecovered: "已恢复", faultFailed: "恢复失败", faultTop: "X / 上层", faultBottom: "Y / 下层", faultInsert: "Insert", faultLast: "最近故障", faultTypes: "故障类型", faultResetAt: "计数重置时间", faultRecovering: "正在恢复位移台故障", faultAttempt: "尝试", fault_recovery: "正在恢复位移台故障", recovered: "已恢复", unresolved: "未恢复",
       seed: "起始视图", initial_focus: "起始对焦", interior_route: "已观测路线", anchor_recheck: "路线检查", best_return: "返回候选", best_position: "候选定位", positioning_best: "定位最佳候选", not_matched: "未比较", verified: "已验证", unconfirmed: "未确认",
       survey_no_accepted_candidate: "探索结束 · 没有可用候选达到阈值", survey_best_positioned: "最佳候选已定位并检查", survey_best_unconfirmed: "返回最佳候选 · 未确认", survey_best_unpositioned: "最佳候选未定位", finalMeasured: "最近实测 X / Y（rot）", finalVerification: "最终图像检查", positioned_verified: "已定位并检查", positioned_unconfirmed: "返回 · 未确认", unpositioned: "未定位", returning: "返回中", positioning: "定位中",
       rankedTitle: "前 5 个候选区域", rankedHelp: "探索时持续更新排名。搜索完可到达区域并观测到 4 个边缘方向后，若最高分的可用候选达到阈值，位移台会返回该区域。", rankedEmpty: "尚未记录几何候选。", rankedLegacy: "此旧搜索没有排名扫描证据。", bestObserved: "已观测最高分", capturePosition: "采图 X / Y（rot）", estimatedPosition: "估计目标 X / Y（rot）", selectedDestination: "已选目的地", ineligible: "不能自动返回", viewImage: "打开已存图像", rankedPartial: "部分结果 · 探索尚未完成，未选择最终目的地。", rankedFinished: "推断边界内的探索已结束。请检查剩余证据；这不证明整个物理芯片已完全覆盖。", rankingLive: "探索中 · 记录候选，不中断扫描。", ranking: "候选区域排名", returning_best: "返回最佳候选", best_positioning: "定位最佳候选", best_verification: "检查最终视图", survey_no_candidate: "探索结束 · 没有可用候选达到阈值", completed_best_positioned: "最佳候选已定位", completed_best_unverified: "返回最佳候选 · 未确认", no_scored_candidate: "无几何分数", captureLog: "已采集视图和分数", captureLogHelp: "每个已处理视图都保存实测坐标和匹配结果。分数缺失表示没有几何候选，不表示置信度为零。", captureIndex: "视图", captureTime: "采集时间", capturePurpose: "用途", captureScore: "最高分", matchState: "匹配结果", insertPosition: "Insert（rot）", captureLogEmpty: "尚无已处理视图。", scan: "探索", edge_return: "边缘返回", transit: "移动", anchor: "路线检查", verification: "验证", eligible: "可用", bestMatchVerified: "最终图像匹配已验证", bestMatchUnknown: "最终图像匹配未确认",
@@ -55,7 +57,7 @@
       evidence: "搜索证据", report: "下载报告 JSON", history: "已存搜索", noHistory: "没有已存搜索。", clear: "清除消息", result: "结果", resultHelp: "验证 5× 候选不能证明未访问区域没有相似目标。高倍操作前请检查图像。",
       position: "X / Y（rot）", error: "居中误差（px）", reason: "原因", mitigation: "下一步", stopResults: "停止结果", stage: "位移台", microscope: "显微镜", noResult: "尚未验证候选。",
       requestedStep: "上次请求步距", pixelMove: "图像 ΔX / ΔY（原始像素）", targetPosition: "目标 X / Y（rot）",
-      waiting_for_readings: "等待读数就绪", recoveryCheck: "就绪检查", recoveryRemaining: "剩余", recoveryCause: "原因", recoveryHelp: "仅重读传感器状态，不重复发送设备动作命令。",
+      waiting_for_readings: "等待读数就绪", recovering_stage_fault: "正在恢复位移台故障", detected: "已检测", recoveryCheck: "就绪检查", recoveryRemaining: "剩余", recoveryCause: "原因", recoveryHelp: "仅重读传感器状态，不重复发送设备动作命令。",
       edge_detected: "检测到暗边缘", edge_backtracking: "从边缘返回", routing_inside: "沿已观测路线移动", checking_anchor: "在实测位置检查新视图",
       searched: "已搜索视图", readyViews: "可搜索", deferredViews: "已推迟", boundaryExcluded: "边缘受限视图", countsHelp: "已搜索视图是已送入匹配的可用网格视图。边缘受限视图包含在已推迟中，之后可能重查。已处理视图还包含移动和验证采图。", deferred_frontier: "仍有推迟区域，但没有已观测到的可用接近路线", frontier_exhausted: "没有更多已安排的网格视图，完整窗口覆盖仍未验证", view_budget: "视图预算已用完", tile_budget: "网格视图预算已用完", time_budget: "时间预算已用完",
       boundaryDirections: "窗口边缘证据", boundaryHelp: "方向按相机原始图像定义。开口可以是椭圆形。4 个方向均观测到边缘，也不证明完整覆盖。", left: "左", right: "右", top: "上", bottom: "下", edgeObserved: "已观测边缘", edgeNotObserved: "尚未观测", missingDirections: "待观测方向", allDirections: "4 个方向均有推断的边缘证据，覆盖仍未验证。", boundaryUnknown: "部分方向没有已记录的证据。",
@@ -170,6 +172,12 @@
       nodes.runStatus = h("span", { class: "ss-badge", "data-role": "sss-run-status" });
       nodes.logItems = h("div", { class: "sss-log-items", tabindex: "0", "aria-label": t("log"), "data-role": "sss-log-items" });
       nodes.log = h("section", { class: "sss-log", "data-role": "sss-log" }, h("h3", { text: t("log") }), h("p", { class: "ss-muted", text: t("logHelp") }), nodes.logItems);
+      nodes.resetFaultStatistics = button("resetFaultStatistics", resetFaultStatistics);
+      nodes.faultCounts = h("div", { class: "sss-fault-counts", "data-role": "sss-fault-counts" });
+      nodes.faultRecovery = h("div", { class: "sss-fault-recovery", role: "status", "aria-live": "polite", "data-role": "sss-fault-recovery" }, nodes.faultRecoveryStatus = h("strong"), nodes.faultRecoveryMessage = h("span"));
+      nodes.faultDetail = h("p", { class: "ss-muted", "data-role": "sss-fault-detail" });
+      nodes.faultLast = h("p", { class: "ss-muted", "data-role": "sss-fault-last" });
+      nodes.faultStatistics = h("section", { class: "sss-fault-statistics", "data-role": "sss-fault-statistics" }, h("div", { class: "ss-toolbar-inline" }, h("h3", { text: t("faultStatistics") }), nodes.resetFaultStatistics), h("p", { class: "ss-muted", text: t("faultStatisticsHelp") }), nodes.faultCounts, nodes.faultRecovery, nodes.faultDetail, nodes.faultLast);
       const legend = h("div", { class: "sss-legend" }, ...["usable", "uncertain", "unusable", "blocked", "edge", "candidate"].map(key => h("span", { class: "sss-legend-" + key, text: t(key) })));
       host.replaceChildren(h("section", { class: "ss-card sss-card", "data-role": "sss-panel" }, h("div", { class: "ss-toolbar-inline" }, h("h2", { text: t("title") }), nodes.runStatus), h("p", { text: t("guide") }), h("p", { class: "ss-muted", text: t("scope") }),
         h("div", { class: "ss-objective-control" }, field("reference", nodes.reference), nodes.refresh), nodes.profile,
@@ -179,7 +187,7 @@
         h("div", { class: "ss-row" }, nodes.start, nodes.pause, nodes.resume, nodes.stop, nodes.clearSearch), nodes.readiness, h("p", { class: "ss-muted", text: t("pauseHelp") }), h("p", { class: "ss-muted", text: t("clearSearchHelp") }), nodes.resumeReason, nodes.notice, nodes.error,
         h("div", { class: "sss-progress", "data-role": "sss-progress" }, nodes.metrics, nodes.coverageCounts, h("p", { class: "ss-muted", text: t("countsHelp") }), nodes.boundary), nodes.step,
         h("div", { class: "sss-grid" }, h("section", { class: "ss-stack" }, h("h3", { text: t("coverage") }), nodes.map, legend, h("p", { class: "ss-muted", text: t("mapHelp") })), h("section", { class: "ss-stack" }, h("h3", { text: t("image") }), h("div", { class: "ss-evidence" }, nodes.imageWrap, nodes.imageEmpty), nodes.confidence, nodes.focus, nodes.edge, h("p", { class: "ss-muted", text: t("imageHelp") }))),
-        nodes.ranking, nodes.result, nodes.observations, nodes.stops, h("details", {}, h("summary", { text: t("history") }), nodes.history), nodes.log));
+        nodes.ranking, nodes.result, nodes.observations, nodes.stops, h("details", {}, h("summary", { text: t("history") }), nodes.history), nodes.faultStatistics, nodes.log));
       renderReferences(); render();
     }
     function renderReferences() {
@@ -240,6 +248,13 @@
       } catch (failure) {
         if (version === generation) { error = failure.message; available = false; }
       } finally { if (version === generation) pending = false; render(); onChange(); }
+    }
+    async function resetFaultStatistics() {
+      if (!available || pending || !state?.fault_statistics) return;
+      const version = ++generation; pending = true; error = ""; render();
+      try { const value = await api.request("scan/fault-statistics/reset", {}); if (version === generation) apply(value); }
+      catch (failure) { if (version === generation) error = failure.message; }
+      finally { if (version === generation) pending = false; render(); }
     }
     async function stop() {
       const version = ++generation; pending = false; error = dismissed = ""; render(); onChange();
@@ -417,6 +432,22 @@
       if (!content.length) content.push(h("p", { class: "ss-muted", text: t("logEmpty") }));
       nodes.logItems.replaceChildren(...content);
     }
+    function renderFaultStatistics(run) {
+      const stats = state?.fault_statistics, recovery = run?.fault_recovery;
+      const count = value => Number.isInteger(value) && value >= 0 ? String(value) : "—";
+      const axis = motor => t({ top: "faultTop", bottom: "faultBottom", insert: "faultInsert" }[motor] || motor || "unknown");
+      const stamp = value => { const date = new Date(finite(value) ? value * 1000 : value || NaN); return Number.isFinite(date.getTime()) ? date.toLocaleString(api.lang?.() === "zh" ? "zh-CN" : "en-US") : "—"; };
+      nodes.resetFaultStatistics.disabled = pending || !available || !stats;
+      nodes.faultCounts.replaceChildren(...[["faultTotal", stats?.total], ["faultRecovered", stats?.recovered], ["faultFailed", stats?.failed], ["faultTop", stats?.by_axis?.top], ["faultBottom", stats?.by_axis?.bottom], ["faultInsert", stats?.by_axis?.insert]].map(([key, value]) => h("div", { class: "ss-reading", "data-role": "sss-" + key }, h("span", { class: "ss-muted", text: t(key) }), h("strong", { text: count(value) }))));
+      nodes.faultRecovery.hidden = !available || recovery?.active !== true;
+      text(nodes.faultRecoveryStatus, `${t("faultRecovering")} · ${axis(recovery?.motor)} · ${recovery?.code || "—"} · ${t("faultAttempt")} ${count(recovery?.attempt)} / ${count(recovery?.limit)}${finite(recovery?.remaining_s) ? " · " + Math.max(0, recovery.remaining_s).toFixed(1) + " s " + t("recoveryRemaining") : ""}`);
+      text(nodes.faultRecoveryMessage, recovery?.message || "");
+      const codes = Object.entries(stats?.by_code || {}).map(([code, value]) => `${code}: ${count(value)}`).join(" · ");
+      nodes.faultDetail.hidden = !codes && !stats?.reset_at;
+      text(nodes.faultDetail, [codes ? t("faultTypes") + ": " + codes : "", stats?.reset_at ? t("faultResetAt") + ": " + stamp(stats.reset_at) : ""].filter(Boolean).join(" · "));
+      const last = stats?.last; nodes.faultLast.hidden = !last;
+      text(nodes.faultLast, last ? `${t("faultLast")}: ${axis(last.motor)} · ${last.code || "—"} · ${t(last.outcome || "unknown")} · ${stamp(last.at)}${last.message ? " · " + last.message : ""}` : "");
+    }
     function render() {
       if (!nodes.start) return;
       const run = state?.run, working = busy(), settings = settingsFrom(values), p = selectedProfile();
@@ -460,7 +491,7 @@
       text(nodes.step, hasStep ? `${t("requestedStep")} · ${t("pixelMove")}: ${number(delta[0])} / ${number(delta[1])} → ${t("targetPosition")}: ${number(target.x)} / ${number(target.y)}` : "");
       const next = JSON.stringify([run?.tiles, run?.edge_events, run?.motion_views, run?.candidates, run?.latest_observation, run?.latest_match, run?.result, run?.selection, run?.report_url, run?.coverage, run?.stop_results, stopEvidence, failedImage, api.lang?.()]);
       if (signature !== next) { signature = next; renderMap(run); renderImage(run); renderResult(run); }
-      renderRanking(run); renderObservations(run); renderHistory(); renderLog(run);
+      renderRanking(run); renderObservations(run); renderHistory(); renderLog(run); renderFaultStatistics(run);
     }
     return {
       mount(node) { host = node; build(); },

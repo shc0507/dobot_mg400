@@ -215,7 +215,8 @@ def analyze_visibility(image_path, observation, *, seed=False):
     import numpy as np
 
     gray, x_scale, y_scale = _image(image_path, observation)
-    edge = dark_border(gray, x_scale, y_scale)
+    edge_diagnostics = {}
+    edge = dark_border(gray, x_scale, y_scale, diagnostics=edge_diagnostics)
     curves = _border_contours(gray, x_scale, y_scale)
     # A curved edge must not also generate a straight chord exclusion.
     boundaries = curves + [
@@ -253,5 +254,6 @@ def analyze_visibility(image_path, observation, *, seed=False):
         "quality": quality,
         "boundaries": boundaries,
         "edge": edge,
+        "edge_diagnostics": edge_diagnostics,
         "message": message,
     }

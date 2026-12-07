@@ -33,6 +33,7 @@ def scan_client(tmp_path, monkeypatch):
     scan.pause = lambda page, ident: calls.append(("pause", page, ident))
     scan.resume = lambda page, ident: calls.append(("resume", page, ident))
     scan.clear = lambda page, ident: calls.append(("clear", page, ident)) or scan.state(page)
+    scan.reset_fault_statistics = lambda page: calls.append(("reset_fault_statistics", page))
     scan.cancel = lambda page=None: calls.append(("cancel", page))
     scan.close = lambda: calls.append(("close",))
     owner.scan = scan
@@ -118,6 +119,34 @@ def test_scan_clear_requires_client_and_exact_fields_without_dispatching_stop(sc
     response = client.post(BASE + "/scan/clear", headers=HEADERS, json=data)
     assert response.status_code == 200, response.get_json()
     assert calls == [("clear", HEADERS["X-MG400-Client"], data["id"])]
+
+
+def test_fault_statistics_reset_requires_client_and_empty_body(scan_client):
+    client, _, _, calls = scan_client
+    route = BASE + "/scan/fault-statistics/reset"
+    assert client.post(route, json={}).status_code == 400
+    for data in ({"id": "a" * 32}, {"clear_fault": True}, {"force": True}):
+        assert client.post(route, headers=HEADERS, json=data).status_code == 400
+    assert not calls
+
+
+def test_fault_statistics_reset_during_search_returns_state_without_device_actions(scan_client):
+    client, _, scan, calls = scan_client
+    scan.busy = True
+    previous = scan.state
+
+    def state(page):
+        return {**previous(page), "fault_statistics": {"total": 0, "recovered": 0, "failed": 0}}
+
+    scan.state = state
+    response = client.post(BASE + "/scan/fault-statistics/reset", headers=HEADERS, json={})
+    assert response.status_code == 200, response.get_json()
+    assert calls == [("reset_fault_statistics", HEADERS["X-MG400-Client"])]
+    result = response.get_json()
+    assert result["busy"] is True
+    assert result["fault_statistics"]["total"] == 0
+    assert result["run"]["latest_observation"]["image_url"].endswith("b" * 32 + ".png")
+    assert result["history"][0]["report_url"].endswith("/report.json")
 
 
 def test_scan_decorates_survey_images_without_exposing_unchecked_paths(scan_client):

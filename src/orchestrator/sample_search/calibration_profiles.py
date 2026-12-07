@@ -19,6 +19,7 @@ from .profiles import (
     _json_value,
     _lens,
     _now,
+    binding_compatibility,
     validate_bindings,
     validate_profile,
 )
@@ -322,22 +323,12 @@ def calibration_complete(profile, objective=None):
     )
 
 
-def calibration_compatibility(profile, bindings):
+def calibration_compatibility(profile, bindings, *, allow_stage_reuse=True):
     saved = validate_calibration(profile)["bindings"]
     if saved is None or bindings is None:
         return {"compatible": False, "mismatches": ["bindings"]}
     current = validate_bindings(bindings)
-    mismatches = sorted(
-        key
-        for key in (saved.keys() | current.keys())
-        - CALIBRATION_SESSION_FIELDS
-        - {"insert_rotations"}
-        if key not in saved
-        or key not in current
-        or saved[key] != current[key]
-        or (key in REQUIRED_BINDINGS and saved[key] is None)
-    )
-    return {"compatible": not mismatches, "mismatches": mismatches}
+    return binding_compatibility(saved, current, allow_stage_reuse=allow_stage_reuse)
 
 
 def import_legacy(profile, kind, objective="5x"):

@@ -22,6 +22,7 @@ FORMAT = "sample-search.registration-profile"
 MAX_PROFILE_BYTES = 256 * 1024
 # Capture provenance, not a condition for reusing a human-selected calibration.
 CALIBRATION_SESSION_FIELDS = {"camera_session", "microscope_instance"}
+CALIBRATION_STAGE_FIELDS = {"stage_instance", "stage_reference_revision"}
 REQUIRED_BINDINGS = {
     "stage_instance",
     "stage_reference_revision",
@@ -212,15 +213,28 @@ def is_complete(profile):
 
 def compatibility(profile, bindings):
     saved, current = validate_profile(profile)["bindings"], validate_bindings(bindings)
+    return binding_compatibility(saved, current)
+
+
+def binding_compatibility(saved, current, *, allow_stage_reuse=True):
+    """Compare saved conversion bindings without requiring its old encoder origin."""
     mismatches = sorted(
         key
         for key in (saved.keys() | current.keys())
         - CALIBRATION_SESSION_FIELDS
         - {"insert_rotations"}
-        if key not in saved
-        or key not in current
-        or saved[key] != current[key]
-        or (key in REQUIRED_BINDINGS and saved[key] is None)
+        if (
+            key not in saved
+            or key not in current
+            or saved[key] != current[key]
+            or (key in REQUIRED_BINDINGS and saved[key] is None)
+        )
+        and not (
+            allow_stage_reuse
+            and key in CALIBRATION_STAGE_FIELDS
+            and saved.get(key) is not None
+            and current.get(key) is not None
+        )
     )
     return {"compatible": not mismatches, "mismatches": mismatches}
 

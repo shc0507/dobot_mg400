@@ -88,7 +88,11 @@ def transit_scene(scan, bad_image, *, unusable_return=False):
 def test_blurred_bottom_during_transit_returns_then_explores_other_sides(scan, autofocus):
     manager, _, adapter, _ = scan
     trigger, events, _ = transit_scene(scan, blurred_bottom())
-    run = wait(manager, start(scan, max_tiles=12, step_px=60, initial_autofocus=autofocus))
+    job = start(scan, max_tiles=12, step_px=60, initial_autofocus=autofocus)
+    if job:
+        # This case runs the real image detector; completion is not a speed benchmark.
+        job["thread"].join(10)
+    run = wait(manager, job)
 
     assert trigger and trigger[0]["planned_step"]["reaches_target"] is False
     assert run["workflow"] == "survey_then_best_v1"

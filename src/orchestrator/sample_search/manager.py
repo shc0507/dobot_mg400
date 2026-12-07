@@ -665,7 +665,9 @@ class SampleSearchManager:
             bindings = bindings_for(observation)
             if value["draft"]["bindings"] is None:
                 value["draft"]["bindings"] = bindings
-            elif not calibration_compatibility(value["draft"], bindings)["compatible"]:
+            elif not calibration_compatibility(value["draft"], bindings, allow_stage_reuse=False)[
+                "compatible"
+            ]:
                 raise ValueError(
                     "This calibration belongs to a different setup. "
                     "Create a new profile before recording points."

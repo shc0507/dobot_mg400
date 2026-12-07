@@ -1,4 +1,4 @@
-"""Read-only recovery while an identified stage command remains in flight."""
+"""Follow an identified move; clear terminal faults only through an opt-in callback."""
 
 import copy
 import inspect
@@ -7,8 +7,8 @@ import time
 from uuid import uuid4
 
 from labkit.errors import ServiceError
-from orchestrator.transfer_motion import AXES, finite, fresh, idle, reached
-from orchestrator.transfer_retry import NATIVE_MISS
+from orchestrator.transfer_motion import AXES, finite, idle, reached
+from orchestrator.transfer_retry import NATIVE_MISS, RecoveredStageFault
 
 FEEDBACK_TIMEOUT = 10.0
 POLL_INTERVAL = 0.05
@@ -70,7 +70,7 @@ def diagnostics(stage, axes, error=None):
 
 
 class CompletionFeedback:
-    """Poll only; the caller retains responsibility for interpreting the same receipt."""
+    """Never repeat in-flight motion; recover only a verified terminal move fault."""
 
     def __init__(self, manager, operation, motor, target, receipt, fixed, previous):
         self.manager, self.operation = manager, operation
@@ -151,14 +151,15 @@ class CompletionFeedback:
         self._event("timeout")
         raise StageFeedbackTimeout(self.state)
 
-    def _healthy(self, stage):
+    def _healthy(self, stage, *, message=None):
         if self.started is not None:
             self.state.update(
                 active=False,
                 status="recovered",
                 elapsed_s=max(0, time.monotonic() - self.started),
                 remaining_s=max(0, FEEDBACK_TIMEOUT - (time.monotonic() - self.started)),
-                message="Fresh stage feedback recovered. Following the same accepted command.",
+                message=message
+                or "Fresh stage feedback recovered. Following the same accepted command.",
                 recovered_snapshot=_safe(copy.deepcopy(stage)),
             )
             self._publish()
@@ -170,8 +171,6 @@ class CompletionFeedback:
         if stage.get("fault") or stage.get("locked"):
             raise ValueError("The stage is faulted or locked. The move was stopped.")
         for name, axis in axes.items():
-            if axis.get("fault") not in (None, "none"):
-                raise ValueError(f"Stage {name} axis fault: {axis['fault']}.")
             if axis.get("encoder") in {"offline", "magnet", "untrusted"}:
                 raise ValueError(f"Stage {name} encoder is not healthy: {axis['encoder']}.")
             bounds = [axis.get("lower_limit_rotations"), axis.get("upper_limit_rotations")]
@@ -180,9 +179,20 @@ class CompletionFeedback:
             if name != self.motor:
                 if axis.get("mode") and not idle(axis):
                     raise ValueError("Another stage axis moved during the move.")
-                if fresh(stage, axis) and not reached(axis, self.fixed[name]):
+                measured = (
+                    stage.get("connected") is True
+                    and axis.get("telemetry_fresh") is True
+                    and axis.get("encoder") == "ok"
+                    and finite(axis.get("position_rotations"))
+                )
+                if measured and not reached(axis, self.fixed[name]):
                     raise ValueError("Another stage axis changed position during the move.")
         last = stage.get("last_command") or {}
+        faults = {
+            name: axis["fault"]
+            for name, axis in axes.items()
+            if axis.get("fault") not in (None, "none")
+        }
         if last.get("id") == self.receipt["command_id"]:
             self.seen_receipt = True
             if last.get("client") != self.receipt["client"] or last.get("action") != (
@@ -192,18 +202,53 @@ class CompletionFeedback:
             if last.get("result") == "stopped":
                 self.operation["cancelled"].set()
                 self.manager._check(self.operation)
+            if faults and self.operation.get("fault_recovery") is not None:
+                if last.get("result") in (None, "pending", "running"):
+                    return True
+                if last.get("result") in {"failed", "ok"}:
+                    # The caller verifies the clear receipt and reconciles only its
+                    # known Stop revision. An unknown move is never resent.
+                    recovered = self.operation["fault_recovery"](
+                        stage, receipt=self.receipt, operation=self.operation
+                    )
+                    self.manager._check(self.operation)
+                    self.manager._stage_context(self.operation, recovered)
+                    self._healthy(
+                        recovered,
+                        message="Stage fault cleared. The absolute target can be retried.",
+                    )
+                    recovered_axis = next(
+                        (
+                            axis
+                            for axis in recovered.get("motors", [])
+                            if axis.get("id") == self.motor
+                        ),
+                        {},
+                    )
+                    raise RecoveredStageFault(
+                        "Stage fault cleared after the completed command: "
+                        + "; ".join(f"{name}: {fault}" for name, fault in faults.items()),
+                        recovered_axis.get("position_rotations"),
+                        recovered.get("last_command"),
+                        completed=last.get("result") == "ok"
+                        and reached(recovered_axis, self.target),
+                    )
             if last.get("result") not in (None, "pending", "running", "ok") and not (
                 last.get("result") == "failed" and last.get("message") == NATIVE_MISS
             ):
                 raise ValueError(last.get("message") or "The stage command result is unknown.")
         elif last and (self.seen_receipt or last.get("id") != self.previous.get("id")):
             raise ValueError("Another command replaced the accepted stage command.")
+        if faults:
+            name, fault = next(iter(faults.items()))
+            raise ValueError(f"Stage {name} axis fault: {fault}.")
+        return False
 
     def read(self):
         try:
             return self._read()
         except Exception as error:
-            if isinstance(error, StageFeedbackTimeout):
+            if isinstance(error, (StageFeedbackTimeout, RecoveredStageFault)):
                 raise
             if self.state is None or not self.state["active"]:
                 self.state = {
@@ -269,9 +314,12 @@ class CompletionFeedback:
             }
             details = diagnostics(stage, axes, error)
             self.last_details = details
-            if stage is not None:
-                self._hard_checks(stage, axes)
+            # Let the owner record the observed fault before native blockers
+            # reject it. This guard does not clear or resend a command.
             self._guard(stage)
+            if stage is not None:
+                if self._hard_checks(stage, axes):
+                    details["issues"].append("waiting for the faulted command's terminal result")
             if self.started is not None and time.monotonic() - self.started >= FEEDBACK_TIMEOUT:
                 self._timeout()
             last = (stage or {}).get("last_command") or {}

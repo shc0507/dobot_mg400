@@ -151,7 +151,7 @@ def test_high_residual_remains_a_warning_with_a_defined_conversion():
         lambda item: item.update(id=""),
         lambda item: item.pop("bindings"),
         lambda item: item["bindings"].update(stage_instance=None),
-        lambda item: item["bindings"].update(stage_reference_revision=3),
+        lambda item: item["bindings"].update(stage_reference_revision=None),
         lambda item: item["bindings"].update(turret_profile_revision="revision-2"),
         lambda item: item["bindings"].update(insert_rotations=3.1),
         lambda item: item["position_rotations"].update(x=float("nan")),
@@ -181,6 +181,38 @@ def test_reused_xy_and_offset_profiles_keep_the_same_conversion_in_a_new_session
     ):
         assert actual[key] == expected[key]
     assert (xy, offsets) == before
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"stage_instance": "stage-2"},
+        {"stage_reference_revision": 3},
+        {"stage_instance": "stage-2", "stage_reference_revision": 3},
+    ],
+)
+def test_saved_conversions_use_current_capture_coordinates_after_known_stage_change(changed):
+    source = observation()
+    xy, offsets = xy_profile(), offset_profile()
+    original = copy.deepcopy((xy, offsets))
+    previous = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    source["bindings"].update(changed)
+    source["position_rotations"].update(x=2, y=8)
+    result = preview_coordinates(source, [343, 256], xy, offsets, "50x")
+    assert result["delta_rotations"] == previous["delta_rotations"]
+    assert result["target_rotations"] == pytest.approx(
+        {
+            "x": 2 + previous["delta_rotations"]["x"],
+            "y": 8 + previous["delta_rotations"]["y"],
+            "insert": 3,
+        }
+    )
+    for axis, shift in (("x", -8), ("y", 12)):
+        assert result["destination_target_rotations"][axis] == pytest.approx(
+            previous["destination_target_rotations"][axis] + shift
+        )
+    assert result["bindings"] == source["bindings"] | {"insert_rotations": 3}
+    assert (xy, offsets) == original
 
 
 @pytest.mark.parametrize("pixel", [[-1, 0], [640, 0], [0, 480], [True, 10], [float("inf"), 0], [1]])
@@ -225,11 +257,11 @@ def test_changed_insert_keeps_xy_and_offset_conversions_and_recorded_metadata():
 
 def test_optional_incompatible_offsets_keep_current_preview_but_reject_destination():
     offsets = offset_profile()
-    offsets["bindings"]["stage_reference_revision"] += 1
+    offsets["bindings"]["turret_profile_revision"] = "another-turret-profile"
     result = preview_coordinates(observation(), [320, 240], xy_profile(), offsets)
     assert result["target_rotations"] == observation()["position_rotations"]
     assert "common_5x_rotations" not in result
-    assert "stage_reference_revision" in result["warnings"][0]
+    assert "turret_profile_revision" in result["warnings"][0]
     with pytest.raises(ValueError, match="incompatible"):
         preview_coordinates(observation(), [320, 240], xy_profile(), offsets, "50x")
     with pytest.raises(ValueError, match="lens offsets"):

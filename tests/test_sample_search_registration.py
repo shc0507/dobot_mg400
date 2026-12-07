@@ -126,14 +126,12 @@ def test_offsets_are_centering_pose_differences_with_repeatability():
         fit_offsets(result["pairs"][:1])
 
 
-def test_profile_strict_roundtrip_and_exact_binding():
+def test_profile_strict_roundtrip_and_exact_optical_binding():
     value = profile()
     assert is_complete(value)
     assert validate_profile(json.loads(json.dumps(value))) == value
     assert compatibility(value, bindings())["compatible"]
     for key, replacement in [
-        ("stage_instance", "stage-b"),
-        ("stage_reference_revision", 2),
         ("crop", [0, 0, 640, 480]),
         ("optical_setup", "window-b"),
         ("turret_profile_revision", "revision-b"),
@@ -145,6 +143,32 @@ def test_profile_strict_roundtrip_and_exact_binding():
     unknown = new_profile("Unknown", bindings() | {"stage_instance": None})
     assert not is_complete(unknown)
     assert not compatibility(unknown, unknown["bindings"])["compatible"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"stage_instance": "stage-b"},
+        {"stage_reference_revision": 2},
+        {"stage_instance": "stage-b", "stage_reference_revision": 2},
+    ],
+)
+def test_legacy_conversion_reuses_known_new_stage_reference_without_changing_evidence(changed):
+    value = profile()
+    before = copy.deepcopy(value)
+    assert compatibility(value, bindings() | changed) == {"compatible": True, "mismatches": []}
+    assert value == before
+
+
+@pytest.mark.parametrize("field", ["stage_instance", "stage_reference_revision"])
+def test_legacy_conversion_does_not_accept_unknown_saved_or_current_stage_identity(field):
+    value = profile()
+    current = bindings() | {field: None}
+    assert compatibility(value, current) == {"compatible": False, "mismatches": [field]}
+    value["bindings"][field] = None
+    assert not is_complete(value)
+    for current in (bindings(), current):
+        assert compatibility(value, current) == {"compatible": False, "mismatches": [field]}
 
 
 def test_legacy_profile_reuse_ignores_session_metadata_without_rewriting_it():

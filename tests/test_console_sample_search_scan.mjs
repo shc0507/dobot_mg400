@@ -34,6 +34,7 @@ function el(tag,props={},...children) {
 const walk=node=>[node,...node.children.flatMap(walk)];
 const parent=()=>({has_control:true,objective:"5x",stage_ready:true,calibration:{xy:{selected_ids:{"5x":"xy5"},profiles:[{id:"xy5",name:"XY 5x",complete:true}]}}});
 const ready=()=>({busy:false,has_control:true,run:null,history:[],defaults:scan.logic.DEFAULTS});
+const faults=()=>({total:4,recovered:2,failed:1,by_axis:{top:1,bottom:3,insert:0},by_code:{direction:3,tracking:1},last:{motor:"bottom",code:"direction",outcome:"recovered",message:"Ready to retry the saved target.",at:1796666400},reset_at:null});
 const refs=()=>({sets:[{id:"ref5",revision:"revision1",name:"Chip reference",lenses:{"5x":{}}},{id:"ref20",revision:"revision2",name:"20x only",lenses:{"20x":{}}}]});
 const survey=()=>({id:"survey",workflow:"survey_then_best_v1",status:"running",settings:{confidence_threshold:60},artifact_base:"/scan/images/",coverage:{survey_complete:false},top_candidates:Array.from({length:6},(_,i)=>({id:"area"+i,observation_id:"o"+i,artifact:String(i).repeat(32)+".png",thumbnail_url:"/scan/thumb/"+i,width:100,height:80,captured_at:"2026-12-04T12:00:00Z",capture_position_rotations:{x:1+i,y:2,insert:3},position_rotations:{x:1.1+i,y:2.2,insert:3},confidence_score:90-i*10,accepted:i<4,eligible:true,match:{anchor:[50,40],polygon:[[20,10],[80,10],[80,70],[20,70]]},observations:2})),observations:[{observation_id:"o0",artifact:"0".repeat(32)+".png",captured_at:"2026-12-04T12:00:00Z",position_rotations:{x:1,y:2,insert:3},purpose:"scan",usable:true,match_status:"no_match",confidence_score:null}]});
 function setup(handler,options={}) {
@@ -413,4 +414,43 @@ test("anchor recovery reuses activity and saved logs without sending another mov
   assert.equal(p.role("phase").textContent,"Checking a fresh view at the measured position");assert.equal(p.role("run-status").textContent,"5× · Searching");
   assert.match(p.role("log-items").textContent,/route_anchor_historical_difference/);assert.equal(p.role("stop").disabled,false);
   p.lang("zh");assert.equal(p.role("phase").textContent,"在实测位置检查新视图");assert(p.calls.every(call=>call.length===1));p.ui.hide();
+});
+
+test("fault statistics are separate from search results and preserve missing counts",async()=>{
+  const p=setup();await p.ui.show();assert.equal(p.role("faultTotal").textContent,"Faults recorded—");assert.equal(p.role("resetFaultStatistics").disabled,true);
+  p.ui._test.apply({...ready(),fault_statistics:faults()});
+  assert.equal(p.role("faultTotal").textContent,"Faults recorded4");assert.equal(p.role("faultRecovered").textContent,"Recovered2");assert.equal(p.role("faultFailed").textContent,"Recovery failed1");
+  assert.equal(p.role("faultTop").textContent,"X / Top1");assert.equal(p.role("faultBottom").textContent,"Y / Bottom3");assert.equal(p.role("faultInsert").textContent,"Insert0");
+  assert.match(p.role("fault-detail").textContent,/direction: 3.*tracking: 1/);assert.match(p.role("fault-last").textContent,/Y \/ Bottom.*direction.*Recovered.*Ready to retry/);
+  assert.match(p.role("fault-statistics").textContent,/does not clear device faults, delete search logs, or move equipment/);
+  p.lang("zh");assert.equal(p.role("faultTotal").textContent,"故障次数4");assert.equal(p.role("resetFaultStatistics").textContent,"重置故障统计");assert.match(p.role("fault-last").textContent,/Y \/ 下层.*已恢复/);
+  assert(p.calls.every(call=>call.length===1));p.ui.hide();
+});
+
+test("fault recovery displays server progress without dispatching a clear or move",async()=>{
+  const p=setup();await p.ui.show();p.calls.length=0;
+  const run={id:"r",status:"running",fault_recovery:{active:true,status:"clearing",motor:"bottom",code:"direction",attempt:2,limit:10,remaining_s:6.25,message:"<img src=x> Waiting for fresh readings."}};
+  p.ui._test.apply({...ready(),busy:true,fault_statistics:faults(),run});
+  assert.equal(p.role("fault-recovery").hidden,false);assert.match(p.role("fault-recovery").textContent,/Y \/ Bottom.*direction.*Attempt 2 \/ 10.*6\.3 s remaining/);assert.match(p.role("fault-recovery").textContent,/<img src=x>/);
+  assert.equal(walk(p.role("fault-recovery")).some(n=>n.tagName==="img"),false);assert.equal(p.role("stop").disabled,false);assert.equal(p.role("resetFaultStatistics").disabled,false);
+  p.ui._test.apply({...ready(),run:{...run,fault_recovery:{active:false}}});assert.equal(p.role("fault-recovery").hidden,true);
+  assert.deepEqual(p.calls,[]);p.ui.hide();
+});
+
+test("reset fault statistics sends only its reset request and keeps the active search",async()=>{
+  const run=survey(),initial={...ready(),has_control:false,busy:true,run,fault_statistics:faults()};
+  let finish;
+  const p=setup(async(path,data)=>path==="references"?refs():path==="scan/state"?initial:new Promise(resolve=>{assert.equal(path,"scan/fault-statistics/reset");assert.deepEqual(data,{});finish=resolve;}));
+  await p.ui.show();p.calls.length=0;
+  const request=p.role("resetFaultStatistics").click();assert.equal(p.role("resetFaultStatistics").disabled,true);assert.equal(p.role("stop").disabled,false);
+  finish({...initial,fault_statistics:{total:0,recovered:0,failed:0,by_axis:{top:0,bottom:0,insert:0},by_code:{},last:null,reset_at:1796666400}});await request;
+  assert.deepEqual(p.calls,[["scan/fault-statistics/reset",{}]]);assert.equal(p.ui._test.state().run,run);assert.equal(p.ui._test.state().busy,true);assert.equal(p.role("faultTotal").textContent,"Faults recorded0");assert.equal(p.role("fault-last").hidden,true);assert.match(p.role("fault-detail").textContent,/Counters reset/);
+  p.ui.hide();
+});
+
+test("a failed counter reset preserves statistics and search controls",async()=>{
+  const initial={...ready(),fault_statistics:faults()};
+  const p=setup(async path=>{if(path==="references")return refs();if(path==="scan/state")return initial;throw new Error("Counter storage unavailable");});
+  await p.ui.show();await p.role("resetFaultStatistics").click();
+  assert.equal(p.role("faultTotal").textContent,"Faults recorded4");assert.match(p.role("error").textContent,/Counter storage unavailable/);assert.equal(p.role("resetFaultStatistics").disabled,false);assert.equal(p.role("start").disabled,false);assert.equal(p.role("stop").disabled,false);p.ui.hide();
 });

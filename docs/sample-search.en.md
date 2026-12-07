@@ -84,7 +84,7 @@ If a post-move X/Y position differs from the target beyond tolerance, the search
 Usable, overlapping views can retain an approximate route connection despite that warning. The route uses actual measured positions; it does not assume the requested target was reached.
 When current readings agree with the accepted image but differ from an old route position, the Console retains the measured anchor.
 If route evidence needs repair, it takes at most 1 fresh image at that position and checks overlap. This check sends no movement or autofocus command.
-An unusable or non-overlapping image pauses the search. Actual movement away from the accepted run position still blocks recovery.
+Outside edge return, an unusable or non-overlapping anchor-check image pauses the search. Actual movement away from the accepted run position still blocks recovery.
 Transient missing or outdated readings, unfinished settlement, unavailable encoder feedback, or status-read failures trigger read-only readiness checks for up to 10 s.
 Checks run at 0.1 s intervals. The same deadline includes capture settlement. Sensor recovery repeats reads, not movement or autofocus commands.
 Before the next axis move or image capture, all axes must report positioning readiness after the stage cooldown. This wait uses the same deadline.
@@ -92,27 +92,49 @@ The status and log show remaining cooldown and positioning readiness. An out-of-
 During an accepted stage move, temporary feedback gaps also trigger read-only recovery for up to 10 s. The Console continues waiting for the original command.
 Recovery checks that command's result before another move can start. Missing feedback does not consume a movement retry or authorize a duplicate command.
 The status area shows the affected axis and remaining time. The report retains the first and latest rejected readings, their ages, and the command identity.
-If feedback does not recover, the search stops with `stage_feedback_timeout`. Explicit encoder faults, native faults, and Stop remain immediate blockers.
+If feedback does not recover, the search stops with `stage_feedback_timeout`. Encoder hardware or reference faults and Stop remain immediate blockers.
 The activity area shows the check count, remaining time, and cause. If readings recover, the search continues. Otherwise it stops with an error.
-Stop, cancellation, native faults or locks, unknown command outcomes, and changes to control, identities, profiles, limits, or Insert remain blocking.
+Stop, cancellation, device locks, unknown command outcomes, and changes to control, identities, profiles, limits, or Insert remain blocking.
 For a confirmed position miss, automatic search retries the same failed axis target up to 10 times after the initial attempt. This permits 11 attempts per axis target. Completed axes are not repeated.
-An explicit cooldown refusal can use the same retry budget. Other refusals and unknown command outcomes are not retried.
+An explicit cooldown refusal or a successfully cleared axis fault can use the same retry budget. Other refusals and unknown command outcomes are not retried.
 Before another attempt, the Console waits for fresh, healthy, stationary readings and cooldown completion, then checks the saved target and search context again.
 Retries preserve absolute rotation targets, calibrated step bounds, and the original search time budget. They do not run autofocus or create extra scored views.
 The activity message and log show the axis, attempt count, and cause. Successful recovery continues the survey. Exhausted retries stop the search and retain the original movement error.
+
+Automatic search records recoverable stage faults and clears them through the existing stage service's `clear_fault` command.
+Supported fault codes are `direction`, `stall`, `tracking`, `timeout`, and `encoder`. An `encoder` fault requires current trusted feedback before clearing.
+
+Before clearing, the Console requires stopped axes, fresh trusted encoder readings, and unchanged search context, calibration, and travel limits.
+It checks the exact clear-command receipt and the single expected Stop revision change. Any additional Stop still cancels the search.
+After clearing, all axes must report healthy, stationary readings and positioning readiness before the search continues or retries the same absolute target.
+
+Encoder disconnection, magnet faults, untrusted positions, or changed stage references prevent recovery. Failed or unconfirmed clearing stops the search with an error.
+This recovery applies only to automatic Sample Search. Firmware fault detection, Motion controls, and manual calibration behavior remain unchanged.
+
 Views extend from the starting view within native X/Y limits. Small steps do not guarantee that the next view is inside an unknown opening.
 The search explores toward the left, right, top, and bottom of the opening in raw-image directions, even when matching candidates are found.
 The opening can be circular or oval. These directions do not define straight walls, and edge evidence in all 4 directions does not prove complete coverage.
 The view budget includes transit, centering, and Resume verification images. The initial survey and optional autofocus count as 1 processed view. Saved searches with older overlap-based spacing retain their original plans; new searches use pixel steps.
 Repeated rim evidence can limit exploration. A broad dark region connected to the image border can trigger an inferred edge detection.
-A blurred border can qualify when a wider band retains a strong, localized brightness change. Gradual lighting changes alone do not qualify.
+A blurred border can qualify when a wider band retains a strong, localized brightness change. Detection tries a bounded sequence of wider bands; gradual lighting changes alone do not qualify.
+Saved view data include `edge_diagnostics` with tested contrast scales and rejection reasons. These details explain edge detection separately from image usability.
 The edge direction limits travel toward the dark side. A usable side-edge view can still support movement along the edge or away from it.
 When turnback is required and a recorded interior route exists, the Console abandons the current target and returns along that route in calibrated, bounded steps.
-Each return step waits for measured settlement and captures another image. It does not run autofocus. The search then continues with other pending views.
+Each return step waits for measured settlement and captures another image. It does not run autofocus.
 An edge view can be unusable for matching without causing an immediate pause. Blur, glare, or a blank image alone does not establish an edge.
 A usable starting view can contain a partial edge; a visible side edge alone does not require turnback.
-If no recorded return route exists, the search pauses. It also pauses if return motion makes no measured progress or the final view remains unusable.
-A usable measured return view can retain a partial side edge and serve as the new route anchor. Dominant unusable darkness or unavailable images still prevent continued searching.
+
+At a reached return anchor, the Console takes 1 additional fresh image if the received view is unusable.
+If that view remains unusable, it can continue along recorded route links to earlier usable anchors away from the edge.
+An unusable intermediate image or a missing edge detection does not alone end this return.
+These images do not establish a usable route anchor or a searched area.
+Other pending views resume only after a fresh, usable measured image supports the return anchor.
+A usable return view can retain a partial side edge.
+
+The return does not retry failed anchors as destinations. It can cross them as intermediate waypoints on a recorded route without loops.
+Each failed anchor remains unavailable for normal routing until a fresh usable observation restores it.
+The search pauses if no recorded return route remains, return motion makes no measured progress, or bounded recovery finds no usable anchor.
+If no fresh image arrives, existing capture and sensor-read timeouts still apply.
 Native limits, faults, control checks, and budgets still apply. Return travel can end as incomplete when the time or view budget expires.
 Detected edges remain inferred coverage gaps. They do not prove a physical window boundary or target absence.
 Destinations without a supported approach are deferred while other ready views continue. New supporting route evidence can make a deferred destination eligible for another attempt.
@@ -157,6 +179,10 @@ The bottom **Warnings and errors** log retains timestamps, severity, type, and m
 Each readiness wait records its start and recovery or timeout. Individual status polls do not add log entries.
 Position warnings also show each axis's target, measured position, difference, and tolerance in rotations. Difference means measured position minus target.
 The log remains in the saved report after reload. It retains the latest 1000 entries and shows the number of omitted entries. Older reports without a log show their final reason and message.
+
+**Stage fault statistics** shows recorded faults across automatic searches, with counts by axis and fault code, plus recovery outcomes.
+The Console saves these statistics across reloads and restarts. Each recovery remains in its search log.
+**Reset fault statistics** resets only these counters. It does not clear device faults, erase saved search logs, or reset an active movement's retry budget.
 
 ## Preview coordinates without motion
 
@@ -368,7 +394,8 @@ Correct the affected points, then click **Calibrate** again.
 
 High error alone does not block the mapping. Insufficient points and invalid geometry still prevent selection.
 Capture errors, such as a changed objective or stage reference, must be resolved before recording more points.
-If the physical camera setup, stage reference, or turret profile changed, create a new profile for the affected objective. A camera or microscope-service restart alone does not require a new calibration.
+If the physical camera setup or turret profile changed, create a new profile for the affected objective.
+A service restart or stage recalibration alone does not require a new saved calibration. Do not combine calibration points collected across stage restarts or reference changes.
 
 ## Measure lens offsets separately
 
@@ -391,7 +418,9 @@ You can delete incorrect pairs and add new trials. Save changes or save a copy a
 In the **Sample Search** tab, select an XY profile separately for 5x, 20x, and 50x.
 Select the lens-offset profile independently. Each XY selector accepts only a ready profile for its objective.
 Selection does not load or overwrite editing drafts. Clear a selection when that profile is not required.
-Compatibility uses the last capture for each objective and checks raw image geometry, stage references, and the turret profile. It ignores saved `insert_rotations`, `camera_session`, and `microscope_instance` mismatches against current state or raw observations.
+Compatibility uses the last capture for each objective and checks raw image geometry and the turret profile.
+Saved-profile comparison ignores differences in `insert_rotations`, `camera_session`, `microscope_instance`, `stage_instance`, and `stage_reference_revision` against current state or raw observations.
+Missing or invalid stage identities and reference revisions remain unready.
 A capture at another objective does not replace that objective's evidence.
 If no capture exists for an objective, its selector requests a fresh frame for that objective.
 Import or export JSON for the relevant profile type. Imports must not exceed 256 KiB.
@@ -406,9 +435,11 @@ To replace a paired profile, click **New 4-point calibration** and record a new 
 Older profiles without a recorded Insert coordinate remain reusable when the other compatibility checks pass.
 Delete only the intended saved profile. Deleting an old combined profile removes all its included objectives and clears their selections.
 
-Profiles retain service and camera identities as evidence. A saved profile remains reusable after a camera or microscope-service restart; the human operator must check that the physical setup is still correct before reuse.
+Saved XY and lens-offset profiles remain reusable after a camera, microscope-service, or stage-service restart, and after stage recalibration.
+The human operator must check the physical setup before reuse. Profiles retain their original identities, reference revisions, coefficients, and point records as evidence.
 Saved Insert positions remain evidence and do not restrict profile reuse. Keep Insert fixed while collecting calibration points and during an active search. Insert movement during an active search still blocks further work.
-Stage references, turret revision, and raw image geometry remain binding checks. A restart during an active search still stops further work; restart detection and fresh-frame checks remain active.
+Turret revision and raw image geometry remain binding checks. Capture a new raw image after a restart or stage reference change.
+A restart or stage reference change during an active search still stops further work. New calibration points must retain matching stage identities and references.
 Exposure and gain remain observation evidence, not geometry bindings.
 Brightness changes can still affect feature selection. Check the image before marking a point.
 If a binding changes, inspect compatibility before reuse. Do not combine incompatible observations.

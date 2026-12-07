@@ -10,6 +10,7 @@ from orchestrator.transfer_motion import AXES, finite, idle, motors
 from stage_controller.protocol import ENCODER_COUNTS_PER_ROTATION, ENCODER_NOISE_COUNTS
 
 from .scan_diagnostics import append_log
+from .scan_faults import ScanFaultRecovery, fault_axes
 
 TIMEOUT = 10.0
 POLL = 0.1
@@ -118,22 +119,22 @@ class ScanReadiness:
         self.details = None
         self.latest_ready = None
         self.read_lock = threading.RLock()
+        self.fault_lock = threading.RLock()
         self.retry_events = set()
         self.retry_signature = None
         self.feedback_events = set()
         self.feedback_signature = None
+        self.faults = ScanFaultRecovery(self)
 
     def stage_feedback_guard(self, stage):
         """Check the supplied moving snapshot without taking a second stage reading."""
-        self.runtime.guard()
-        self.runtime.manager._context(
-            self.runtime.run,
-            self.runtime.page,
-            moving=True,
-            readings=(stage, None),
-            readiness_only=True,
-        )
-        self.runtime.guard()
+        with self.fault_lock:
+            self.faults.observe(stage)
+            self.faults.context(stage)
+
+    def stage_fault_recovery(self, stage, *, receipt, operation):
+        with self.fault_lock:
+            return self.faults.recover(stage, receipt=receipt, operation=operation)
 
     def stage_retry_guard(self, target):
         """Recheck scan context and remaining pixel travel before an axis retry."""
@@ -142,6 +143,8 @@ class ScanReadiness:
         from .wizard import validate_targets
 
         stage, _ = self.runtime.check(require_idle=True)
+        if fault_axes(stage):
+            return  # The transfer worker verifies its terminal receipt before clearing.
         current = stationary(stage)
         validate_targets(stage, [target])
         run = self.runtime.run
@@ -363,21 +366,24 @@ class ScanReadiness:
             self.runtime.guard()
             self.expire()
             self.attempts += 1
-            stage, stage_error = self._read("stage")
-            self.runtime.guard()
-            self.expire()
-            microscope, microscope_error = self._read("microscope")
-            self.runtime.guard()
-            # Hard guards run before retry classification, including partial reads.
-            self.runtime.manager._context(
-                self.runtime.run,
-                self.runtime.page,
-                moving=self.runtime.job["moving"],
-                readings=(stage, microscope),
-                readiness_only=True,
-            )
-            self.runtime.check_focus(microscope)
-            self.expire()
+            with self.fault_lock:
+                stage, stage_error = self._read("stage")
+                self.runtime.guard()
+                self.expire()
+                microscope, microscope_error = self._read("microscope")
+                self.runtime.guard()
+                faults = self.faults.observe(stage)
+                # Hard guards run before retry classification, including partial reads.
+                self.faults.context(stage, microscope)
+                self.runtime.check_focus(microscope)
+                self.expire()
+                if faults:
+                    if self.runtime.job["moving"]:
+                        # Do not race completion or clear before its receipt is known.
+                        # Returning here does not admit capture or another command;
+                        # the transfer worker owns the outstanding absolute move.
+                        return stage, microscope
+                    stage = self.faults.recover(stage)
             try:
                 details = diagnose(
                     stage,

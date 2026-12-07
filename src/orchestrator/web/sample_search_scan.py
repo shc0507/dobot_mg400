@@ -135,6 +135,14 @@ def register(blueprint, get_manager, page):
         scan = scanner()
         return jsonify(decorate(scan.clear(client, data["id"])))
 
+    @blueprint.post("/scan/fault-statistics/reset", endpoint="scan_fault_statistics_reset")
+    def reset_fault_statistics():
+        fields(set())
+        client = page()
+        scan = scanner()
+        scan.reset_fault_statistics(client)
+        return jsonify(decorate(scan.state(client)))
+
     @blueprint.post("/scan/stop", endpoint="scan_stop")
     def stop():
         fields(set())

@@ -153,6 +153,10 @@
 #ws-sample-search .sss-match-anchor { stroke-width: 3; }
 #ws-sample-search .sss-card .ss-stack { gap: 12px; }
 #ws-sample-search .sss-log { display: grid; gap: 10px; padding-top: 18px; border-top: 1px solid var(--lc-line); }
+#ws-sample-search .sss-fault-statistics { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--lc-line); }
+#ws-sample-search .sss-fault-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; border-radius: 12px; background: var(--lc-surface); font-variant-numeric: tabular-nums; }
+#ws-sample-search .sss-fault-recovery { display: grid; gap: 8px; padding: 12px 14px; border-left: 3px solid var(--lc-warn); border-radius: 9px; background: var(--lc-surface); overflow-wrap: anywhere; }
+#ws-sample-search .sss-fault-recovery strong { color: var(--lc-warn); }
 #ws-sample-search .sss-log-items { display: grid; gap: 10px; max-height: 350px; overflow-y: auto; overscroll-behavior: contain; }
 #ws-sample-search .sss-log-entry { padding: 12px 14px; border: 1px solid var(--lc-line); border-left: 3px solid var(--lc-text-2); border-radius: 9px; background: var(--lc-surface); display: grid; gap: 10px; overflow-wrap: anywhere; }
 #ws-sample-search .sss-log-warning { border-left-color: var(--lc-warn); }

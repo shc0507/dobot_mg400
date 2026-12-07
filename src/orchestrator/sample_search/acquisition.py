@@ -90,6 +90,9 @@ class LiveAcquisition:
         options = {"timeout": timeout} if timeout is not None else {}
         return self.service.console.read("stage", "api/state", **options)
 
+    def clear_stage_fault(self, page, motor):
+        return self.service.console.command("stage", page, "clear_fault", {"motor": motor})
+
     def microscope(self, *, timeout=None):
         if self.microscope_reader is not None:
             options = (
@@ -188,6 +191,13 @@ class LiveAcquisition:
                 guard_failure.append(error)
                 raise
 
+        def fault_recovery(stage, *, receipt, operation):
+            try:
+                return check.stage_fault_recovery(stage, receipt=receipt, operation=operation)
+            except Exception as error:
+                guard_failure.append(error)
+                raise
+
         def failed(operation):
             if operation.get("status") == "failed":
                 if guard_failure:
@@ -203,8 +213,18 @@ class LiveAcquisition:
                 "retry_guard": retry_guard,
                 "feedback_guard": feedback_guard,
             }
+            if callable(getattr(check, "stage_fault_recovery", None)):
+                if "fault_recovery" not in parameters:
+                    raise ValueError("Update Sample Transfer to support stage fault recovery.")
+                options["fault_recovery"] = fault_recovery
         check()
         before = getattr(check, "stage_reader", self.stage)()
+        if callable(getattr(check, "stage_fault_recovery", None)) and (
+            before.get("fault")
+            or any(axis.get("fault") not in (None, "none") for axis in before.get("motors", []))
+        ):
+            before = fault_recovery(before, receipt=None, operation=None)
+            check()
         stationary(before)
         if getattr(check, "microscope_reader", self.microscope)().get("busy"):
             raise ValueError("Wait for the microscope to stop before moving the stage.")

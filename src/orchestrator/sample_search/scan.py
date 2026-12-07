@@ -65,6 +65,9 @@ class ScanManager:
 
         self.owner, self.adapter, self.references = owner, owner.adapter, references
         self.records = ScanRecords(root)
+        from .scan_fault_statistics import FaultStatistics
+
+        self.fault_statistics = FaultStatistics(self.records.root)
         self.matcher, self.visibility = matcher or match_pair, visibility or analyze_visibility
         self.clock = clock or time.monotonic
         self.lock = threading.RLock()
@@ -121,7 +124,13 @@ class ScanManager:
             "defaults": dict(DEFAULTS),
             "run": run,
             "history": self.history(),
+            "fault_statistics": self.fault_statistics.snapshot(),
         }
+
+    def reset_fault_statistics(self, page):
+        """Reset display counters only. Run logs and recovery limits are unchanged."""
+        self.fault_statistics.reset()
+        return self.state(page)
 
     def artifact(self, identifier, name):
         return self.records.artifact(identifier, name)
@@ -305,7 +314,16 @@ class ScanManager:
             self._launch(page, run, resume=True)
         return self.state(page)
 
-    def _context(self, run, page, *, moving=False, readings=None, readiness_only=False):
+    def _context(
+        self,
+        run,
+        page,
+        *,
+        moving=False,
+        readings=None,
+        readiness_only=False,
+        allow_axis_faults=False,
+    ):
         if not self.adapter.owns(page):
             raise ValueError("Stage or microscope control was lost.")
         stage, microscope = (
@@ -328,7 +346,7 @@ class ScanManager:
             raise ValueError("The 5x microscope became unavailable or faulted.")
         axes = motors(stage or {})
         for name, axis in axes.items():
-            if axis.get("fault") not in (None, "none"):
+            if not allow_axis_faults and axis.get("fault") not in (None, "none"):
                 raise ValueError(f"Stage {name} axis fault: {axis['fault']}.")
         if not readiness_only and not all(
             fresh(stage, axes.get(name, {})) for name in ("top", "bottom", "insert")
@@ -336,12 +354,16 @@ class ScanManager:
             raise ValueError("Stage feedback became unavailable or faulted.")
         if not moving and not readiness_only:
             stationary(stage)
-        if fresh(stage or {}, axes.get("insert", {})) and not reached(
+        observed_axes = {
+            name: {**axis, "fault": "none"} if allow_axis_faults else axis
+            for name, axis in axes.items()
+        }
+        if fresh(stage or {}, observed_axes.get("insert", {})) and not reached(
             axes["insert"], context["insert"]
         ):
             raise ValueError("Insert changed during the search. Start a new search.")
         if not moving and any(
-            fresh(stage or {}, axes.get(motor, {}))
+            fresh(stage or {}, observed_axes.get(motor, {}))
             and idle(axes[motor])
             and not reached(axes[motor], context["position"][axis])
             for motor, axis in (("top", "x"), ("bottom", "y"))
@@ -372,8 +394,10 @@ class ScanManager:
         from .scan_runtime import ScanRun, SearchEnd
 
         run = job["run"]
+        runtime = None
         try:
-            ScanRun(self, job).execute(resume)
+            runtime = ScanRun(self, job)
+            runtime.execute(resume)
         except SearchEnd as end:
             append_log(
                 run,
@@ -394,8 +418,8 @@ class ScanManager:
                     ]
         except Exception as error:
             code = (
-                error.code
-                if isinstance(error, StageMoveFailure)
+                getattr(error, "code", None)
+                if getattr(error, "code", None)
                 else "readiness_timeout"
                 if isinstance(error, ReadinessTimeout)
                 else "operation_failed"
@@ -429,6 +453,18 @@ class ScanManager:
                     {"device": name, "outcome": "unknown"} for name in ("stage", "microscope")
                 ]
         finally:
+            if runtime is not None:
+                try:
+                    runtime.readiness.faults.abort(
+                        run.get("message") or "Search ended before fault recovery completed."
+                    )
+                except (OSError, ValueError):
+                    run.update(
+                        status="failed",
+                        phase="storage_error",
+                        reason="storage_error",
+                        message="The search ended but its fault statistics could not be saved.",
+                    )
             with self.lock:
                 if run["status"] != "completed":
                     from .scan_survey import interrupted_selection
@@ -436,6 +472,8 @@ class ScanManager:
                     interrupted_selection(run)
                 if run.get("recovery"):
                     run["recovery"]["active"] = False
+                if run.get("fault_recovery"):
+                    run["fault_recovery"]["active"] = False
                 run["elapsed_s"] += max(0, self.clock() - job["segment_start"])
                 try:
                     self.records.save(run)

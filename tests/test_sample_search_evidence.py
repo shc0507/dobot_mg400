@@ -110,6 +110,23 @@ def test_new_session_capture_reuses_saved_calibration_but_old_capture_stays_outd
     assert selected == before
 
 
+@pytest.mark.parametrize(
+    "field,replacement", [("stage_instance", "stage-new"), ("stage_reference_revision", 3)]
+)
+def test_known_stage_change_requires_a_fresh_capture_but_reuses_the_saved_conversion(
+    field, replacement
+):
+    observed, stage, microscope, selected = captured_setup()
+    original = copy.deepcopy((observed, selected))
+    stage[field.removeprefix("stage_")] = replacement
+    assert compatibility(selected, observed, stage, microscope, "5x")["mismatches"] == [field]
+    fresh = copy.deepcopy(observed)
+    fresh.update(id="fresh-stage-image", captured_at=1700000001.0)
+    fresh["bindings"][field] = replacement
+    assert compatibility(selected, fresh, stage, microscope, "5x")["compatible"]
+    assert (observed, selected) == original
+
+
 def test_saved_calibration_and_raw_observation_do_not_require_current_insert_match():
     observed, stage, microscope, selected = captured_setup()
     before = copy.deepcopy((observed, selected))

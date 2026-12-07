@@ -30,6 +30,14 @@ class PositionMiss(ValueError):
         self.last = last
 
 
+class RecoveredStageFault(PositionMiss):
+    """A terminal owned move fault was cleared; preserve verified completion."""
+
+    def __init__(self, message, actual=None, last=None, *, completed=False):
+        super().__init__(message, actual, last)
+        self.completed = completed
+
+
 class RetryExhausted(ValueError):
     pass
 
@@ -59,11 +67,7 @@ def _ready(manager, operation, motor, target, fixed_positions, previous=None):
         _guard(operation)
         stage = manager._stage(operation)
         axes = motors(stage)
-        if (
-            stage.get("fault")
-            or stage.get("locked")
-            or any(axis.get("fault") not in (None, "none") for axis in axes.values())
-        ):
+        if stage.get("fault") or stage.get("locked"):
             raise ValueError("The stage is faulted or locked. Position retry was stopped.")
         if set(axes) != set(AXES):
             raise ValueError("Stage axes are unavailable. Position retry was stopped.")
@@ -75,7 +79,13 @@ def _ready(manager, operation, motor, target, fixed_positions, previous=None):
             bounds = [axis.get("lower_limit_rotations"), axis.get("upper_limit_rotations")]
             if bounds != operation["retry_limits"][name]:
                 raise ValueError("Stage travel limits changed. Position retry was stopped.")
-            if name != motor and fresh(stage, axis) and not reached(axis, fixed_positions[name]):
+            measured = (
+                stage.get("connected") is True
+                and axis.get("telemetry_fresh") is True
+                and axis.get("encoder") == "ok"
+                and finite(axis.get("position_rotations"))
+            )
+            if name != motor and measured and not reached(axis, fixed_positions[name]):
                 raise ValueError("Another stage axis changed position. Position retry was stopped.")
         if previous is not None:
             latest = stage.get("last_command") or {}
@@ -85,6 +95,20 @@ def _ready(manager, operation, motor, target, fixed_positions, previous=None):
                 raise ValueError(
                     "The stage command changed before retry. No further attempt was sent."
                 )
+        if any(axis.get("fault") not in (None, "none") for axis in axes.values()):
+            recover = operation.get("fault_recovery")
+            if recover is None:
+                raise ValueError("The stage is faulted or locked. Position retry was stopped.")
+            last = stage.get("last_command") or {}
+            if last and last.get("result") not in {"ok", "failed", "rejected"}:
+                raise ValueError("The stage command outcome is unknown. The fault is not cleared.")
+            stage = recover(stage, receipt=None, operation=operation)
+            manager._check(operation)
+            manager._stage_context(operation, stage)
+            previous = copy.deepcopy(stage.get("last_command") or {})
+            axes = motors(stage)
+            if any(axis.get("fault") not in (None, "none") for axis in axes.values()):
+                raise ValueError("Stage fault recovery did not clear all axis faults.")
         ready = all(
             fresh(stage, axis)
             and idle(axis)
@@ -187,6 +211,8 @@ def position_with_retries(manager, operation, motor, target, initial_stage):
         _progress(manager, operation, command_id=identifier)
         failure = None
         actual = None
+        recovered_fault = False
+        recovery_cause = None
         if (
             result.get("outcome") == "refused"
             and result.get("status") == 409
@@ -214,6 +240,11 @@ def position_with_retries(manager, operation, motor, target, initial_stage):
             except PositionMiss as error:
                 failure, actual = str(error), error.actual
                 previous = copy.deepcopy(error.last or {})
+                recovered_fault = isinstance(error, RecoveredStageFault)
+                if recovered_fault:
+                    recovery_cause = str(error)
+                    if error.completed:
+                        failure = None
         with manager.lock:
             operation["position_retry_history"].append(
                 {
@@ -221,14 +252,16 @@ def position_with_retries(manager, operation, motor, target, initial_stage):
                     "target_rotations": target,
                     "attempt": attempt,
                     "command_id": identifier,
-                    "outcome": "target_not_reached"
+                    "outcome": "fault_recovered"
+                    if recovered_fault
+                    else "target_not_reached"
                     if failure == NATIVE_MISS
                     else "cooldown_refused"
                     if failure == COOLDOWN_REFUSAL
                     else "target_not_reached"
                     if failure
                     else "succeeded",
-                    "cause": failure,
+                    "cause": recovery_cause or failure,
                     "actual_rotations": actual,
                     "timestamp": time.time(),
                 }

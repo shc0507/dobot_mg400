@@ -55,7 +55,7 @@ class OfflineCameras:
     def unavailable(self, *args):
         raise SourceError(UNAVAILABLE)
 
-    open_stream = still = thermal_frame = thermal_describe = detections = unavailable
+    open_stream = still = thermal_frame = thermal_describe = unavailable
 
 
 def seed_profile(root):

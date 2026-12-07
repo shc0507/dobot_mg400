@@ -16,7 +16,6 @@
   const MJPEG = new Set(["camera1", "camera2", "camera3", "camera4", "camera5", "microscope"]);
   const STATUS_MS = 1000;
   const THERMAL_MS = 40;
-  const DETECT_MS = 1000;
   const STALE_S = 2;
   // An MJPEG stream that ends keeps its last frame and fires no error. A sender rate of 0
   // for this long shows the end, and the tile reconnects.
@@ -43,16 +42,15 @@
     en: {
       "title.camera1": "camera1", "title.camera2": "camera2", "title.camera3": "camera3", "title.camera4": "camera4", "title.camera5": "camera5",
       "title.thermal": "Thermal", "title.microscope": "Microscope",
-      "role.camera1": "Stage", "role.camera2": "Insert rail", "role.camera3": "Microscope side", "role.camera4": "Tray", "role.camera5": "Wrist",
+      "role.camera1": "Stage", "role.camera2": "Insert rail", "role.camera3": "Microscope side", "role.camera4": "Crucible", "role.camera5": "Wrist",
       "role.thermal": "P1", "role.microscope": "Toupcam",
       "badge.live": "LIVE", "badge.stale": "STALE", "badge.offline": "OFFLINE", "badge.frozen": "FROZEN",
       "age": "{age} s",
       "tile.snapshot": "Snapshot", "tile.expand": "Expand", "tile.select": "Select {name}",
       "tile.noFrame": "No frame", "tile.notConfigured": "Not configured",
       "layout.label": "Layout", "layout.wall": "All views", "layout.large": "Large view",
-      "overlay.label": "Overlays", "overlay.detections": "Chip detections", "overlay.thermal": "Thermal markers",
+      "overlay.label": "Overlays", "overlay.thermal": "Thermal markers",
       "snapshot.all": "Snapshot all",
-      "side.detectionsCount": "{count} found",
       "settings": "Settings", "settings.title": "Thermal settings", "settings.close": "Close",
       "reading.max": "Max", "reading.mean": "Mean",
       "units": "Units", "palette": "Palette", "palette.ironbow": "Ironbow", "palette.rainbow": "Rainbow", "palette.grey": "Grey",
@@ -77,16 +75,15 @@
     zh: {
       "title.camera1": "camera1", "title.camera2": "camera2", "title.camera3": "camera3", "title.camera4": "camera4", "title.camera5": "camera5",
       "title.thermal": "热像仪", "title.microscope": "显微镜",
-      "role.camera1": "位移台", "role.camera2": "插入导轨", "role.camera3": "显微镜侧视", "role.camera4": "托盘", "role.camera5": "腕部",
+      "role.camera1": "位移台", "role.camera2": "插入导轨", "role.camera3": "显微镜侧视", "role.camera4": "坩埚", "role.camera5": "腕部",
       "role.thermal": "P1", "role.microscope": "Toupcam",
       "badge.live": "实时", "badge.stale": "过期", "badge.offline": "离线", "badge.frozen": "已冻结",
       "age": "{age} 秒",
       "tile.snapshot": "快照", "tile.expand": "放大", "tile.select": "选择 {name}",
       "tile.noFrame": "无画面", "tile.notConfigured": "未配置",
       "layout.label": "布局", "layout.wall": "全部画面", "layout.large": "大画面",
-      "overlay.label": "叠加", "overlay.detections": "芯片识别", "overlay.thermal": "温度标记",
+      "overlay.label": "叠加", "overlay.thermal": "温度标记",
       "snapshot.all": "全部快照",
-      "side.detectionsCount": "找到 {count} 个",
       "settings": "设置", "settings.title": "热像设置", "settings.close": "关闭",
       "reading.max": "最高", "reading.mean": "平均",
       "units": "单位", "palette": "色板", "palette.ironbow": "铁红", "palette.rainbow": "彩虹", "palette.grey": "灰度",
@@ -440,8 +437,8 @@
     api: null, tiles: new Set(), status: new Map(), statusAt: -Infinity, statusBusy: false,
     thermal: null, thermalAt: -Infinity, thermalFailed: false, thermalBusy: false, thermalTimer: null,
     thermalFrames: 0, thermalId: null, thermalRate: meter(),
-    detections: null, detectBusy: false, detectTimer: null, timer: null, regions: {}, probe: null,
-    settings: { unit: "C", palette: "ironbow", scale: "auto", low: 20, high: 40, frozen: false, markers: true, detections: true },
+    timer: null, regions: {}, probe: null,
+    settings: { unit: "C", palette: "ironbow", scale: "auto", low: 20, high: 40, frozen: false, markers: true },
     listeners: new Set(),
   };
 
@@ -522,21 +519,6 @@
     engine.thermalTimer = setTimeout(pollThermal, engine.thermalFailed ? 2000 : THERMAL_MS);
   }
 
-  async function pollDetections() {
-    if (engine.detectBusy) return;
-    engine.detectTimer = null;
-    if (!running("camera4") || !engine.settings.detections) { engine.detections = null; return; }
-    if (!engine.detectBusy) {
-      engine.detectBusy = true;
-      try { engine.detections = await request("detections/4"); }
-      catch { engine.detections = { available: false }; }
-      finally { engine.detectBusy = false; }
-      for (const tile of engine.tiles) if (tile.view === "camera4") tile.paint();
-      changed();
-    }
-    engine.detectTimer = setTimeout(pollDetections, DETECT_MS);
-  }
-
   async function loadRegions() {
     try { engine.regions = (await request("thermal/regions")).regions || {}; }
     catch { engine.regions = {}; }
@@ -579,7 +561,6 @@
     }
     pollStatus();
     if (running("thermal") && engine.thermalTimer === null) pollThermal();
-    if (running("camera4") && engine.settings.detections && engine.detectTimer === null) pollDetections();
   }
 
   function download(name, blob) {
@@ -626,7 +607,6 @@
       this.badge = h("span", { class: "lcam-badge tone-off", role: "status" }, h("span", { class: "lc-dot", "aria-hidden": "true" }), this.badgeText);
       this.mode = h("span", { class: "lcam-mode" });
       this.note = h("span", { class: "lcam-note" });
-      this.overlay = h("canvas", { class: "lcam-overlay", "aria-hidden": "true" });
       if (view === "thermal") {
         this.canvas = h("canvas", { class: "lcam-media", width: W * 4, height: H * 4 });
         this.colorbar = h("div", { class: "lcam-colorbar" });
@@ -650,7 +630,7 @@
       this.stage = h("div", { class: "lcam-stage", role: "button", tabindex: "0",
         onclick: () => this.options.onSelect?.(view),
         onkeydown: event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); this.options.onSelect?.(view); } } },
-      this.media, this.video || null, this.overlay, this.empty, this.colorbar || null);
+      this.media, this.video || null, this.empty, this.colorbar || null);
       this.snapButton = h("button", { type: "button", class: "lc-button lcam-small", onclick: event => { event.stopPropagation(); this.snapshot(); } });
       this.expandButton = h("button", { type: "button", class: "lc-button lcam-small", onclick: event => { event.stopPropagation(); this.expand(); } });
       // The thermal tile shows its live readings. A workspace may add buttons before Snapshot.
@@ -776,10 +756,8 @@
       this.badge.setAttribute("aria-label", label);
       this.badgeText.textContent = live ? "" : label;
       const offline = state.key === "badge.offline";
-      const d = engine.detections;
-      const found = view === "camera4" && engine.settings.detections && d?.available ? t("side.detectionsCount", { count: d.detections.length }) : "";
       const mode = view === "thermal" ? null : row?.mode || (offline ? null : this.decodedMode());
-      this.mode.textContent = modeLine(mode, this.rate(row), found);
+      this.mode.textContent = modeLine(mode, this.rate(row));
       this.empty.hidden = !offline;
       this.empty.textContent = row && row.configured === false ? t("tile.notConfigured") : t("tile.noFrame");
       this.snapButton.disabled = offline;
@@ -820,31 +798,6 @@
     paint() {
       this.refresh();
       if (this.view === "thermal") this.paintThermal();
-      else this.paintDetections();
-    }
-
-    paintDetections() {
-      const ctx = this.overlay.getContext?.("2d");
-      if (!ctx) return;
-      const boxW = this.stage.clientWidth, boxH = this.stage.clientHeight;
-      this.overlay.width = boxW; this.overlay.height = boxH;
-      ctx.clearRect(0, 0, boxW, boxH);
-      const d = engine.detections;
-      if (this.view !== "camera4" || !this.running || !engine.settings.detections || !d?.available) return;
-      const rect = containRect(d.image_size.width, d.image_size.height, boxW, boxH);
-      ctx.lineWidth = 2;
-      ctx.font = "600 13px system-ui, sans-serif";
-      for (const item of d.detections) {
-        const [x0, y0, x1, y1] = item.xyxy.map(v => v * rect.scale);
-        ctx.strokeStyle = "#4DA3FF";
-        ctx.strokeRect(rect.x + x0, rect.y + y0, x1 - x0, y1 - y0);
-        const label = `${item.label || "chip"} ${Math.round(item.confidence * 100)}%`;
-        const width = ctx.measureText(label).width + 10;
-        ctx.fillStyle = "rgba(23,19,16,0.72)";
-        ctx.fillRect(rect.x + x0, Math.max(0, rect.y + y0 - 20), width, 20);
-        ctx.fillStyle = "#E6EDF2";
-        ctx.fillText(label, rect.x + x0 + 5, Math.max(14, rect.y + y0 - 6));
-      }
     }
 
     paintThermal() {
@@ -1003,18 +956,17 @@
       const s = engine.settings;
       bar.wall = toggle(api.t("layout.wall"), () => { ui.layout = "wall"; arrange(); }, "lcam-seg-btn");
       bar.large = toggle(api.t("layout.large"), () => { ui.layout = "large"; arrange(); }, "lcam-seg-btn");
-      bar.detections = toggle(api.t("overlay.detections"), () => { setSettings({ detections: !s.detections }); updateToolbar(); }, "lcam-chip");
       bar.markers = toggle(api.t("overlay.thermal"), () => { setSettings({ markers: !s.markers }); updateToolbar(); }, "lcam-chip");
       toolbar.replaceChildren(
         h("div", { class: "lcam-seg", role: "group", "aria-label": api.t("layout.label") }, bar.wall, bar.large),
-        h("div", { class: "lcam-chips", role: "group", "aria-label": api.t("overlay.label") }, bar.detections, bar.markers),
+        h("div", { class: "lcam-chips", role: "group", "aria-label": api.t("overlay.label") }, bar.markers),
         h("span", { class: "lcam-grow" }),
         h("button", { type: "button", class: "lc-button lcam-snapall", text: api.t("snapshot.all"), onclick: snapshotAll }));
       updateToolbar();
     }
     function updateToolbar() {
       const s = engine.settings;
-      for (const [node, on] of [[bar.wall, ui.layout === "wall"], [bar.large, ui.layout === "large"], [bar.detections, s.detections], [bar.markers, s.markers]]) {
+      for (const [node, on] of [[bar.wall, ui.layout === "wall"], [bar.large, ui.layout === "large"], [bar.markers, s.markers]]) {
         node.setAttribute("aria-pressed", on ? "true" : "false");
         node.className = node.className.replace(/ lcam-on$/, "") + (on ? " lcam-on" : "");
       }

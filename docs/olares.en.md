@@ -215,19 +215,19 @@ Rename `start-terminal.sh.disabled` to its original name to restore the old term
 
 Lab USB devices use 2 hubs on controller `0000:80:14.0`.
 The original self-powered hub uses USB 2 root port `12` and USB 3 root port `3`.
-It carries `camera1`, the thermal camera, and the other lab devices. The wrist camera (`camera5`) is on its USB 3 side.
-The second hub uses USB 2 root port `6` for `camera2`, `camera3`, and `camera4`.
-`camera1` to `camera4` connect at 480 Mbit/s. The wrist camera connects at 5000 Mbit/s. Both hubs use the same host controller.
+It carries `camera1`, the thermal camera, and the other lab devices. The crucible camera (`camera4`) and the wrist camera (`camera5`) are on its USB 3 side.
+The second hub uses USB 2 root port `6` for `camera2` and `camera3`.
+`camera1` to `camera3` connect at 480 Mbit/s. The crucible camera and the wrist camera connect at 5000 Mbit/s. Both hubs use the same host controller.
 
 Keep the Toupcam camera on the original hub's USB 3 side. Never reset the original hub.
 A reset disconnects its motor, furnace, gas, and camera connections together.
 
 Keep each camera on its listed hub port.
-The 3 AC410 cameras report the same serial number, `HU12321178`, so their stable names use port paths.
+The 2 AC410 cameras report the same serial number, `HU12321178`, so their stable names use port paths.
 The Angetube Live Camera (`camera1`) reports serial number `HU1234567898`.
 The camera on `12.1.2` sees the stage from above. The camera on `6.4` looks along the Insert rail, with the tray behind it.
 The microscope side camera (`camera3`) uses `6.1` and watches the objective turret.
-The tray camera (`camera4`) uses `6.3`.
+The crucible camera (`camera4`) looks along the crucible trench. It reports serial number `Arducam_20231205_0001`, so its stable name uses `/dev/v4l/by-id/`. On a USB 2 port it reports no serial number and offers only `1280x720` at 10 fps. Keep it on a USB 3 port.
 The wrist camera (`camera5`) is on the wrist of the robot arm, with its lens down. It reports serial number `2023121018`, so its stable name uses `/dev/v4l/by-id/` and does not change with the port.
 After changing a hub, identify each camera before assigning its path. Keep all 5 list entries to preserve stream numbering.
 go2rtc owns the side camera, and the microscope reads its shared `camera3` stream.
@@ -242,7 +242,7 @@ go2rtc owns the side camera, and the microscope reads its shared `camera3` strea
 | Angetube Live Camera, wide-angle 4K stage camera from above | `eba4:1303` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0` | `12.1.2` | `camera` |
 | AC410 Insert rail camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0` | `6.4` | `camera` |
 | AC410 microscope side camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0` | `6.1` | `camera`, shared through go2rtc |
-| AC410 tray camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0` | `6.3` | `camera` |
+| Arducam B0497 crucible camera, YUYV only | `04b4:0497` | `/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0` | `3.1.3` | `camera` |
 | ELP-USB4KCAM30H-H120 wrist camera | `32e4:3415` | `/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0` | `3.1.4` | `camera` |
 | ToupTek USB 3 camera | `0547:1375` (USB 3), `0547:1376` (USB 2) | Toupcam SDK, no serial number | `3.2.4` | `microscope`, shared with furnace recordings |
 
@@ -272,10 +272,10 @@ Templates do not select device paths in service settings. Keep those paths consi
 
 ## Cameras
 
-Configure 1 to 5 USB cameras in `MG400_CAMERA_DEVICES`. Use distinct USB port paths. The wrist camera uses its `/dev/v4l/by-id/` name.
+Configure 1 to 5 USB cameras in `MG400_CAMERA_DEVICES`. Use distinct USB port paths. The crucible camera and the wrist camera use their `/dev/v4l/by-id/` names.
 Stream names follow device order, from `camera1` through `camera5`. Empty settings disable cameras.
-Set `MG400_CAMERA_MODES` to one comma-separated MJPEG mode per device.
-The software accepts only the following mode list, based on the AC410 cameras (`camera2` to `camera4`). The selected camera must also advertise the mode:
+Set `MG400_CAMERA_MODES` to one comma-separated mode per device.
+For an MJPEG camera, the software accepts only the following mode list, based on the AC410 cameras (`camera2` and `camera3`). The selected camera must also advertise the mode:
 
 ```text
 1920x1080@60, 1920x1080@30, 4000x3000@15, 3840x2160@30,
@@ -288,18 +288,30 @@ Before configuring a replacement camera, query its MJPEG modes with `v4l2-ctl --
 This command requires the `v4l-utils` package.
 The Angetube Live Camera (`camera1`) and the wrist camera (`camera5`) support MJPEG at `3840x2160@30`.
 
-With an empty list, ordinary streams use `1280x720@30` and `MG400_MICROSCOPE_SIDE_STREAM` uses `3840x2160@30`.
+The crucible camera (Arducam B0497) sends only YUYV, without MJPEG. The software identifies it by its by-id name, which starts with `usb-Arducam_Arducam_B0497_`.
+For this camera, go2rtc starts ffmpeg, which reads YUYV from the camera and writes MJPEG (`-q:v 3`) to a pipe. A pipe has no RTP width limit, so a frame can be wider than 2040 pixels. ffmpeg runs only while a viewer or a still reads the stream.
+The software accepts only these YUYV modes for this camera:
+
+```text
+3840x2160@15, 3840x2160@10, 3840x2160@5,
+1920x1080@60, 1920x1080@30, 1920x1080@15,
+1280x720@90, 1280x720@60, 1280x720@30, 1280x720@15, 1280x720@10
+```
+
+The MJPEG encode of a `3840x2160` stream uses about 1 CPU core. A stream of `1920x1080` or more is not preloaded.
+
+With an empty list, ordinary streams use `1280x720@30`, the crucible camera uses `1920x1080@30`, and `MG400_MICROSCOPE_SIDE_STREAM` uses `3840x2160@30`.
 An explicit list overrides these defaults, including the side stream. Remove an old `MG400_CAMERA_CAPTURE_SIZES` entry: when it is set together with `MG400_CAMERA_MODES`, the installer, `labctl`, and the preview service refuse to run.
 The following configuration of 5 cameras uses the order in the table above.
-`camera1` and `camera5` use `3840x2160@30`. The other 3 cameras use `1280x720@30`.
+`camera1` and `camera5` use `3840x2160@30`. `camera4` uses `1920x1080@30`. The other 2 cameras use `1280x720@30`.
 The side stream `camera3` has the aspect ratio of the `3840x2160` side reference images.
 The stock `uvcvideo` driver lets an AC410 reserve the largest isochronous slot for each mode above `640x480`. A shared USB 2 link then holds only 1 such stream.
-The [USB bandwidth patch](#usb-bandwidth-patch) supports concurrent `1280x720@30` capture settings for all 4 streams. Measure the actual delivered frame rate.
+The [USB bandwidth patch](#usb-bandwidth-patch) supports concurrent `1280x720@30` capture settings for the 3 streams on USB 2. Measure the actual delivered frame rate.
 Before you raise a mode, check the bandwidth with `labctl camera-check` and the kernel log:
 
 ```ini
-MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
-MG400_CAMERA_MODES=3840x2160@30,1280x720@30,1280x720@30,1280x720@30,3840x2160@30
+MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0,/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
+MG400_CAMERA_MODES=3840x2160@30,1280x720@30,1280x720@30,1920x1080@30,3840x2160@30
 MG400_MICROSCOPE_SIDE_STREAM=camera3
 ```
 
@@ -329,15 +341,13 @@ Thus the H.265 encoder removes SEI (`-bsf:v filter_units=remove_types=39|40`). T
 NVENC cuts a `3840x2160` frame into 2 slices, and ffmpeg also puts them into 1 packet. Thus a large preview must use go2rtc with the patch `deploy/go2rtc/aggregation-packets.patch`.
 ffmpeg reads and returns the stream through RTSP, which listens only on `127.0.0.1:8554`. If ffmpeg is not installed on the host, the H.264 preview returns 502.
 Single-frame requests to `/camera/<view>.jpg` use the same go2rtc stream, at its configured resolution. They do not switch mode or open another device capture. Some cameras send cut frames first when capture starts. go2rtc with the patch `deploy/go2rtc/v4l2-cut-jpeg.patch` drops frames without a JPEG end marker.
-The full-resolution still `/camera/<view>.full.jpg` is different: during the still, go2rtc captures only this 1 camera at `4000x3000@15`, and the other views pause. The wrist camera captures at `3840x2160@30`. A camera with a mode above `1280x720` keeps its own mode. It returns 409 while the microscope uses the side stream. It returns 503 if another still does not finish within 45 s. See [Cameras workspace](dashboard.en.md#cameras-workspace).
+The full-resolution still `/camera/<view>.full.jpg` is different: during the still, go2rtc captures only this 1 camera at `4000x3000@15`, and the other views pause. The wrist camera captures at `3840x2160@30`, and the crucible camera at `3840x2160@15`. Another camera with a mode above `1280x720` keeps its own mode. It returns 409 while the microscope uses the side stream. It returns 503 if another still does not finish within 45 s. See [Cameras workspace](dashboard.en.md#cameras-workspace).
 
 `camera1` shares the original hub's USB 2 connection with the thermal camera and controllers.
-`camera2`, `camera3`, and `camera4` share the second hub's USB 2 connection.
-`camera5` shares the original hub's USB 3 connection with the Toupcam.
+`camera2` and `camera3` share the second hub's USB 2 connection.
+`camera4` and `camera5` share the original hub's USB 3 connection with the Toupcam.
 Large streams can exceed the periodic transfer budget of a shared connection.
 Before simultaneous hardware use, open the required views together during a supervised bandwidth check. Check that several consecutive JPEG images decode completely.
-The tray's approximately 30 mm Micro QR labels need at least 70 pixels across 17 modules.
-At a 1280-pixel image width, a 556 mm tray field provides about 2.3 pixels/mm.
 Keep each camera on its listed USB port. After changing devices or modes, run the installer again, then run `labctl restart camera vision microscope orch`. These services all read the camera modes. If `vision` is disabled, omit `vision` from the command.
 After a stream stop, the wrist camera can refuse the next open, and go2rtc opens a camera again only after a restart. Thus go2rtc keeps the stream of the wrist camera open, and the preview service resets the wrist camera through USB before each go2rtc restart. The reset affects only this 1 camera and does not reset the hub. The udev rule of the camera service lets the service group open its device node under `/dev/bus/usb`.
 After replacing a camera, preserve the original calibration files. Recalibrate its image-coordinate mapping even if the mount stays the same.

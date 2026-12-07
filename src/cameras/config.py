@@ -1,4 +1,8 @@
-"""Shared, standard-library-only AC410 stream settings; no device or file access."""
+"""Shared, standard-library-only camera stream settings; no device or file access.
+
+The AC410 cameras and the wrist camera send MJPEG. The crucible camera, an Arducam B0497,
+sends only YUYV: ffmpeg encodes its frames to MJPEG for go2rtc.
+"""
 
 import re
 from dataclasses import dataclass
@@ -22,13 +26,58 @@ MJPEG_MODES = frozenset(
         (320, 240, 30),
     }
 )
+# The YUYV modes of the Arducam B0497 on USB 3. On USB 2 it offers only 1280x720 at 10 fps.
+YUYV_MODES = frozenset(
+    {
+        (3840, 2160, 15),
+        (3840, 2160, 10),
+        (3840, 2160, 5),
+        (1920, 1080, 60),
+        (1920, 1080, 30),
+        (1920, 1080, 15),
+        (1280, 720, 90),
+        (1280, 720, 60),
+        (1280, 720, 30),
+        (1280, 720, 15),
+        (1280, 720, 10),
+    }
+)
 # A by-path name follows the USB port. A by-id name follows the serial number: only the
-# wrist camera has a serial of its own, so only that camera uses one.
+# wrist camera and the crucible camera have a serial of their own, so only they use one.
 DEVICE = re.compile(r"/dev/v4l/by-(?:path|id)/[A-Za-z0-9_.:+-]{1,255}")
+# The crucible camera. Its by-id name has no serial number on USB 2, so match the product.
+YUYV_DEVICE = re.compile(r"/dev/v4l/by-id/usb-Arducam_Arducam_B0497_[A-Za-z0-9_.:+-]*")
+YUYV_MODE = (1920, 1080, 30)
+YUYV_STILL_MODE = (3840, 2160, 15)
+# JPEG quality of the encoded YUYV frames: ffmpeg -q:v, 2 (best) to 31.
+YUYV_JPEG_QUALITY = 3
 # The largest MJPEG mode, for a full-resolution still: AC410, then the wrist camera.
 STILL_MODE = (4000, 3000, 15)
 WRIST_STILL_MODE = (3840, 2160, 30)
 MODE = re.compile(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})@([1-9][0-9]{0,2})")
+
+
+def yuyv(device):
+    """True for the crucible camera, which sends YUYV only."""
+    return YUYV_DEVICE.fullmatch(device) is not None
+
+
+def source(device, mode):
+    """The go2rtc source of `device` at `mode` (width, height, fps).
+
+    go2rtc reads MJPEG from V4L2 itself. For a YUYV camera, ffmpeg encodes MJPEG to a pipe:
+    a pipe has no RTP limit, so a frame can be wider than 2040 pixels.
+    """
+    width, height, fps = mode
+    if yuyv(device):
+        return (
+            f"exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
+            f" -video_size {width}x{height} -framerate {fps} -i {device}"
+            f" -c:v mjpeg -q:v {YUYV_JPEG_QUALITY} -pix_fmt yuvj420p -f mjpeg -"
+        )
+    return (
+        f"v4l2:device?video={device}&input_format=mjpeg&video_size={width}x{height}&framerate={fps}"
+    )
 
 
 def _text(value, name):
@@ -76,8 +125,12 @@ class CameraConfig:
 
     @property
     def wrist(self):
-        """The devices with a by-id name: the wrist camera."""
-        return tuple(device for device in self.devices if device.startswith("/dev/v4l/by-id/"))
+        """The devices with a by-id name, except the crucible camera: the wrist camera."""
+        return tuple(
+            device
+            for device in self.devices
+            if device.startswith("/dev/v4l/by-id/") and not yuyv(device)
+        )
 
     @property
     def held(self):
@@ -105,9 +158,12 @@ class CameraConfig:
     def still_mode(self, camera):
         """The mode of a full-resolution still. A camera above 1280x720 keeps its own mode."""
         mode = self.mode(camera)
+        device = self.devices[camera - 1]
+        if yuyv(device):
+            return YUYV_STILL_MODE
         if self.streams[camera - 1] not in self.preloaded:
             return mode
-        return WRIST_STILL_MODE if self.devices[camera - 1] in self.wrist else STILL_MODE
+        return WRIST_STILL_MODE if device in self.wrist else STILL_MODE
 
 
 def camera_configuration(settings):
@@ -128,18 +184,28 @@ def camera_configuration(settings):
     if not modes and not sizes:
         return CameraConfig(
             devices,
-            tuple((3840, 2160, 30) if stream == side else (1280, 720, 30) for stream in streams),
+            tuple(
+                YUYV_MODE
+                if yuyv(device)
+                else (3840, 2160, 30)
+                if stream == side
+                else (1280, 720, 30)
+                for stream, device in zip(streams, devices)
+            ),
         )
     parts = [part.strip() for part in (modes or sizes).split(",")]
     name = "MG400_CAMERA_MODES" if modes else "MG400_CAMERA_CAPTURE_SIZES"
     if len(parts) != len(devices):
         raise ValueError(f"{name} must give one mode or size per camera device.")
     parsed = []
-    for part in parts:
+    for part, device in zip(parts, devices):
         text = part if modes else part + "@30"
         match = MODE.fullmatch(text)
         mode = tuple(map(int, match.groups())) if match is not None else None
-        if mode not in MJPEG_MODES:
+        if yuyv(device):
+            if mode not in YUYV_MODES:
+                raise ValueError(f"Unsupported crucible camera YUYV mode in {name}: {part!r}.")
+        elif mode not in MJPEG_MODES:
             raise ValueError(f"Unsupported AC410 MJPEG mode in {name}: {part!r}.")
         parsed.append(mode)
     return CameraConfig(devices, tuple(parsed))

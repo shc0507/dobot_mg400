@@ -1,10 +1,8 @@
 """Console workspace: Cameras.
 
 The browser loads camera1 to camera5 and the microscope from the proxy at
-``/camera/<view>.mp4``, ``.mjpeg`` and the still URLs. The console relays only data:
-
-- thermal: the thermal frame API through the thermal service client;
-- camera 4 chip detections: the vision ``api/detect`` result.
+``/camera/<view>.mp4``, ``.mjpeg`` and the still URLs. The console relays only the
+thermal frame API, through the thermal service client.
 """
 
 import base64
@@ -35,7 +33,6 @@ STALE_S = 2.0
 RECENT_S = 5.0
 # The tile polls every 40 ms. Viewers within 40 ms share 1 upstream read.
 THERMAL_CACHE_S = 0.04
-DETECTION_CACHE_S = 1.0
 # The camera preview reports the MJPEG frames per second that each viewer of a proxied
 # view gets. H.264 tiles count their frames in the browser.
 PREVIEW_FPS_URL = ports.url("camera", "fps.json")
@@ -140,9 +137,6 @@ class HttpSources:
     def thermal_describe(self):
         return self._json("thermal", "api/describe")
 
-    def detections(self, camera):
-        return self._json("vision", "api/detect?" + urllib.parse.urlencode({"camera": camera}))
-
 
 def _reject(value):
     raise ValueError("JSON numbers must be finite.")
@@ -236,41 +230,6 @@ def _frame_age(timestamp, now):
     return max(0.0, now - moment.timestamp())
 
 
-def _detections(payload, camera):
-    size = payload.get("image_size")
-    items = payload.get("detections")
-    if (
-        payload.get("camera") != camera
-        or not isinstance(size, dict)
-        or not all(type(size.get(axis)) is int and size[axis] > 0 for axis in ("width", "height"))
-        or not isinstance(items, list)
-    ):
-        return {"available": False}
-    result = []
-    for item in items[:128]:
-        box = item.get("xyxy") if isinstance(item, dict) else None
-        if (
-            not isinstance(box, list)
-            or len(box) != 4
-            or not all(_finite(value) for value in box)
-            or not _finite(item.get("confidence"))
-        ):
-            continue
-        result.append(
-            {
-                "label": str(item.get("label", ""))[:40],
-                "confidence": float(item["confidence"]),
-                "xyxy": [float(value) for value in box],
-            }
-        )
-    return {
-        "available": True,
-        "camera": camera,
-        "image_size": {"width": size["width"], "height": size["height"]},
-        "detections": result,
-    }
-
-
 class _Cache:
     def __init__(self, clock, seconds):
         self.clock, self.seconds = clock, seconds
@@ -298,7 +257,6 @@ def register(blueprint, service):
     clock = getattr(getattr(service, "console", None), "clock", time.monotonic)
     relay = Relay(clock)
     thermal_cache = _Cache(clock, THERMAL_CACHE_S)
-    detection_cache = _Cache(clock, DETECTION_CACHE_S)
     fps_cache = _Cache(clock, PREVIEW_FPS_CACHE_S)
 
     def sources():
@@ -359,16 +317,6 @@ def register(blueprint, service):
                 ):
                     result[str(name)[:64]] = {key: bounds[key] for key in ("x0", "y0", "x1", "y1")}
         return jsonify(regions=result)
-
-    @blueprint.get("/detections/<int:camera>")
-    def detections(camera):
-        if camera != 4:
-            raise ServiceError(404, "Chip detections are relayed for camera 4 only.")
-        try:
-            payload = detection_cache.get(lambda: sources().detections(camera))
-        except SourceError:
-            return jsonify(available=False)
-        return jsonify(_detections(payload, camera))
 
 
 WORKSPACE = Workspace(

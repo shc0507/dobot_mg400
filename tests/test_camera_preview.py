@@ -608,6 +608,22 @@ def test_full_still_of_the_wrist_camera_uses_its_largest_mode(preview, monkeypat
     assert '  camera4: ""\n' in overlay
 
 
+def test_full_still_of_the_crucible_camera_uses_its_4k_yuyv_mode(preview, monkeypatch):
+    crucible = (
+        "/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0"
+    )
+    monkeypatch.setenv(
+        "MG400_CAMERA_DEVICES",
+        ",".join([*(f"/dev/v4l/by-path/fake-camera-{camera}" for camera in range(1, 4)), crucible]),
+    )
+    module = load_preview()
+    assert module.CAMERAS.wrist == ()
+    assert module.still_mode("camera4") == (3840, 2160, 15)
+    overlay = module.still_overlay("camera4")
+    assert f"-input_format yuyv422 -video_size 3840x2160 -framerate 15 -i {crucible}" in overlay
+    assert '  camera4_h265: ""\n' in overlay and '  camera3: ""\n' in overlay
+
+
 def test_side_stream_above_1280x720_is_not_relayed(preview, monkeypatch):
     _, upstream = preview
     monkeypatch.setenv("MG400_MICROSCOPE_SIDE_STREAM", "camera3")

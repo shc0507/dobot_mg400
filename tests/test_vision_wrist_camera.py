@@ -268,6 +268,22 @@ def test_touch_fit_recovers_the_cup_offset_and_the_arm_scales():
         wrist_camera.fit_touch(wrist_camera.load(), data["looks"], data["moves"][:5], 23.5)
 
 
+def test_touch_fit_holds_a_measured_cup_offset():
+    truth = touch_truth()
+    data = touch_data(truth)
+    result = wrist_camera.fit_touch(
+        wrist_camera.load(), data["looks"], data["moves"], 23.5, cup_offset=(-0.6, 0.4)
+    )
+    assert result["tool"]["offset_xy_mm"] == [-0.6, 0.4]
+    assert result["arm"]["radial_scale"] == pytest.approx(1.02, abs=0.0005)
+    assert result["mount"]["offset_xy_mm"] == pytest.approx([-44.0, 42.5], abs=0.05)
+    # A held offset that is wrong leaves the seal places off across the chips.
+    wrong = wrist_camera.fit_touch(
+        wrist_camera.load(), data["looks"], data["moves"], 23.5, cup_offset=(0.0, 0.0)
+    )
+    assert wrong["touch_fit"]["seal_rms_mm"] > result["touch_fit"]["seal_rms_mm"] + 0.03
+
+
 def test_touch_command_stores_the_fit(tmp_path, capsys):
     script = load_script()
     out = tmp_path / "wrist.json"

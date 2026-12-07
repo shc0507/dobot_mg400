@@ -461,7 +461,7 @@ def _spin(degrees, vectors):
     )
 
 
-def fit_touch(model, looks, moves, touch_z):
+def fit_touch(model, looks, moves, touch_z, cup_offset=None):
     """Fit the cup offset, the camera place and the arm scales to looks and chip moves.
 
     looks: [{"point": key, "pose": [x, y, z, r], "pixel": [u, v]}]. Each point is fixed on a
@@ -476,6 +476,8 @@ def fit_touch(model, looks, moves, touch_z):
     The chip turns about the flange axis, so the looks before and after a move give the
     place of the flange axis against the camera. The sealed places then give the cup offset.
     Return the model with a new mount offset, yaw, camera height, arm terms and cup offset.
+    cup_offset: x, y of the cup from the flange axis at tool rotation 0, measured apart (a seal
+    scan of a fixed edge at several tool rotations). The fit then holds it and fits the rest.
     The fit takes the sideways moves of the arm as true: they give the camera height. So
     touch_z must be the real height of the points. Suction lifts a thin chip to the cup
     before the cup touches it, so the Z of the first seal is above the chip top.
@@ -538,7 +540,12 @@ def fit_touch(model, looks, moves, touch_z):
         )
 
     x = [*mount["offset_xy_mm"], _height(model), 0.0, arm["radial_scale"], arm["radial_drift"]]
-    x, _ = _minimize(error, np.array([*x, *model["tool"]["offset_xy_mm"]]))
+    if cup_offset is None:
+        x, _ = _minimize(error, np.array([*x, *model["tool"]["offset_xy_mm"]]))
+    else:
+        cup = [float(value) for value in cup_offset]
+        x, _ = _minimize(lambda free: error(np.array([*free, *cup])), np.array(x))
+        x = np.array([*x, *cup])
     spread, closure, seal = parts(x)
     result = candidate(x)
     result["touch_fit"] = {

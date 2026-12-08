@@ -16,6 +16,7 @@ Publish model weights as GitHub Release assets. Describe each installed asset in
 
 - The installer downloads to a temporary file in the target directory. It checks byte count and SHA-256, replaces the destination atomically, and sets ownership and mode. Refuse symbolic links.
 - `--fetch-assets` downloads assets. `--asset NAME=PATH` installs local files with the same checks. Dry runs list planned actions. `labctl assets` reports present, missing, or mismatched assets.
+- Publish bench geometry and bench-trained weights in the private repository `shc0507/dobot_mg400-assets`, not in the public code repository. Mark these entries `auth = "github-token"`. The installer downloads them through the GitHub API with a read-only token kept in `/etc/mg400/asset-token` on the host.
 - Install only assets for enabled services. Store model weights under `/var/lib/mg400/models/` and calibration/run data under `/var/lib/mg400`.
 - Keep files larger than 1,000,000 bytes out of Git, except generated `uv.lock`. Images must not exceed 300,000 bytes.
 - Reject these file extensions: `.dll`, `.so`, `.dylib`, `.exe`, `.bin`, `.pt`, `.pth`, `.onnx`, `.engine`, `.npz`, `.h5`, `.zip`, `.stp`.

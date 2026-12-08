@@ -439,6 +439,7 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 
 `config/assets.toml` 为每项外部资源保存 1 个表。
 字段为 `url`、`sha256`、`bytes`、`install`、`mode`、`service`、`source` 和 `license`。
+可选字段 `auth = "github-token"` 表示私有资源。见[私有资源](#私有资源)。
 `install` 是 `/var/lib/mg400/` 下的绝对目标路径。`mode` 只能是 `0640` 或 `0600`。
 资源文件和目标目录归 `1000:1000` 所有，目标目录权限为 `0750`。
 安装器拒绝源文件、目标文件或路径中的符号链接。
@@ -449,17 +450,17 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 清单按 Roboflow 声明记录许可证 `AGPL-3.0`。
 发布中没有文件时，下载会失败。
 
-`vision-wrist-weights` 对应本仓库 `vision-wrist-model-v2` 发布中的 `chip-wrist-yolo26s-seg-v2.pt`。它是腕部相机的检测权重。
+`vision-wrist-weights` 对应私有资源仓库 `vision-wrist-model-v2` 发布中的 `chip-wrist-yolo26s-seg-v2.pt`。它是腕部相机的检测权重。
 大小为 23,492,765 字节，SHA-256 为 `6edc5c963bd8c9cc3a3e8734d68dd4ae8d8c46535c8f779d4e40b65911fb03fc`。
 目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`，权限为 `0640`。该资源属于 `vision`。
 安装不必包含它。没有它时，视觉服务对腕部相机使用 `vision-weights`。见[配置](vision.md#配置)。
 
-`twin-model` 对应本仓库 `twin-model-v2` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
-大小为 3,447,272 字节，SHA-256 为 `1cf153e44ffe8d68d1f3edb60b896b7d8fcacf02f62f419b220bfc8d9d7028bc`。
+`twin-model` 对应私有资源仓库 `twin-model-v3` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
+大小为 3,730,804 字节，SHA-256 为 `11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a`。
 目标为 `/var/lib/mg400/twin/twin.glb`，权限为 `0640`。该资源属于 `orch`。
 安装不必包含它。没有它时，实时台面工作区显示无法加载模型。
 
-`twin-collision` 对应本仓库 `twin-collision-v3` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
+`twin-collision` 对应私有资源仓库 `twin-collision-v3` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
 大小为 4,398,751 字节，SHA-256 为 `012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8`。
 目标为 `/var/lib/mg400/twin/collision.json`，权限为 `0640`。该资源属于 `orch`。
 没有它时，`labctl robot move` 拒绝每个不带 `--no-collision-check` 的移动。见[碰撞检查](agent-cli.md#碰撞检查)。
@@ -501,6 +502,30 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 
 全部为 `present` 时退出码为 0，否则为 1。
 此命令不下载资源、不修改文件，也不启动服务。
+
+### 私有资源
+
+台面几何和用台面画面训练的权重是私有仓库 `shc0507/dobot_mg400-assets` 的发布资源。
+`vision-wrist-weights`、`twin-model` 和 `twin-collision` 带有 `auth = "github-token"`。
+它们的 `url` 是 GitHub API 资源地址：`https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/ID`。
+`auth` 配其他地址时，清单拒绝加载。
+
+安装器用 `/etc/mg400/asset-token` 中的只读令牌下载私有资源。
+令牌只发给 `api.github.com` 的第 1 个请求，不发给重定向地址。
+只有需要下载私有资源时，安装器才读取令牌。已校验的已安装文件或 `--asset` 本地文件不需要令牌。
+令牌文件不存在，或组用户、其他用户可读时，安装器在修改主机前停止。
+
+使用细粒度个人访问令牌。只授权 `shc0507/dobot_mg400-assets`，仓库权限为 **Contents: Read-only**。
+以 root 安装。不要把令牌写入仓库、日志或命令参数：
+
+```sh
+sudo install -m 0600 -o root -g root /dev/null /etc/mg400/asset-token
+sudo nano /etc/mg400/asset-token
+```
+
+把令牌粘贴为唯一一行，然后保存。
+令牌过期后，用新令牌替换文件内容。
+`labctl backup` 不包含此文件。
 
 ## 配置文件
 

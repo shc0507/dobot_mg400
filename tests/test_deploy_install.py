@@ -620,6 +620,69 @@ def test_fetch_assets_and_offline_override(module, host, local_asset, monkeypatc
     assert opener.call_count == (0 if offline else 1)
 
 
+PRIVATE_TOKEN = "github_pat_" + "b" * 30
+
+
+@pytest.fixture
+def private_asset(host, local_asset):
+    manifest = host.code / "config/assets.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'url = "https://assets.example/model"',
+            'url = "https://api.github.com/repos/owner/assets/releases/assets/7"\n'
+            'auth = "github-token"',
+        )
+    )
+    return local_asset
+
+
+def write_token(host, mode=0o600):
+    token = host.settings.parent / "asset-token"
+    token.parent.mkdir(parents=True, exist_ok=True)
+    token.write_text(PRIVATE_TOKEN + "\n")
+    token.chmod(mode)
+
+
+def test_private_asset_download_uses_the_host_token(module, host, private_asset, monkeypatch):
+    write_token(host)
+    opener = Mock(return_value=io.BytesIO(private_asset.read_bytes()))
+    monkeypatch.setattr(module.main.__globals__["assets"], "open_download", opener)
+    assert host.install("--fetch-assets") == 0
+    opener.assert_called_once_with(
+        "https://api.github.com/repos/owner/assets/releases/assets/7",
+        timeout=30,
+        token=PRIVATE_TOKEN,
+    )
+    assert (host.data / "models/model.dat").read_bytes() == private_asset.read_bytes()
+    assert PRIVATE_TOKEN not in host.out.getvalue()
+
+
+@pytest.mark.parametrize("problem", ["missing", "readable"])
+def test_private_asset_without_a_usable_token_stops_before_host_changes(
+    module, host, private_asset, monkeypatch, problem
+):
+    if problem == "readable":
+        write_token(host, 0o644)
+    opener = Mock(side_effect=AssertionError("No download without a token"))
+    monkeypatch.setattr(module.main.__globals__["assets"], "open_download", opener)
+    assert host.install("--fetch-assets") == 1
+    assert not host.settings.exists() and not host.data.exists()
+    opener.assert_not_called()
+
+
+def test_private_asset_needs_no_token_when_local_or_present(
+    module, host, private_asset, monkeypatch
+):
+    opener = Mock(side_effect=AssertionError("No download"))
+    monkeypatch.setattr(module.main.__globals__["assets"], "open_download", opener)
+    assert host.install("--asset", f"model={private_asset}") == 0
+    # The test cannot chown to the service account: accept the test user as the owner.
+    monkeypatch.setattr(module.main.__globals__["assets"], "OWNER", (os.getuid(), os.getgid()))
+    assert host.install("--fetch-assets") == 0
+    assert "keep asset model" in host.out.getvalue()
+    opener.assert_not_called()
+
+
 @pytest.mark.parametrize("local", [False, True])
 def test_asset_dry_run_lists_verification_without_writes_or_downloads(
     module, host, local_asset, monkeypatch, local

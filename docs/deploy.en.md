@@ -439,6 +439,7 @@ Removing its name does not stop processes or delete existing files or rules.
 
 `config/assets.toml` stores 1 table per external asset.
 The fields are `url`, `sha256`, `bytes`, `install`, `mode`, `service`, `source`, and `license`.
+The optional field `auth = "github-token"` marks a private asset. See [Private assets](#private-assets).
 `install` is an absolute destination path under `/var/lib/mg400/`. `mode` must be `0640` or `0600`.
 Asset files and destination directories belong to `1000:1000`. Destination directories have permissions `0750`.
 The installer refuses symbolic links in source files, destination files, or their paths.
@@ -449,17 +450,17 @@ The destination is `/var/lib/mg400/models/chip-arm-yolo26s-seg-v1.pt`, with perm
 The manifest records the license as `AGPL-3.0`, as declared by Roboflow.
 Downloads fail if the release does not contain the file.
 
-The `vision-wrist-weights` entry specifies `chip-wrist-yolo26s-seg-v2.pt` in this repository's `vision-wrist-model-v2` release. It is the detector weights for the wrist camera.
+The `vision-wrist-weights` entry specifies `chip-wrist-yolo26s-seg-v2.pt` in the `vision-wrist-model-v2` release of the private asset repository. It is the detector weights for the wrist camera.
 Its size is 23,492,765 bytes. Its SHA-256 is `6edc5c963bd8c9cc3a3e8734d68dd4ae8d8c46535c8f779d4e40b65911fb03fc`.
 The destination is `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`, with permissions `0640`. The asset belongs to `vision`.
 Installation does not require it. Without it, the vision service uses `vision-weights` for the wrist camera. See [Settings](vision.en.md#settings).
 
-The `twin-model` entry specifies `twin.glb` in this repository's `twin-model-v2` release. It is the 3D bench model of the AI Chemistry Console Twin workspace.
-Its size is 3,447,272 bytes. Its SHA-256 is `1cf153e44ffe8d68d1f3edb60b896b7d8fcacf02f62f419b220bfc8d9d7028bc`.
+The `twin-model` entry specifies `twin.glb` in the `twin-model-v3` release of the private asset repository. It is the 3D bench model of the AI Chemistry Console Twin workspace.
+Its size is 3,730,804 bytes. Its SHA-256 is `11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a`.
 The destination is `/var/lib/mg400/twin/twin.glb`, with permissions `0640`. The asset belongs to `orch`.
 Installation does not require it. Without it, the Twin workspace shows that it cannot load the model.
 
-The `twin-collision` entry specifies `collision.json` in this repository's `twin-collision-v3` release. It is the collision world of the bench twin: convex hulls and the joint tree of the arm and the bench.
+The `twin-collision` entry specifies `collision.json` in the `twin-collision-v3` release of the private asset repository. It is the collision world of the bench twin: convex hulls and the joint tree of the arm and the bench.
 Its size is 4,398,751 bytes. Its SHA-256 is `012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8`.
 The destination is `/var/lib/mg400/twin/collision.json`, with permissions `0640`. The asset belongs to `orch`.
 Without it, `labctl robot move` refuses each move that does not have `--no-collision-check`. See [Collision check](agent-cli.en.md#collision-check).
@@ -501,6 +502,30 @@ Run `labctl assets` to check each manifest asset:
 
 The exit code is 0 when all assets are `present`, or 1 otherwise.
 This command does not download assets, change files, or start services.
+
+### Private assets
+
+Bench geometry and the bench-trained weights are release assets of the private repository `shc0507/dobot_mg400-assets`.
+The entries `vision-wrist-weights`, `twin-model`, and `twin-collision` have `auth = "github-token"`.
+Their `url` is a GitHub API asset address: `https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/ID`.
+The manifest refuses `auth` with any other address.
+
+The installer downloads a private asset with the read-only token in `/etc/mg400/asset-token`.
+It sends the token only to the first request at `api.github.com`. It does not send the token to the redirect address.
+It reads the token only when a private asset must be downloaded. A verified installed file or a local `--asset` file does not need the token.
+If the token file is missing, or the group or other users can read it, the installer stops before it changes the host.
+
+Use a fine-grained personal access token. Give it access only to `shc0507/dobot_mg400-assets`, with the repository permission **Contents: Read-only**.
+Install it as root. Do not put the token in the repository, a log, or a command argument:
+
+```sh
+sudo install -m 0600 -o root -g root /dev/null /etc/mg400/asset-token
+sudo nano /etc/mg400/asset-token
+```
+
+Paste the token as the only line, then save.
+When the token expires, replace the file content with a new token.
+`labctl backup` does not include this file.
 
 ## Configuration file
 

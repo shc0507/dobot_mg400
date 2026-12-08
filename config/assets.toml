@@ -1,3 +1,6 @@
+# Assets with auth = "github-token" are release assets of the private repository
+# shc0507/dobot_mg400-assets (tags vision-wrist-model-v2, twin-model-v3, twin-collision-v3).
+
 [vision-weights]
 url = "https://github.com/shc0507/dobot_mg400/releases/download/vision-model-v1/chip-arm-yolo26s-seg-v1.pt"
 sha256 = "0b684c470191540b0cfc8802b0d13149b47d7be76b901ad1dd59882297407a07"
@@ -9,7 +12,8 @@ source = "WuLabPrinceton/Visual-Localization@cc329b3 models/download_manifest.js
 license = "AGPL-3.0"
 
 [vision-wrist-weights]
-url = "https://github.com/shc0507/dobot_mg400/releases/download/vision-wrist-model-v2/chip-wrist-yolo26s-seg-v2.pt"
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/852527294"
+auth = "github-token"
 sha256 = "6edc5c963bd8c9cc3a3e8734d68dd4ae8d8c46535c8f779d4e40b65911fb03fc"
 bytes = 23492765
 install = "/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt"
@@ -19,9 +23,10 @@ source = "chip-wrist-yolo26s-seg-v1.pt, trained further on tray frames, on frame
 license = "AGPL-3.0"
 
 [twin-model]
-url = "https://github.com/shc0507/dobot_mg400/releases/download/twin-model-v2/twin.glb"
-sha256 = "1cf153e44ffe8d68d1f3edb60b896b7d8fcacf02f62f419b220bfc8d9d7028bc"
-bytes = 3447272
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/852527530"
+auth = "github-token"
+sha256 = "11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a"
+bytes = 3730804
 install = "/var/lib/mg400/twin/twin.glb"
 mode = "0640"
 service = "orch"
@@ -29,7 +34,8 @@ source = "Bench twin authoring folder, build.py --console (Draco GLB)"
 license = "Project internal; MG400 links cut from Dobot's MG400 STEP model"
 
 [twin-collision]
-url = "https://github.com/shc0507/dobot_mg400/releases/download/twin-collision-v3/collision.json"
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/852526930"
+auth = "github-token"
 sha256 = "012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8"
 bytes = 4398751
 install = "/var/lib/mg400/twin/collision.json"

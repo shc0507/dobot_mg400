@@ -306,3 +306,129 @@ def test_redirect_checks_scheme_before_the_next_request(
         module.install_asset(asset, root=tmp_path, chown=owners[0])
         assert requested == [asset.url, final]
         assert module.destination(asset, tmp_path).read_bytes() == CONTENT
+
+
+TOKEN = "github_pat_" + "a" * 30
+PRIVATE_URL = "https://api.github.com/repos/owner/private-assets/releases/assets/1"
+
+
+def test_sensitive_assets_come_from_the_private_repository(module):
+    manifest = module.load_manifest(ROOT / "config/assets.toml")
+    assert manifest["vision-weights"].auth == ""
+    for name in ("vision-wrist-weights", "twin-model", "twin-collision"):
+        assert manifest[name].auth == "github-token"
+        assert manifest[name].url.startswith(
+            "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/"
+        )
+
+
+@pytest.mark.parametrize(
+    "auth",
+    [
+        'auth = "basic"\n',
+        'auth = "github-token"\nurl = "https://github.com/owner/repo/releases/download/v1/m"\n',
+        'auth = "github-token"\nurl = "https://api.github.com.example/repos/o/r/releases/assets/1"\n',
+        'auth = "github-token"\nurl = "https://api.github.com/user"\n',
+    ],
+)
+def test_token_auth_is_limited_to_github_api_assets(module, tmp_path, auth):
+    text = (ROOT / "config/assets.toml").read_text()
+    header = "[vision-weights]\n"
+    table = text[text.index(header) :].split("\n\n")[0]
+    if "\nurl" in auth:
+        table = "\n".join(line for line in table.splitlines() if not line.startswith("url ="))
+    path = tmp_path / "assets.toml"
+    path.write_text(table + "\n" + auth)
+    with pytest.raises(ValueError):
+        module.load_manifest(path)
+
+
+def private(asset):
+    return asset._replace(url=PRIVATE_URL, auth="github-token")
+
+
+@pytest.mark.parametrize(
+    ("content", "mode", "message"),
+    [
+        (None, 0o600, "missing"),
+        (TOKEN, 0o640, "0600"),
+        (TOKEN, 0o604, "0600"),
+        ("", 0o600, "1 GitHub token"),
+        (TOKEN + " extra", 0o600, "1 GitHub token"),
+    ],
+)
+def test_token_file_must_be_private_and_hold_one_token(module, tmp_path, content, mode, message):
+    path = tmp_path / "asset-token"
+    if content is not None:
+        path.write_text(content + "\n")
+        path.chmod(mode)
+    with pytest.raises(ValueError, match=message) as error:
+        module.read_token(path)
+    assert TOKEN not in str(error.value)
+
+
+def test_token_file_is_read_without_its_newline(module, tmp_path):
+    path = tmp_path / "asset-token"
+    path.write_text(TOKEN + "\n")
+    path.chmod(0o600)
+    assert module.read_token(path) == TOKEN
+    path.unlink()
+    path.symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere").write_text(TOKEN)
+    with pytest.raises(OSError):
+        module.read_token(path)
+
+
+def test_private_download_passes_the_token_and_requires_it(module, asset, owners, tmp_path):
+    asset = private(asset)
+    opener = Mock(return_value=io.BytesIO(CONTENT))
+    with pytest.raises(ValueError, match="token"):
+        module.install_asset(asset, root=tmp_path, chown=owners[0], opener=opener)
+    opener.assert_not_called()
+    module.install_asset(asset, root=tmp_path, chown=owners[0], opener=opener, token=TOKEN)
+    opener.assert_called_once_with(PRIVATE_URL, timeout=30, token=TOKEN)
+    assert module.destination(asset, tmp_path).read_bytes() == CONTENT
+
+
+def test_token_goes_to_the_api_request_but_not_to_the_redirect(
+    module, asset, owners, tmp_path, monkeypatch
+):
+    from email.message import Message
+    from urllib.request import HTTPSHandler, build_opener
+    from urllib.response import addinfourl
+
+    asset = private(asset)
+    requests = []
+    final = "https://objects.example/model?signature=1"
+
+    class FakeHTTPS(HTTPSHandler):
+        def https_open(self, request):
+            headers = {key.lower(): value for key, value in request.header_items()}
+            requests.append((request.full_url, headers))
+            reply = Message()
+            if request.full_url == asset.url:
+                reply["Location"] = final
+                response = addinfourl(io.BytesIO(b""), reply, request.full_url, 302)
+                response.msg = "Found"
+            else:
+                response = addinfourl(io.BytesIO(CONTENT), reply, request.full_url, 200)
+                response.msg = "OK"
+            return response
+
+    monkeypatch.setitem(
+        module.open_download.__globals__,
+        "build_opener",
+        lambda handler: build_opener(handler, FakeHTTPS()),
+    )
+    module.install_asset(asset, root=tmp_path, chown=owners[0], token=TOKEN)
+    (first, sent), (second, redirected) = requests
+    assert first == PRIVATE_URL and second == final
+    assert sent["authorization"] == f"Bearer {TOKEN}"
+    assert sent["accept"] == "application/octet-stream"
+    assert "authorization" not in redirected
+    assert module.destination(asset, tmp_path).read_bytes() == CONTENT
+
+
+def test_token_is_never_sent_to_another_host(module):
+    with pytest.raises(ValueError, match="api.github.com"):
+        module.open_download("https://assets.example/model", timeout=1, token=TOKEN)

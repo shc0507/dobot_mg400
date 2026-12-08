@@ -69,6 +69,7 @@ class Host:
         self.code = root / "opt/mg400"
         self.etc = root / "etc/mg400"
         self.settings = self.etc / "mg400.env"
+        self.asset_token = self.etc / "asset-token"
         self.go2rtc_config = self.etc / "go2rtc.yaml"
         self.data = root / "var/lib/mg400"
         self.go2rtc = root / "usr/local/lib/mg400/go2rtc"
@@ -794,6 +795,15 @@ def install(args, host, run, chown, out):
             raise ValueError(f"Asset {name} does not belong to an enabled registered service.")
         if name in local_assets:
             assets.validate_source(asset, local_assets[name])
+    # Private assets need the read-only token only when they must be downloaded.
+    private = [
+        name
+        for name, asset in selected_assets.items()
+        if asset.auth
+        and name not in local_assets
+        and assets.asset_status(asset, host.root) != "present"
+    ]
+    token = assets.read_token(host.asset_token, private) if private else None
 
     service = (SERVICE_UID, SERVICE_GID)
     directory(host.etc, 0o755, (0, 0))
@@ -889,7 +899,7 @@ def install(args, host, run, chown, out):
             f"{SERVICE_UID}:{SERVICE_GID})"
         )
         if not args.dry_run:
-            assets.install_asset(asset, root=host.root, source=source, chown=chown)
+            assets.install_asset(asset, root=host.root, source=source, chown=chown, token=token)
     if devices:
         if args.go2rtc is not None:
             step(f"install {args.go2rtc} as {host.go2rtc}")

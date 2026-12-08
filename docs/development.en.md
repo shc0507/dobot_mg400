@@ -294,6 +294,7 @@ The values for `reason` are `user`, `focus`, `edit`, `speed`, and `modifier`.
 | `alarms` | Current alarm list, described above |
 | `message`, `last_command` | Service message and latest command result |
 | `vacuum`, `payload_kg`, `pressure` | Measured suction state, payload and suction line pressure. See [Vacuum suction cup](#vacuum-suction-cup) |
+| `controller_link` | The Ethernet state of the controller while feedback is lost, otherwise `null`. `{interface, carrier, arp, hung}`: `carrier` is `true`, `false` or `null`; `arp` is `resolved`, `unresolved` or `unknown`. `hung` is `true` when the link has carrier but no ARP reply: the controller is hung, and only a power cycle recovers it |
 | `controller_id` | Client ID that holds control, or `null` without a holder |
 | `keyboard_enabled`, `keyboard_arming` | Keyboard jog is on, or is turning on |
 | `keyboard_active_key`, `keyboard_speed_percent`, `keyboard_disarm_reason` | Active key, keyboard speed, and close reason |

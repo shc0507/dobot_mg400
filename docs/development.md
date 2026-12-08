@@ -292,6 +292,7 @@ POST 请求遵循 [仪器服务契约](adr/0001-instrument-service-contract.md)�
 | `alarms` | 当前报警列表，见上文 |
 | `message`、`last_command` | 服务消息和最近命令结果 |
 | `vacuum`、`payload_kg`、`pressure` | 吸盘实测状态、负载和吸盘管路压力，见 [真空吸盘](#真空吸盘) |
+| `controller_link` | 反馈丢失时控制器网口的状态，否则为 `null`。`{interface, carrier, arp, hung}`：`carrier` 为 `true`、`false` 或 `null`；`arp` 为 `resolved`、`unresolved` 或 `unknown`。`hung` 为 `true` 表示有载波但没有 ARP 应答：控制器死机，只能断电再上电 |
 | `controller_id` | 持有控制权的客户端 ID，无持有者时为 `null` |
 | `keyboard_enabled`、`keyboard_arming` | 键盘点动已开启，正在开启 |
 | `keyboard_active_key`、`keyboard_speed_percent`、`keyboard_disarm_reason` | 正在执行的按键、键盘速度和关闭原因 |

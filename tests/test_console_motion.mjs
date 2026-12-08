@@ -571,6 +571,10 @@ test("Recover shows only when the service accepts it; a confirmed stop asks for 
   const waiting = await mounted({ robot: { ...ROBOT, feedback_fresh: false, locked: true, stop_unconfirmed: true, recoverable: false } });
   assert.equal(clearButton(waiting).hidden, true);
   assert.match(waiting.root.all().find(node => node.className === "mo-alarm").textContent, /Waiting for fresh feedback\./);
+  // A hung controller (link up, no ARP reply) asks for a power cycle instead.
+  const hung = await mounted({ robot: { ...ROBOT, feedback_fresh: false, locked: true, stop_unconfirmed: true, recoverable: false, controller_link: { interface: "eth1", carrier: true, arp: "unresolved", hung: true } } });
+  assert.equal(clearButton(hung).hidden, true);
+  assert.match(hung.root.all().find(node => node.className === "mo-alarm").textContent, /Controller hung: link up, no ARP reply\. Power-cycle the controller/);
   // During an alarm the service clears the alarm first.
   const alarm = await mounted({ robot: { ...ROBOT, robot_mode: 9, locked: true, stop_unconfirmed: true, recoverable: false } });
   assert.equal(clearButton(alarm).hidden, false);

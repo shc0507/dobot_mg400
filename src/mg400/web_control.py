@@ -11,6 +11,7 @@ from labkit.describe import command as describe_command
 from labkit.describe import describe, parameter
 from labkit.events import EventLog
 
+from . import controller_link
 from .config import finite_number
 from .controller_alarms import describe_alarms
 from .controller_ownership import ControllerOwnership
@@ -89,6 +90,8 @@ class RobotPanelState:
     CONNECT_SECONDS = 1.5
     ALARM_READ_SECONDS = 1.0
     RECONNECT_SECONDS = 1.0
+    # While feedback is lost, read the controller link state this often.
+    LINK_SECONDS = 1.0
     KEY_LEASE_SECONDS = KEY_LEASE_SECONDS
     KEYBOARD_JOIN_SECONDS = KEYBOARD_JOIN_SECONDS
 
@@ -121,6 +124,7 @@ class RobotPanelState:
         control_factory=JointControl,
         session_factory=KeyboardJogSession,
         pressure=None,
+        link_probe=controller_link.probe,
     ):
         for name, value in (("max_speed_l", max_speed_l), ("max_acc_l", max_acc_l)):
             if type(value) is not int or not 1 <= value <= 100:
@@ -133,6 +137,10 @@ class RobotPanelState:
         self._session_factory = session_factory
         # Optional suction line pressure reader with a reading() method.
         self._pressure = pressure
+        # Reads the controller's Ethernet carrier and ARP state while feedback is lost.
+        self._link_probe = link_probe
+        self._link = None
+        self._link_checked = 0.0
         self._ownership = ControllerOwnership(host)
         # A new dashboard connection drops the previous one, so these stops send one at a time.
         self._unowned_stop_lock = threading.Lock()
@@ -259,6 +267,7 @@ class RobotPanelState:
                 ),
                 "payload_kg": self._finite(getattr(sample, "load_kg", None)),
                 "pressure": self._pressure.reading() if self._pressure else None,
+                "controller_link": self._link.as_dict() if self._link else None,
                 "controller_id": self._owner,
                 "keyboard_enabled": self._kb_on,
                 "keyboard_arming": self._kb_arming,
@@ -1103,6 +1112,8 @@ class RobotPanelState:
         return self._fault and not self._clearing and self._fresh() and not self._alarm_now()
 
     def _recovery_hint(self):
+        if self._link is not None and self._link.hung:
+            return "Power-cycle the controller, then start sync and click Recover."
         if self._alarm_now():
             return "Fix the alarm cause, then click Clear alarm."
         return "Check the robot, then click Recover."
@@ -1307,6 +1318,10 @@ class RobotPanelState:
         while not self._closing:
             time.sleep(0.05)
             try:
+                self._check_link()
+            except Exception:
+                LOG.exception("Controller link check failed.")
+            try:
                 with self._lock:
                     self._watch_once()
             except Exception as error:
@@ -1317,6 +1332,40 @@ class RobotPanelState:
                             self._request_stop(reason=f"Panel watchdog failed: {error}")
                 except Exception:
                     pass
+
+    def _check_link(self):
+        """While feedback is lost, tell a hung controller from a lost link.
+
+        The probe reads kernel tables only, so it runs without the panel lock.
+        A hung or down link replaces the page message until feedback returns.
+        """
+        now = time.monotonic()
+        if now - self._link_checked < self.LINK_SECONDS:
+            return
+        self._link_checked = now
+        with self._lock:
+            lost = self._syncing and self._sample is not None and not self._fresh()
+            if not lost:
+                self._link = None
+                return
+        state = self._link_probe(self.robot_host)
+        with self._lock:
+            if not (self._syncing and self._sample is not None and not self._fresh()):
+                self._link = None
+                return
+            previous, self._link = self._link, state
+            if state.hung:
+                text = controller_link.HUNG_MESSAGE
+            elif state.down:
+                text = controller_link.down_message(state.interface)
+            else:
+                return
+            if previous != state:
+                LOG.warning("Controller link state while feedback is lost: %s", state.as_dict())
+            # Keep the diagnosis visible: a stop or command result that fails later
+            # cannot tell the operator why the controller does not answer.
+            if self._message != text:
+                self._message = text
 
     def _watch_once(self):
         self._release_ownership_if_idle()

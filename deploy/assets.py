@@ -10,13 +10,19 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 OWNER = (1000, 1000)
 DIRECTORY_MODE = 0o750
 # Data directories that install.py keeps at 0700.
 PRIVATE = (("locks",), ("camera",), ("stage",), ("calibration", "cameras"))
 FIELDS = {"url", "sha256", "bytes", "install", "mode", "service", "source", "license"}
+# Optional: auth = "github-token" downloads a private GitHub release asset through the API
+# with the read-only token in /etc/mg400/asset-token. The token goes only to GITHUB_API.
+OPTIONAL = {"auth"}
+AUTH = "github-token"
+GITHUB_API = "api.github.com"
+TOKEN = re.compile(r"[A-Za-z0-9_]{20,255}")
 NAME = re.compile(r"[a-z][a-z0-9-]*")
 CHUNK = 1024 * 1024
 
@@ -31,6 +37,7 @@ class Asset(NamedTuple):
     service: str
     source: str
     license: str
+    auth: str = ""
 
 
 def _https(url):
@@ -54,9 +61,35 @@ class HTTPSRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_download(url, *, timeout):
+def open_download(url, *, timeout, token=None):
+    """Open an HTTPS download. Send a token only to the first request, never to a redirect."""
     _https(url)
-    return build_opener(HTTPSRedirectHandler()).open(url, timeout=timeout)
+    request = Request(url)
+    if token is not None:
+        if urlsplit(url).hostname != GITHUB_API:
+            raise ValueError(f"An asset token is sent only to {GITHUB_API}.")
+        request.add_header("Accept", "application/octet-stream")
+        request.add_header("X-GitHub-Api-Version", "2022-11-28")
+        # urllib copies ordinary headers to a redirect, but not unredirected headers.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return build_opener(HTTPSRedirectHandler()).open(request, timeout=timeout)
+
+
+def read_token(path, names=()):
+    """Read the asset token from a regular file that only its owner can read."""
+    needed = f" for asset {', '.join(names)}" if names else ""
+    try:
+        with _local(path) as stream:
+            if stat.S_IMODE(os.fstat(stream.fileno()).st_mode) & 0o077:
+                raise ValueError(f"Asset token file {path} must have mode 0600.")
+            text = stream.read(1024).decode("ascii", "replace").strip()
+    except FileNotFoundError:
+        raise ValueError(
+            f"Asset token file {path} is missing{needed}. Install it as root with mode 0600."
+        ) from None
+    if not TOKEN.fullmatch(text):
+        raise ValueError(f"Asset token file {path} must contain 1 GitHub token.")
+    return text
 
 
 def load_manifest(path):
@@ -66,8 +99,18 @@ def load_manifest(path):
     assets = {}
     destinations = set()
     for name, table in tables.items():
-        if not NAME.fullmatch(name) or not isinstance(table, dict) or set(table) != FIELDS:
+        if (
+            not NAME.fullmatch(name)
+            or not isinstance(table, dict)
+            or not FIELDS <= set(table) <= FIELDS | OPTIONAL
+        ):
             raise ValueError(f"Invalid asset table: {name}")
+        if "auth" in table and (
+            table["auth"] != AUTH
+            or urlsplit(table["url"]).hostname != GITHUB_API
+            or not urlsplit(table["url"]).path.startswith("/repos/")
+        ):
+            raise ValueError(f'Asset {name}: auth must be "{AUTH}" with a {GITHUB_API} asset URL.')
         for field in FIELDS - {"bytes"}:
             if not isinstance(table[field], str) or not table[field].strip():
                 raise ValueError(f"Asset {name}: {field} must be a nonempty string.")
@@ -195,9 +238,13 @@ def validate_source(asset, source):
         _verify(asset, stream)
 
 
-def install_asset(asset, *, root="/", source=None, dry_run=False, chown=os.fchown, opener=None):
+def install_asset(
+    asset, *, root="/", source=None, dry_run=False, chown=os.fchown, opener=None, token=None
+):
     """Verify content and metadata before atomic replacement. Keep old files on failure."""
     check_destination(asset, root)
+    if source is None and asset.auth and token is None:
+        raise ValueError(f"Asset {asset.name}: a download needs the asset token.")
     if source is not None:
         validate_source(asset, source)
     path = destination(asset, root)
@@ -213,10 +260,11 @@ def install_asset(asset, *, root="/", source=None, dry_run=False, chown=os.fchow
         )
         try:
             with os.fdopen(fd, "wb") as target:
+                options = {"token": token} if asset.auth else {}
                 incoming = (
                     _local(source)
                     if source is not None
-                    else (opener or open_download)(asset.url, timeout=30)
+                    else (opener or open_download)(asset.url, timeout=30, **options)
                 )
                 with incoming as stream:
                     if source is None and hasattr(stream, "geturl"):

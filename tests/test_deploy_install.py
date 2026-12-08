@@ -1844,7 +1844,8 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
     configured = module.camera_configuration({"MG400_CAMERA_DEVICES": ",".join(devices)})
     # The crucible camera sends YUYV only. It is not the wrist camera, although it has a by-id name.
     assert configured.modes[3] == (1920, 1080, 30) and configured.wrist == (wrist,)
-    assert "camera4" not in configured.preloaded and "camera4" not in configured.held
+    # A stream stop can hang the crucible camera's firmware, so go2rtc holds it open.
+    assert "camera4" not in configured.preloaded and "camera4" in configured.held
     assert configured.still_mode(4) == (3840, 2160, 15)
     rendered = module.render_go2rtc(devices, modes=configured.modes, nvenc=True)
     assert (
@@ -1853,7 +1854,8 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
         " -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -f mjpeg -\n"
     ) in rendered
     assert "api/stream.mjpeg?src=camera4#input=mjpeg#video=h265#bitrate=3M\n" in rendered
-    assert "camera4_h264" not in rendered and "camera4: video\n" not in rendered
+    assert "camera4_h264" not in rendered
+    assert "  camera4: video\n  camera5: video\nstreams:\n" in rendered
     settings = {"MG400_CAMERA_DEVICES": ",".join(devices)}
     settings["MG400_CAMERA_MODES"] = "1280x720@30,1280x720@30,1280x720@30,1280x720@90,1280x720@30"
     assert module.camera_configuration(settings).modes[3] == (1280, 720, 90)

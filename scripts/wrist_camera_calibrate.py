@@ -4,6 +4,7 @@ uv run python scripts/wrist_camera_calibrate.py board work/wrist-camera/board.pd
 uv run python scripts/wrist_camera_calibrate.py run --board-mm 264
 uv run python scripts/wrist_camera_calibrate.py fit work/wrist-camera/run.json --board-mm 264
 uv run python scripts/wrist_camera_calibrate.py touch work/wrist-camera/touch.json
+    [--cup-offset X,Y]
 
 `run` moves the arm. Read the procedure in docs/vision.en.md first and watch the arm.
 `touch` fits the cup offset and the arm scales to looks and chip moves that a pick run saved.
@@ -150,11 +151,15 @@ def fit(records, square_mm, out, principal_point=None):
     print(f"Stored {out}")
 
 
-def touch(data, out):
+def touch(data, out, cup_offset=None):
     """Store the touch fit of the calibration in `out` to the looks and moves in `data`."""
     document = json.loads(Path(data).read_text())
     result = wrist_camera.fit_touch(
-        wrist_camera.load(out), document["looks"], document["moves"], document["touch_z"]
+        wrist_camera.load(out),
+        document["looks"],
+        document["moves"],
+        document["touch_z"],
+        cup_offset,
     )
     print(json.dumps(result["touch_fit"]))
     if result["touch_fit"]["seal_rms_mm"] > MAX_SEAL_RMS_MM:
@@ -201,12 +206,17 @@ def main():
     command = commands.add_parser("touch")
     command.add_argument("data", type=Path)
     command.add_argument("--out", type=Path, default=wrist_camera.CONFIG)
+    command.add_argument(
+        "--cup-offset",
+        type=lambda text: tuple(float(value) for value in text.split(",")),
+        help="X,Y in mm: hold the cup offset (tool rotation 0) at this measured value",
+    )
     arguments = parser.parse_args()
     if arguments.command == "board":
         write_board(arguments.path)
         return
     if arguments.command == "touch":
-        touch(arguments.data, arguments.out)
+        touch(arguments.data, arguments.out, arguments.cup_offset)
         return
     square_mm = arguments.board_mm / wrist_camera.SQUARES[0]
     if arguments.command == "run":

@@ -584,6 +584,7 @@ The board run does not see the tool. The touch fit compares the camera with the 
 
 The command stores the result only if the error of the sealed places is at most 0.4 mm.
 A new board fit sets the arm scales to 1 and the cup offset to 0. Run the touch fit again after a board fit.
+The touch fit does not measure the cup offset well. If a seal-edge scan of a fixed part measured it, give it with `--cup-offset X,Y`, in mm in the flange frame. The fit then keeps this value.
 
 ### The camera height above the tool tip
 

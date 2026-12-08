@@ -1,5 +1,6 @@
 import importlib.util
 import math
+import re
 from pathlib import Path
 
 import cv2
@@ -196,4 +197,5 @@ def test_fit_command_prints_the_error_and_the_bands(tmp_path, capsys):
     assert any(row["band"].startswith("reach") for row in result["after"]["bands"])
     low, high = result["left_out"]["j3_zero_deg"]
     assert 0.8 < low <= high < 1.0
-    assert "ERROR = ArmError(j2_zero_deg=0.4" in capsys.readouterr().out
+    printed = re.search(r"ERROR = ArmError\(j2_zero_deg=([-\d.]+)", capsys.readouterr().out)
+    assert printed and float(printed.group(1)) == pytest.approx(0.4, abs=0.01)

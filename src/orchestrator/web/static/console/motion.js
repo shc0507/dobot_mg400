@@ -302,7 +302,7 @@
       "arm.locked": "Stop not confirmed", "arm.lockedHelp": "Check the arm, then press Recover.", "arm.errorOnly": "The controller reports an error.",
       "arm.recover": "Recover", "arm.noFeedback": "Not connected",
       "arm.stopped": "Stopped", "arm.stoppedHelp": "Press Disable to unlock the arm.",
-      "arm.alarmHelp": "Fix the alarm cause, then press Clear alarm.", "arm.waitFeedback": "Waiting for fresh feedback.", "arm.cap": "speed cap {cap}",
+      "arm.alarmHelp": "Fix the alarm cause, then press Clear alarm.", "arm.waitFeedback": "Waiting for fresh feedback.", "arm.hungHelp": "Controller hung: link up, no ARP reply. Power-cycle the controller, then start sync and press Recover.", "arm.cap": "speed cap {cap}",
       "ctl.take": "Take control", "ctl.release": "Release",
       "ctl.console": "In use by another page", "ctl.other": "In use by another client",
       "ctl.takeLabel": "Take control of {device}", "ctl.releaseLabel": "Release {device}",
@@ -433,7 +433,7 @@
       "arm.locked": "停止未确认", "arm.lockedHelp": "检查机械臂，然后按“恢复”。", "arm.errorOnly": "控制器报告错误。",
       "arm.recover": "恢复", "arm.noFeedback": "未连接",
       "arm.stopped": "已停止", "arm.stoppedHelp": "按“下使能”恢复控制。",
-      "arm.alarmHelp": "先排除报警，再按“清除报警”。", "arm.waitFeedback": "等待新的反馈。", "arm.cap": "速度上限 {cap}",
+      "arm.alarmHelp": "先排除报警，再按“清除报警”。", "arm.waitFeedback": "等待新的反馈。", "arm.hungHelp": "控制器死机：网线有连接，但没有 ARP 应答。请给控制器断电再上电，然后开始同步并按“恢复”。", "arm.cap": "速度上限 {cap}",
       "ctl.take": "获取控制权", "ctl.release": "释放",
       "ctl.console": "另一个页面正在使用", "ctl.other": "另一个客户端正在使用",
       "ctl.takeLabel": "获取{device}的控制权", "ctl.releaseLabel": "释放{device}",
@@ -1570,7 +1570,8 @@
       // Change live regions only when the text changes, so a screen reader reads it once.
       const unconfirmed = robot?.stop_unconfirmed === true;
       const locked = Boolean(robot && (robot.locked || unconfirmed));
-      const help = !locked ? "" : !unconfirmed ? "arm.stoppedHelp" : recoverable ? "arm.lockedHelp" : alarmNow ? "arm.alarmHelp" : "arm.waitFeedback";
+      const hung = robot?.controller_link?.hung === true;
+      const help = !locked ? "" : !unconfirmed ? "arm.stoppedHelp" : recoverable ? "arm.lockedHelp" : alarmNow ? "arm.alarmHelp" : hung ? "arm.hungHelp" : "arm.waitFeedback";
       const alarms = alarmRows(robot).map(item => t("arm.alarmItem", { id: item.id }) + ": " + item.text);
       if (robot?.robot_error && !alarms.length) alarms.push(t("arm.errorOnly"));
       const alarmText = [help, ...alarms].join("\n");

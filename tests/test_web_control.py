@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from helpers import Feed, PanelControl, block_network, wait_for
 
+from mg400.controller_link import LinkState
 from mg400.controller_ownership import ControllerOwnership
 from mg400.feedback import Feedback
 from mg400.joint_control import JointControl, PreparationRejectedError, TargetRejectedError
@@ -613,6 +614,68 @@ def test_watchdog_stops_for_stale_feedback(rig):
         state._started -= 2
     assert controls[0].stop_entered.wait(1)
     assert state.snapshot()["locked"]
+
+
+def stop_feedback(feed):
+    """Hold the feedback reader until the returned function resumes it."""
+    gate = threading.Event()
+
+    def read_latest():
+        gate.wait()
+        time.sleep(0.01)
+        return feed.sample
+
+    feed.read_latest = read_latest
+
+    def resume():
+        del feed.read_latest
+        gate.set()
+
+    return resume
+
+
+@pytest.mark.parametrize(
+    ("link", "message"),
+    [
+        (LinkState("eth1", True, "unresolved"), "Controller hung: link up, no ARP reply."),
+        (LinkState("eth1", False, "unresolved"), "Controller link down: no Ethernet carrier"),
+    ],
+)
+def test_lost_feedback_reports_the_controller_link_state(rig, link, message):
+    state, feed, controls = rig
+    probes = []
+
+    def link_probe(host):
+        probes.append(host)
+        return link
+
+    state._link_probe = link_probe
+    connect(state)
+    assert state.snapshot()["controller_link"] is None
+    assert probes == []
+    resume = stop_feedback(feed)
+    wait_for(lambda: state.snapshot()["stop_unconfirmed"])
+    wait_for(lambda: state.snapshot()["message"].startswith(message))
+    snapshot = state.snapshot()
+    assert snapshot["controller_link"] == link.as_dict()
+    assert snapshot["fault"]["message"].startswith(message)
+    assert set(probes) == {"robot.test"}
+    if link.hung:
+        assert "Power-cycle the controller" in state._recovery_hint()
+    # Fresh feedback clears the link state.
+    resume()
+    wait_for(lambda: state.snapshot()["controller_link"] is None)
+
+
+def test_unknown_link_state_keeps_the_stale_feedback_message(rig):
+    state, feed, controls = rig
+    state._link_probe = lambda host: LinkState("eth1", True, "unknown")
+    connect(state)
+    resume = stop_feedback(feed)
+    wait_for(lambda: state.snapshot()["controller_link"] is not None)
+    assert not state.snapshot()["message"].startswith("Controller")
+    assert "Power-cycle" not in state._recovery_hint()
+    resume()
 
 
 def test_pose_reads_are_serial_with_motion(rig):

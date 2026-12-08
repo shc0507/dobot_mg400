@@ -621,6 +621,8 @@ def test_full_still_of_the_crucible_camera_uses_its_4k_yuyv_mode(preview, monkey
     assert module.still_mode("camera4") == (3840, 2160, 15)
     overlay = module.still_overlay("camera4")
     assert f"-input_format yuyv422 -video_size 3840x2160 -framerate 15 -i {crucible}" in overlay
+    # The still stream also stops with SIGTERM, after a whole frame.
+    assert '-f mjpeg -#killsignal=15#killtimeout=5"\n' in overlay
     assert '  camera4_h265: ""\n' in overlay and '  camera3: ""\n' in overlay
 
 

@@ -289,7 +289,7 @@ This command requires the `v4l-utils` package.
 The Angetube Live Camera (`camera1`) and the wrist camera (`camera5`) support MJPEG at `3840x2160@30`.
 
 The crucible camera (Arducam B0497) sends only YUYV, without MJPEG. The software identifies it by its by-id name, which starts with `usb-Arducam_Arducam_B0497_`.
-For this camera, go2rtc starts ffmpeg, which reads YUYV from the camera and writes MJPEG (`-q:v 3`) to a pipe. A pipe has no RTP width limit, so a frame can be wider than 2040 pixels. ffmpeg runs only while a viewer or a still reads the stream.
+For this camera, go2rtc starts ffmpeg, which reads YUYV from the camera and writes MJPEG (`-q:v 3`) to a pipe. A pipe has no RTP width limit, so a frame can be wider than 2040 pixels.
 The software accepts only these YUYV modes for this camera:
 
 ```text
@@ -317,6 +317,11 @@ MG400_MICROSCOPE_SIDE_STREAM=camera3
 
 Only streams with width at most 1280 and height at most 720 are preloaded. The streams of the wrist camera and the crucible camera are preloaded at each mode.
 A stream stop can hang the crucible camera's USB firmware until a replug, so its stream does not stop.
+When go2rtc stops this stream, it sends ffmpeg SIGTERM (`#killsignal=15`), not its default SIGKILL. ffmpeg then finishes the frame that it reads before it closes the camera. A stop near the end of a frame is the stop that hangs the firmware. If ffmpeg still runs 5 s after SIGTERM, go2rtc sends SIGKILL (`#killtimeout=5`).
+These events can still stop the stream at any point in a frame:
+
+- `systemctl stop` or `restart` of `mg400-camera-capture`, and a host shutdown or reboot. ffmpeg then gets SIGTERM from systemd and again from the kernel each time an exiting go2rtc thread hands it on. ffmpeg exits at once after the 4th signal. To reload the go2rtc configuration, send `POST http://127.0.0.1:1984/api/restart` instead: ffmpeg then gets 1 or 2 signals.
+- A crash of ffmpeg, a SIGKILL after the 5 s limit, and a USB disconnect.
 Preloaded capture continues when the browser is closed.
 Larger streams start when a video stream, microscope, or still consumer requests them.
 The microscope service reads its side stream during `select_objective`, other camera-guided operations, and calibration captures.

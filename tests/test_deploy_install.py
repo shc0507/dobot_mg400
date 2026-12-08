@@ -1851,8 +1851,11 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
     assert (
         "  camera4: exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
         f" -video_size 1920x1080 -framerate 30 -i {CRUCIBLE}"
-        " -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -f mjpeg -\n"
+        " -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -f mjpeg -#killsignal=15#killtimeout=5\n"
     ) in rendered
+    # go2rtc stops ffmpeg with SIGTERM, so ffmpeg closes the camera after a whole frame.
+    # YAML keeps the options in the value: a "#" starts a comment only after a space.
+    assert " #" not in rendered.split("  camera4: ", 1)[1].split("\n", 1)[0]
     assert "api/stream.mjpeg?src=camera4#input=mjpeg#video=h265#bitrate=3M\n" in rendered
     assert "camera4_h264" not in rendered
     assert "  camera4: video\n  camera5: video\nstreams:\n" in rendered

@@ -51,6 +51,10 @@ YUYV_MODE = (1920, 1080, 30)
 YUYV_STILL_MODE = (3840, 2160, 15)
 # JPEG quality of the encoded YUYV frames: ffmpeg -q:v, 2 (best) to 31.
 YUYV_JPEG_QUALITY = 3
+# go2rtc stops an exec source with SIGKILL by default, at any point in a frame. A stop near the
+# end of a frame can hang the crucible camera's firmware. On SIGTERM, ffmpeg finishes the frame
+# that it reads and then closes the camera. go2rtc sends SIGKILL if ffmpeg runs 5 s after it.
+YUYV_STOP = "#killsignal=15#killtimeout=5"
 # The largest MJPEG mode, for a full-resolution still: AC410, then the wrist camera.
 STILL_MODE = (4000, 3000, 15)
 WRIST_STILL_MODE = (3840, 2160, 30)
@@ -66,14 +70,15 @@ def source(device, mode):
     """The go2rtc source of `device` at `mode` (width, height, fps).
 
     go2rtc reads MJPEG from V4L2 itself. For a YUYV camera, ffmpeg encodes MJPEG to a pipe:
-    a pipe has no RTP limit, so a frame can be wider than 2040 pixels.
+    a pipe has no RTP limit, so a frame can be wider than 2040 pixels. go2rtc stops that
+    ffmpeg with SIGTERM (`YUYV_STOP`).
     """
     width, height, fps = mode
     if yuyv(device):
         return (
             f"exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
             f" -video_size {width}x{height} -framerate {fps} -i {device}"
-            f" -c:v mjpeg -q:v {YUYV_JPEG_QUALITY} -pix_fmt yuvj420p -f mjpeg -"
+            f" -c:v mjpeg -q:v {YUYV_JPEG_QUALITY} -pix_fmt yuvj420p -f mjpeg -{YUYV_STOP}"
         )
     return (
         f"v4l2:device?video={device}&input_format=mjpeg&video_size={width}x{height}&framerate={fps}"

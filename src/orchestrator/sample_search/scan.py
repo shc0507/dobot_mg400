@@ -13,44 +13,40 @@ from .calibration_profiles import calibration_complete
 from .match_confidence import CONFIDENCE_VERSION, DEFAULT_CONFIDENCE_THRESHOLD, confidence_threshold
 from .match_jobs import now
 from .scan_diagnostics import PositionContextError, append_log, arrival_diagnostics
-from .scan_motion import validate_step
-from .scan_records import ScanRecords
+from .scan_planner import create_plan
+from .scan_records import ScanRecords, StorageLimitError
+from .scan_survey import WORKFLOW
 from .stage_checks import reached
 from .wizard import microscope_identity, objective, validate_targets
 
 DEFAULTS = {
     "step_px": 200,
-    "max_tiles": 100,
     "max_seconds": 1800,
-    "centering_tolerance_px": 10,
     "initial_autofocus": True,
     "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
 }
 
 
 def settings(data):
+    if "scan_pace" in data:
+        raise ValueError("scan_pace is no longer supported. Send constant step_px spacing.")
     result = {key: data.get(key, value) for key, value in DEFAULTS.items()}
+    if type(result["step_px"]) is not int or not 1 <= result["step_px"] <= 2000:
+        raise ValueError("step_px must be an integer from 1 to 2000 raw-image pixels.")
     result["confidence_threshold"] = confidence_threshold(result["confidence_threshold"])
     if type(result["initial_autofocus"]) is not bool:
         raise ValueError("initial_autofocus must be true or false.")
-    if type(result["step_px"]) is not int or not 1 <= result["step_px"] <= 2000:
-        raise ValueError("step_px must be an integer from 1 to 2000 raw-image pixels.")
-    for key, low, high in (
-        ("max_seconds", 30, 14400),
-        ("centering_tolerance_px", 1, 100),
-    ):
+    for key, low, high in (("max_seconds", 30, 14400),):
         value = result[key]
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{key} must be a finite number from {low} to {high}.")
-    if type(result["max_tiles"]) is not int or not 1 <= result["max_tiles"] <= 500:
-        raise ValueError("max_tiles must be an integer from 1 to 500.")
     return result
 
 
 def resumable(run):
     return bool(
         run
-        and run.get("workflow") in (None, "survey_then_best_v1")
+        and run.get("workflow") == WORKFLOW
         and run["status"] in {"paused", "interrupted"}
         and not run.get("pending")
         and run.get("latest_observation")
@@ -59,16 +55,15 @@ def resumable(run):
 
 
 class ScanManager:
-    def __init__(self, owner, root, references, *, matcher=None, visibility=None, clock=None):
+    def __init__(self, owner, root, references, *, matcher=None, clock=None):
         from .scan_matching import match_pair
-        from .scan_visibility import analyze_visibility
 
         self.owner, self.adapter, self.references = owner, owner.adapter, references
         self.records = ScanRecords(root)
         from .scan_fault_statistics import FaultStatistics
 
         self.fault_statistics = FaultStatistics(self.records.root)
-        self.matcher, self.visibility = matcher or match_pair, visibility or analyze_visibility
+        self.matcher = matcher or match_pair
         self.clock = clock or time.monotonic
         self.lock = threading.RLock()
         self.active, self.current, self.closed = None, None, False
@@ -105,10 +100,16 @@ class ScanManager:
             run = copy.deepcopy(self.current)
             if run:
                 run["settings"].setdefault("initial_autofocus", True)
-                run["settings"].setdefault("step_px", DEFAULTS["step_px"])
+                if run.get("workflow") == WORKFLOW:
+                    run["settings"].setdefault("step_px", 200)
                 run["settings"].setdefault("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD)
                 run["can_resume"] = resumable(run)
-                if run["status"] in {"paused", "interrupted"} and not run.get("initial_focus"):
+                if run.get("workflow") != WORKFLOW:
+                    run["resume_blocked_reason"] = (
+                        "This saved search used a retired workflow. "
+                        "Start a new search with constant spacing."
+                    )
+                elif run["status"] in {"paused", "interrupted"} and not run.get("initial_focus"):
                     run["resume_blocked_reason"] = (
                         "Initial focus was not established. Start a new search."
                     )
@@ -179,10 +180,13 @@ class ScanManager:
         return stage, microscope, identity
 
     def start(self, page, data):
+        token = self.owner._token(page)
         if not isinstance(data, dict) or set(data) - {
             *DEFAULTS,
             "reference_id",
             "reference_revision",
+            "window_profile_id",
+            "window_profile_revision",
         }:
             raise ValueError("Send only the supported automatic search fields.")
         config = settings(data)
@@ -193,16 +197,11 @@ class ScanManager:
                 raise ValueError("The reference set changed. Refresh it before starting.")
             if "5x" not in reference["lenses"]:
                 raise ValueError("Save a 5x reference image before starting.")
-            profile = self.owner.stores["xy"].selected("5x")
-            if not profile or not calibration_complete(profile, "5x"):
-                raise ValueError("Select a ready 5x XY calibration profile first.")
-            validate_step(
-                config["step_px"], [profile["bindings"][key] for key in ("width", "height")]
-            )
+            profile, window, grid = self._plan(data, stage)
             axes = motors(stage)
             run = {
                 "schema_version": 1,
-                "workflow": "survey_then_best_v1",
+                "workflow": WORKFLOW,
                 "confidence_version": CONFIDENCE_VERSION,
                 "id": uuid4().hex,
                 "status": "running",
@@ -216,7 +215,14 @@ class ScanManager:
                 "demo": self.owner.demo,
                 "reference": {key: reference[key] for key in ("id", "revision", "name")},
                 "xy_profile": {key: profile[key] for key in ("id", "revision", "name")},
-                "pinned": {"reference": copy.deepcopy(reference), "xy": copy.deepcopy(profile)},
+                "window_profile": {
+                    key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
+                },
+                "pinned": {
+                    "reference": copy.deepcopy(reference),
+                    "xy": copy.deepcopy(profile),
+                    "window": copy.deepcopy(window),
+                },
                 "context": {
                     "stage": list(stage_binding(stage)),
                     "microscope": list(identity),
@@ -237,8 +243,8 @@ class ScanManager:
                 "selection": None,
                 "latest_observation": None,
                 "latest_match": None,
-                "coverage": {"coverage_complete": False, "visited": 0, "usable": 0},
-                "plan": None,
+                "grid": grid,
+                "winning_view": None,
                 "pending": None,
                 "result": None,
                 "stop_results": None,
@@ -249,8 +255,49 @@ class ScanManager:
             self.records.create(
                 run, self.references.image_path(reference["lenses"]["5x"]["image_id"])
             )
-            self._launch(page, run, resume=False)
+            self._launch(page, run, resume=False, token=token)
         return self.state(page)
+
+    def _plan(self, data, stage):
+        from .window_profiles import complete
+
+        profile = self.owner.stores["xy"].selected("5x")
+        if not profile or not calibration_complete(profile, "5x"):
+            raise ValueError("Select a ready 5x XY calibration profile first.")
+        window = self.owner.window_profiles.load(data.get("window_profile_id"))
+        if window["revision"] != data.get("window_profile_revision"):
+            raise ValueError("The search window profile changed. Reload it before starting.")
+        if not complete(window):
+            raise ValueError("Record both diagonal corners in the search window profile first.")
+        axes = motors(stage)
+        limits = {
+            axis: [axes[motor]["lower_limit_rotations"], axes[motor]["upper_limit_rotations"]]
+            for axis, motor in (("x", "top"), ("y", "bottom"))
+        }
+        config = settings(data)
+        grid = create_plan(window["bounds"], profile, limits, step_px=config["step_px"])
+        return profile, window, grid
+
+    def plan(self, page, data):
+        """Read-only preview; starting motion still requires normal admission."""
+        if not isinstance(data, dict) or set(data) - {
+            "window_profile_id",
+            "window_profile_revision",
+            "step_px",
+        }:
+            raise ValueError("Send only window identity and constant step_px spacing.")
+        with self.owner.lock, self.lock:
+            stage = self.adapter.stage()
+            stationary(stage)
+            validate_targets(stage, [coordinates(stage)])
+            profile, window, grid = self._plan(data, stage)
+            return {
+                "grid": grid,
+                "window_profile": {
+                    key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
+                },
+                "xy_profile": {key: profile[key] for key in ("id", "revision", "name")},
+            }
 
     def _supersede(self):
         # New search is an explicit replacement of inactive continuations. Keep
@@ -268,14 +315,14 @@ class ScanManager:
             if self.current and self.current["id"] == previous["id"]:
                 self.current = previous
 
-    def _launch(self, page, run, *, resume):
+    def _launch(self, page, run, *, resume, token):
         run.pop("panel_cleared", None)
         run["settings"].setdefault("initial_autofocus", True)
-        run["settings"].setdefault("step_px", DEFAULTS["step_px"])
+        run["settings"].setdefault("step_px", 200)
         run["settings"].setdefault("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD)
         job = {
             "page": page,
-            "token": self.owner._token(page),
+            "token": token,
             "cancel": threading.Event(),
             "pause": threading.Event(),
             "segment_start": self.clock(),
@@ -284,10 +331,25 @@ class ScanManager:
         }
         run.update(status="running", phase="resuming" if resume else "preparing", reason=None)
         self.records.save(run)
-        self.current, self.active = run, job
         worker = threading.Thread(target=self._run, args=(job, resume), daemon=True)
         job["thread"] = worker
-        worker.start()
+        try:
+            with self.owner.fence:
+                self.owner._assert_token(page, token)
+                self.current, self.active = run, job
+                worker.start()
+        except ValueError:
+            # Stop must not wait for a checkpoint write. Close the rejected
+            # durable intent after releasing its short launch fence.
+            run.update(
+                status="cancelled",
+                phase="cancelled",
+                reason="cancelled_before_start",
+                message="Stop cancelled this request before the search worker started.",
+            )
+            self.records.save(run)
+            self.current = run
+            raise
 
     def pause(self, page, identifier):
         with self.lock:
@@ -302,16 +364,22 @@ class ScanManager:
         return self.state(page)
 
     def resume(self, page, identifier):
+        token = self.owner._token(page)
         with self.owner.lock, self.lock:
             self._admission(page)
             run = self.records.load(identifier)
+            if run.get("workflow") != WORKFLOW:
+                raise ValueError(
+                    "This saved search cannot resume because its workflow is retired. "
+                    "Start a new search with constant spacing."
+                )
             if not resumable(run):
                 raise ValueError(
                     "This search cannot resume. "
                     "An unfinished command or final result requires a new search."
                 )
             self._context(run, page)
-            self._launch(page, run, resume=True)
+            self._launch(page, run, resume=True, token=token)
         return self.state(page)
 
     def _context(
@@ -385,6 +453,9 @@ class ScanManager:
         reference = self.references.load(run["reference"]["id"])
         if reference["revision"] != run["reference"]["revision"]:
             raise ValueError("The reference set changed. Start a new search.")
+        window = self.owner.window_profiles.load(run["window_profile"]["id"])
+        if window["revision"] != run["window_profile"]["revision"]:
+            raise ValueError("The search window profile changed. Start a new search.")
         if not readiness_only and (stage is None or microscope is None):
             raise ValueError("Device status is unavailable.")
         return stage, microscope
@@ -410,6 +481,24 @@ class ScanManager:
             )
             run.update(status=end.status, phase=end.status, message=str(end), reason=end.reason)
             if end.stop:
+                try:
+                    run["stop_results"] = self.adapter.stop_owned(job["page"])
+                except Exception:
+                    run["stop_results"] = [
+                        {"device": name, "outcome": "unknown"} for name in ("stage", "microscope")
+                    ]
+        except StorageLimitError as error:
+            append_log(run, "warning", "storage_budget", str(error))
+            run.update(
+                status="incomplete",
+                phase="incomplete",
+                reason="storage_budget",
+                message=str(error)
+                + " Saved results remain available. Export them and start a smaller search.",
+            )
+            if (run.get("pending") or {}).get("kind") in {"moving", "focusing"}:
+                # A progress checkpoint can fail while an accepted command is
+                # still executing. Evidence capacity must not abandon that job.
                 try:
                     run["stop_results"] = self.adapter.stop_owned(job["page"])
                 except Exception:

@@ -1,15 +1,11 @@
 """Private image workers remain cancellable and preserve raw image coordinates."""
 
-import copy
-
 import cv2
 import numpy as np
 import pytest
 from test_sample_search_matching import textured
-from test_sample_search_scan import candidate
 
 from orchestrator.sample_search import scan_matching
-from orchestrator.sample_search.scan_candidates import mark_rim_candidates
 
 
 def images(tmp_path):
@@ -80,25 +76,3 @@ def test_private_worker_terminates_when_cancelled_or_timed_out(tmp_path, monkeyp
     with pytest.raises(ValueError, match="cancelled|timed out"):
         scan_matching.match_pair(ref, frame, lens, tmp_path / "jobs", check)
     assert len(processes) == 1 and processes[0].killed and processes[0].waited
-
-
-def test_rim_mask_keeps_ambiguous_results_and_does_not_extrapolate_curves():
-    boundary = {
-        "endpoints": [[100, 50], [100, 200]],
-        "polyline_px": [[100, 50], [140, 120], [100, 200]],
-        "normal_px": [-1, 0],
-    }
-    visibility = {"boundaries": [boundary]}
-    blocked = mark_rim_candidates(candidate([120, 120]), visibility)
-    assert blocked["status"] == "unusable"
-    assert blocked["candidates"][0]["visibility"] == "inferred_rim_overlap"
-    # Endpoint-chord masking would incorrectly block this pixel on a curved opening.
-    clear = mark_rim_candidates(candidate([150, 120]), visibility)
-    assert clear["status"] == "matched"
-    unobserved = mark_rim_candidates(candidate([20, 230]), visibility)
-    assert unobserved["status"] == "matched"
-    ambiguous = candidate([120, 120])
-    ambiguous["status"] = "ambiguous"
-    ambiguous["candidates"].append(copy.deepcopy(clear["candidates"][0]))
-    result = mark_rim_candidates(ambiguous, visibility)
-    assert result["status"] == "ambiguous" and len(result["candidates"]) == 2

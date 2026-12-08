@@ -2,10 +2,60 @@
 
 import copy
 
+import numpy as np
 import pytest
-from test_sample_search_coordinates import observation, xy_profile
 
+from orchestrator.sample_search.calibration_profiles import (
+    calculate_profile,
+    new_calibration,
+    set_points,
+)
 from orchestrator.sample_search.records import compatibility
+
+
+def observation(objective="20x"):
+    return {
+        "id": "captured-frame",
+        "objective": objective,
+        "image_space": "raw",
+        "width": 640,
+        "height": 480,
+        "position_rotations": {"x": 10, "y": -4, "insert": 3},
+        "bindings": {
+            "stage_instance": "stage-1",
+            "stage_reference_revision": 2,
+            "microscope_instance": "microscope-1",
+            "camera_session": "camera-1",
+            "width": 640,
+            "height": 480,
+            "image_space": "raw",
+            "turret_profile_id": "turret-1",
+            "turret_profile_revision": "revision-1",
+            "camera_settings": {"crop": None, "binning": None},
+        },
+    }
+
+
+def xy_profile(objective="20x", matrix=None, residual=0):
+    matrix = np.array(matrix if matrix is not None else [[-100, 20], [30, 200]])
+    source = observation(objective)
+    profile = new_calibration(
+        "xy", bindings=source["bindings"] | {"insert_rotations": 3}, objective=objective
+    )
+    points = [
+        {
+            "id": f"point-{i}",
+            "observation_id": f"frame-{i}",
+            "captured_at": 1700000000 + i,
+            "position_rotations": {"x": 5 + x, "y": 7 + y, "insert": 3},
+            "pixel": (np.array([320, 240]) + matrix @ [x, y]).tolist(),
+            "width": 640,
+            "height": 480,
+        }
+        for i, (x, y) in enumerate([(0, 0), (0.1, 0), (0.02, 0.1), (-0.1, -0.03), (0.1, 0.12)])
+    ]
+    points[-1]["pixel"][0] += residual
+    return calculate_profile(set_points(profile, objective, points), objective)
 
 
 def captured_setup():

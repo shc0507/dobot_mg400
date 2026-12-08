@@ -1,9 +1,7 @@
 """Only the initial view may use explicitly requested operator-assumed focus."""
 
-import numpy as np
 import pytest
-from test_sample_search_manual_flow import MATRIX
-from test_sample_search_scan import candidate, no_match, start, start_legacy, wait
+from test_sample_search_scan import no_match, start, wait
 from test_sample_search_scan import scan as scan
 from test_sample_search_scan_recovery import self_match
 
@@ -14,9 +12,10 @@ from orchestrator.sample_search.scan import settings
 def test_initial_autofocus_defaults_on(scan):
     manager, _, adapter, _ = scan
     run = wait(manager, start(scan))
-    assert run["status"] == "incomplete", run["message"]
+    assert run["status"] == "completed", run["message"]
     assert run["settings"]["initial_autofocus"] is True
-    assert run["tiles"][0]["focus"]["verified"] is True
+    assert run["initial_focus"]["verified"] is True
+    assert run["tiles"][0]["focus"]["status"] == "height_retained"
     assert [action for action, _ in adapter.commands] == ["autofocus"]
 
 
@@ -30,15 +29,15 @@ def test_initial_autofocus_off_uses_survey_without_claiming_verified_focus(scan)
     manager, _, adapter, _ = scan
     serial = adapter.serial
     run = wait(manager, start(scan, initial_autofocus=False))
-    assert run["status"] == "incomplete", run["message"]
-    assert not adapter.commands and not adapter.moves
-    assert adapter.serial == serial + 1
+    assert run["status"] == "completed", run["message"]
+    assert not adapter.commands and adapter.moves
+    assert adapter.serial == serial + run["grid"]["total"] + 1
     assert run["settings"]["initial_autofocus"] is False
     assert run["initial_view_started"] is True
-    focus = run["latest_observation"]["focus"]
+    focus = run["initial_focus"]["focus"]
     assert focus["status"] == "operator_assumed" and focus["verified"] is False
     assert focus["source"] == "operator_initial_view"
-    assert run["tiles"][0]["focus"] == focus
+    assert run["tiles"][0]["focus"]["initial_status"] == "operator_assumed"
     saved = manager.records.load(run["id"])
     assert saved["settings"]["initial_autofocus"] is False
     assert saved["tiles"][0]["focus"]["verified"] is False
@@ -46,33 +45,13 @@ def test_initial_autofocus_off_uses_survey_without_claiming_verified_focus(scan)
 
 def test_initial_autofocus_off_keeps_height_at_later_scan_positions(scan):
     manager, _, adapter, _ = scan
-    run = wait(manager, start(scan, initial_autofocus=False, max_tiles=3))
-    assert run["status"] == "incomplete", run["message"]
-    assert len(adapter.moves) >= 1
-    assert [action for action, _ in adapter.commands] == []
-    assert run["tiles"][0]["focus"]["status"] == "operator_assumed"
-    assert run["tiles"][1]["focus"]["status"] == "height_retained"
-    assert run["tiles"][1]["focus"]["verified"] is False
-
-
-def test_legacy_initial_autofocus_off_keeps_height_for_centering_verification(scan):
-    manager, _, adapter, _ = scan
-    desired = {key: adapter.position[key] + 0.1 for key in ("x", "y")}
-
-    def match(*args, **kwargs):
-        anchor = np.array([320, 240]) + MATRIX @ [
-            adapter.position[key] - desired[key] for key in ("x", "y")
-        ]
-        return candidate(anchor)
-
-    manager.matcher = match
-    run = wait(manager, start_legacy(scan, initial_autofocus=False, max_tiles=10))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "completed", run["message"]
     assert len(adapter.moves) >= 1
     assert [action for action, _ in adapter.commands] == []
-    assert run["tiles"][0]["focus"]["status"] == "operator_assumed"
-    assert run["latest_observation"]["focus"]["status"] == "height_retained"
-    assert run["latest_observation"]["focus"]["verified"] is False
+    assert run["tiles"][0]["focus"]["status"] == "height_retained"
+    assert run["tiles"][1]["focus"]["status"] == "height_retained"
+    assert run["tiles"][1]["focus"]["verified"] is False
 
 
 @pytest.mark.parametrize("old_settings", [False, True])
@@ -86,7 +65,7 @@ def test_resume_never_runs_autofocus(scan, old_settings):
         return value
 
     adapter.capture = pause_capture
-    run = wait(manager, start(scan, initial_autofocus=False, max_tiles=10))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "paused" and not adapter.commands
     adapter.capture = capture
 
@@ -103,25 +82,16 @@ def test_resume_never_runs_autofocus(scan, old_settings):
         manager.records.save(saved)
     manager.resume("page", run["id"])
     resumed = wait(manager, manager.active)
-    assert resumed["status"] == "incomplete", resumed["message"]
+    assert resumed["status"] == "completed", resumed["message"]
     assert [action for action, _ in adapter.commands] == []
     assert resumed["settings"]["initial_autofocus"] is old_settings
     assert resumed["latest_observation"]["focus"]["status"] == "height_retained"
 
 
-@pytest.mark.parametrize("failure", ["no_focus_region", "autofocus_failed", "focus_not_verified"])
+@pytest.mark.parametrize("failure", ["autofocus_failed", "focus_not_verified"])
 def test_initial_autofocus_failure_reports_specific_reason(scan, failure):
     manager, _, adapter, _ = scan
-    if failure == "no_focus_region":
-        visibility = manager.visibility
-
-        def no_region(*args, **kwargs):
-            value = visibility(*args, **kwargs)
-            value.update(focus_roi=None, usable=False)
-            return value
-
-        manager.visibility = no_region
-    elif failure == "autofocus_failed":
+    if failure == "autofocus_failed":
 
         def failed(*args):
             adapter.last = {"id": "failed-current", "action": "autofocus", "result": "failed"}
@@ -139,6 +109,5 @@ def test_initial_autofocus_failure_reports_specific_reason(scan, failure):
         adapter.capture = unverified
     run = wait(manager, start(scan))
     assert run["status"] == "paused" and run["reason"] == failure
-    assert run["latest_match"]["reason"] == failure
-    assert run["message"] == run["latest_match"]["message"]
+    assert run["message"]
     assert not adapter.moves

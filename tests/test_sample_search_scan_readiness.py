@@ -51,8 +51,8 @@ def test_post_move_recovery_reads_until_ready_and_never_replays_native_command(s
         return capture(*args, **kwargs)
 
     adapter.stage, adapter.move, adapter.capture = read, moved, snap
-    run = wait(manager, start(scan, max_tiles=2, initial_autofocus=False))
-    assert run["status"] == "incomplete", run["message"]
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
+    assert run["status"] == "paused", run["message"]
     assert len(adapter.moves) == 1 and not adapter.stops
     assert captured[-1][0] == 1 and captured[-1][1] >= 2.5
     assert run["latest_observation"]["position_rotations"] == adapter.position
@@ -86,7 +86,7 @@ def test_one_deadline_survives_readiness_flicker_and_stops_after_ten_seconds(sca
         armed, captured = True, adapter.serial
 
     adapter.stage, adapter.move = read, moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["status"] == "failed" and run["reason"] == "readiness_timeout", run["message"]
     assert clock() == pytest.approx(10)
     assert len(adapter.moves) == 1 and adapter.serial == captured
@@ -135,7 +135,7 @@ def test_hard_change_interrupts_readiness_wait_without_waiting_for_deadline(scan
         armed = True
 
     adapter.stage, adapter.move = read, moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["status"] in {"failed", "cancelled"} and clock() < 1, run["message"]
     assert len(adapter.moves) == 1 and not run.get("motion_views")
     assert run["reason"] != "readiness_timeout" and not run["recovery"]["active"]
@@ -159,7 +159,7 @@ def test_read_contract_and_permission_errors_are_not_retried(scan, status):
         return no_match()
 
     adapter.stage, manager.matcher = read, arm
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["status"] == "failed" and clock() == 0
     assert not adapter.moves and "readiness_wait" not in [entry["code"] for entry in run["log"]]
 
@@ -197,17 +197,17 @@ def test_capture_recovery_and_settlement_share_deadline_without_snapshot_replay(
         return capture(page, check, progress=progress, context=context)
 
     adapter.stage, adapter.capture = read, snap
-    run = wait(manager, start(scan, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     if settles:
-        assert run["status"] == "incomplete", run["message"]
-        assert len(snapped) == 1 and snapped[0] > 14
+        assert run["status"] == "paused", run["message"]
+        assert len(snapped) == 3 and snapped[0] > 14
         assert not adapter.stops
-        assert [entry["code"] for entry in run["log"]].count("readiness_recovered") == 1
+        assert [entry["code"] for entry in run["log"]].count("readiness_recovered") == 4
     else:
         assert run["reason"] == "readiness_timeout", run["message"]
         assert clock() == pytest.approx(10)
         assert not snapped and adapter.stops == ["stage", "microscope"]
-    assert not adapter.moves and not adapter.commands
+    assert len(adapter.moves) == (1 if settles else 0) and not adapter.commands
 
 
 def test_native_command_failure_is_not_retried_as_readiness(scan):
@@ -220,7 +220,7 @@ def test_native_command_failure_is_not_retried_as_readiness(scan):
         raise ServiceError(502, "Native command outcome unknown")
 
     adapter.move = rejected
-    run = wait(manager, start(scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["status"] == "failed" and clock() == 0 and calls == [True]
     assert not run.get("recovery") and not run["can_resume"]
     assert manager.records.load(run["id"])["pending"]["kind"] == "moving"
@@ -246,6 +246,6 @@ def test_read_deadline_is_checked_before_accepting_recovered_snapshot(scan):
         return no_match()
 
     adapter.stage, manager.matcher = read, arm
-    run = wait(manager, start(scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["reason"] == "readiness_timeout" and clock() == pytest.approx(10)
     assert 0 < timeouts[-1] < 1 and not adapter.moves

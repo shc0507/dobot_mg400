@@ -4,7 +4,7 @@ import copy
 import threading
 
 import pytest
-from test_sample_search_scan import no_match, start, visible, wait
+from test_sample_search_scan import no_match, start, wait
 from test_sample_search_scan import scan as scan
 
 from orchestrator.sample_search.scan import ScanManager
@@ -23,6 +23,7 @@ def test_clear_terminal_search_keeps_evidence_settings_and_history_without_devic
     run = wait(manager, start(scan, initial_autofocus=False, confidence_threshold=65.5))
     saved = manager.records.load(run["id"])
     before_images = images(manager, run["id"])
+    adapter.moves.clear()
     adapter.control = False
 
     def unavailable(*args, **kwargs):
@@ -52,7 +53,7 @@ def test_clear_terminal_search_keeps_evidence_settings_and_history_without_devic
         assert retained[key] == saved[key]
     assert images(manager, run["id"]) == before_images
     assert [row["id"] for row in manager.history()] == [run["id"]]
-    assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+    assert adapter.commands == [] and adapter.stops == []
 
 
 @pytest.mark.parametrize("status", ["paused", "interrupted"])
@@ -66,6 +67,7 @@ def test_clear_inactive_continuation_cancels_resume_but_retains_pending_evidence
     manager.records.save(manager.current)
     observation = copy.deepcopy(manager.current["latest_observation"])
     before_images = images(manager, run["id"])
+    adapter.moves.clear()
     manager.clear("page", run["id"])
     saved = manager.records.load(run["id"])
     assert saved["status"] == "cancelled" and saved["reason"] == "cleared"
@@ -73,7 +75,7 @@ def test_clear_inactive_continuation_cancels_resume_but_retains_pending_evidence
     assert saved["panel_cleared"] is True
     assert images(manager, run["id"]) == before_images
     assert not manager.history()[0]["can_resume"]
-    assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+    assert adapter.commands == [] and adapter.stops == []
 
 
 def test_restart_does_not_restore_cleared_latest_or_an_older_search(scan):
@@ -81,9 +83,7 @@ def test_restart_does_not_restore_cleared_latest_or_an_older_search(scan):
     older = wait(manager, start(scan, initial_autofocus=False))
     newer = wait(manager, start(scan, initial_autofocus=False))
     manager.clear("page", newer["id"])
-    restarted = ScanManager(
-        owner, manager.records.root, manager.references, matcher=no_match, visibility=visible
-    )
+    restarted = ScanManager(owner, manager.records.root, manager.references, matcher=no_match)
     try:
         assert restarted.state("page")["run"] is None
         assert {row["id"] for row in restarted.history()} == {older["id"], newer["id"]}
@@ -116,7 +116,7 @@ def test_clear_rejects_active_worker_without_cancelling_or_stopping_it(scan, pau
             manager.clear("page", current["id"])
         assert manager.current == current
         assert not job["cancel"].is_set()
-        assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+        assert adapter.commands == [] and adapter.stops == []
     finally:
         release.set()
         wait(manager, job)
@@ -148,7 +148,7 @@ def test_failed_clear_checkpoint_leaves_current_search_visible(scan, monkeypatch
         manager.clear("page", run["id"])
     assert manager.current == before
     assert manager.records.load(run["id"]) == saved
-    assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+    assert adapter.commands == [] and adapter.stops == []
 
 
 def test_clear_then_start_uses_current_pose_and_new_settings_without_old_search_progress(scan):
@@ -156,7 +156,7 @@ def test_clear_then_start_uses_current_pose_and_new_settings_without_old_search_
     old = wait(manager, start(scan, initial_autofocus=False, confidence_threshold=80))
     manager.clear("page", old["id"])
     assert manager.current is None and not manager.busy
-    assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+    assert adapter.commands == [] and adapter.stops == []
     adapter.position["x"] += 0.01
     adapter.position["y"] += 0.02
     pose = copy.deepcopy(adapter.position)
@@ -165,11 +165,12 @@ def test_clear_then_start_uses_current_pose_and_new_settings_without_old_search_
     )
     saved = manager.records.load(new["id"])
     assert new["id"] != old["id"] and not saved.get("panel_cleared", False)
-    assert new["latest_observation"]["position_rotations"] == pose
+    assert saved["window_profile"] == manager.records.load(old["id"])["window_profile"]
+    assert saved["context"]["insert"] == pose["insert"]
     assert new["settings"]["confidence_threshold"] == 65.5
     assert new["settings"]["step_px"] == 100
-    assert len(new["tiles"]) == 1 and new["views_used"] == 1
-    assert new["candidates"] == [] and new["result"] is None
+    assert len(new["tiles"]) == new["grid"]["total"] == new["views_used"]
+    assert new["candidates"] == [] and new["result"]["status"] == "no_scored_view"
     assert manager.records.load(old["id"])["panel_cleared"] is True
     assert len(manager.history()) == 2
-    assert adapter.moves == [] and adapter.commands == [] and adapter.stops == []
+    assert adapter.commands == [] and adapter.stops == []

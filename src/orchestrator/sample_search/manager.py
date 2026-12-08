@@ -25,11 +25,11 @@ from .records import (
     evidence,
     finish_record,
     focus_evidence,
-    selection_ids,
     selections,
 )
 from .registration import LENSES
 from .stage_checks import reached
+from .window_profiles import WindowProfileStore
 from .wizard import centered, microscope_identity, objective, same_pose, validate_targets
 
 MAX_PAGES = 32
@@ -75,6 +75,7 @@ class SampleSearchManager:
     def __init__(self, store, adapter, demo=False):
         self.store, self.adapter, self.demo = store, adapter, demo
         self.stores = {kind: CalibrationProfileStore(store.root / kind, kind) for kind in KINDS}
+        self.window_profiles = WindowProfileStore(store.root / "windows")
         self.lock, self.fence = threading.RLock(), threading.RLock()
         self.generation, self.page_generations = 0, {}
         self.stop_results = None
@@ -103,7 +104,6 @@ class SampleSearchManager:
                 "lens_evidence": {},
                 "camera_evidence": None,
                 "focus_evidence": None,
-                "coordinate_preview": None,
                 "captures": {},
                 "operation": {"status": "idle", "message": "Ready."},
                 "token": self._token(page),
@@ -117,7 +117,6 @@ class SampleSearchManager:
                 lens_evidence={},
                 camera_evidence=None,
                 focus_evidence=None,
-                coordinate_preview=None,
             )
             for value in session["calibration"].values():
                 value["center"] = None
@@ -159,30 +158,6 @@ class SampleSearchManager:
 
     def _compatibility(self, profile, observation, stage, microscope, lens=None):
         return compatibility(profile, observation, stage, microscope, lens)
-
-    def _coordinate_preview(self, session, data, stage, microscope):
-        from .coordinates import preview_coordinates
-
-        observation = session["observation"]
-        if not observation or data.get("observation_id") != observation["id"]:
-            raise ValueError("Capture an image, then mark a point in that image.")
-        pinned = observation.get("selection") or {}
-        if selection_ids(pinned) != selection_ids(selections(self.stores)):
-            raise ValueError("Capture again after changing selected calibration profiles.")
-        lens = observation["objective"]
-        profile = pinned.get("xy", {}).get(lens)
-        status = self._compatibility(profile, observation, stage, microscope, lens)
-        if not status["compatible"]:
-            raise ValueError(
-                "The captured image and XY profile are incompatible: "
-                + "; ".join(status["mismatches"])
-            )
-        result = preview_coordinates(
-            observation, data.get("point"), profile, pinned.get("offset"), data.get("destination")
-        )
-        result["selection_ids"] = observation["selection_ids"]
-        result["captured_position_rotations"] = copy.deepcopy(observation["position_rotations"])
-        session["coordinate_preview"] = result
 
     def state(self, page):
         stage, microscope = self.adapter.stage(), self.adapter.microscope()
@@ -277,25 +252,6 @@ class SampleSearchManager:
                             for key, profile in stored["selected"].items()
                         },
                     )
-            preview = session["coordinate_preview"]
-            if preview:
-                observed = session["observation"]
-                selected_now = {
-                    "xy": saved["xy"]["selected"],
-                    "offset": saved["offset"]["selected"],
-                }
-                valid = bool(observed and preview["observation_id"] == observed["id"])
-                valid = valid and preview["selection_ids"] == selection_ids(selected_now)
-                if valid:
-                    valid = self._compatibility(
-                        selected_now["xy"].get(observed["objective"]),
-                        observed,
-                        stage,
-                        microscope,
-                        observed["objective"],
-                    )["compatible"]
-                if not valid:
-                    session["coordinate_preview"] = None
             return copy.deepcopy(
                 {
                     "demo": self.demo,
@@ -307,7 +263,6 @@ class SampleSearchManager:
                     "stage_message": stage_message,
                     "objective": objective(microscope),
                     "observation": session["observation"],
-                    "coordinate_preview": session["coordinate_preview"],
                     "calibration": calibration,
                     "legacy_profiles": legacy,
                     "defaults": {
@@ -320,7 +275,6 @@ class SampleSearchManager:
             )
 
     def _profile_action(self, session, action, data):
-        session["coordinate_preview"] = None
         kind = kind_of(data)
         store, value = self.stores[kind], session["calibration"][kind]
         lens = data.get("objective", value["draft"].get("objective", "5x"))
@@ -490,9 +444,7 @@ class SampleSearchManager:
         live = action in {"calibration/point", "offset/center"}
         owned = self.adapter.owns(page) if live else True
         stage, microscope = (
-            (self.adapter.stage(), self.adapter.microscope())
-            if live or action == "coordinates/preview"
-            else (None, None)
+            (self.adapter.stage(), self.adapter.microscope()) if live else (None, None)
         )
         with self.lock:
             self._assert_token(page, token)
@@ -500,8 +452,6 @@ class SampleSearchManager:
             self._available(owned)
             if action.startswith("profile/"):
                 self._profile_action(session, action, data)
-            elif action == "coordinates/preview":
-                self._coordinate_preview(session, data, stage, microscope)
             elif action == "calibration/point":
                 self._record_point(session, data, stage, microscope)
             elif action in {"calibration/point-edit", "calibration/point-delete"}:
@@ -526,7 +476,6 @@ class SampleSearchManager:
             session["operation"] = {
                 "status": "completed",
                 "message": {
-                    "coordinates/preview": "Coordinate adjustment calculated. No equipment moved.",
                     "profile/new": "New calibration draft. Record points, then save the profile.",
                     "profile/save": "Calibration profile saved.",
                     "profile/load": "Profile loaded for editing. Save changes when finished.",
@@ -612,7 +561,6 @@ class SampleSearchManager:
             with self.fence:
                 self._assert_token(page, token)
                 self.active = job
-                session["coordinate_preview"] = None
                 session["operation"] = {"status": "running", "message": action}
                 worker.start()
         return self.state(page)
@@ -681,7 +629,6 @@ class SampleSearchManager:
         session["observation"] = observation
         session["lens_evidence"][observation["objective"]] = evidence(observation)
         session["camera_evidence"] = evidence(observation)
-        session["coordinate_preview"] = None
         session["captures"][identifier] = copy.deepcopy(observation)
         while len(session["captures"]) > MAX_CAPTURES:
             del session["captures"][next(iter(session["captures"]))]

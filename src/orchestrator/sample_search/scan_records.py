@@ -18,6 +18,10 @@ MAX_REPORT_BYTES = 16 * 1024 * 1024
 TERMINAL = {"completed", "incomplete", "cancelled", "failed"}
 
 
+class StorageLimitError(ValueError):
+    """A known evidence limit, not an unknown physical command outcome."""
+
+
 @lru_cache(maxsize=16)
 def _thumbnail(path, size, modified):
     """Cache small display copies; leave raw matching evidence unchanged."""
@@ -86,8 +90,9 @@ class ScanRecords:
         with self.lock:
             record["updated_at"] = now()
             value = copy.deepcopy(record)
-            if len(json.dumps(value, allow_nan=False).encode()) > MAX_REPORT_BYTES:
-                raise ValueError("The search report reached its storage limit.")
+            limit = MAX_REPORT_BYTES if record["status"] in TERMINAL else MAX_REPORT_BYTES - 65536
+            if len(json.dumps(value, allow_nan=False).encode()) > limit:
+                raise StorageLimitError("The search report reached its storage limit.")
             save(self.directory(record["id"]) / "report.json", value)
 
     def retain(self, record, observation, source):
@@ -99,7 +104,7 @@ class ScanRecords:
             raise ValueError("The camera repeated a captured image identity.")
         used = sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
         if used + source.stat().st_size > MAX_RUN_BYTES:
-            raise ValueError(
+            raise StorageLimitError(
                 "Search image storage reached 2 GiB. Export the report and start a smaller search."
             )
         shutil.copyfile(source, target)

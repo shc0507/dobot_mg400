@@ -4,8 +4,8 @@
 
 Sample Search in AI Chemistry Console captures raw images and saves XY calibration and lens-offset profiles.
 Phase 0 adds saved reference images and image-only test matching.
-Phase 1 adds measured capture settlement, independent compatibility checks for each objective, and read-only coordinate previews.
-Phase 2 adds a bounded automatic 5x search with image-based rim estimates, saved progress, full-area exploration, and ranked candidate return.
+Phase 1 adds measured capture settlement and independent compatibility checks for each objective.
+The automatic 5x search sweeps a saved rectangular window, records all view scores, and returns to the best-scoring captured view.
 Automatic 20x and 50x refinement and agent commands remain outside the current scope.
 Button names below use English UI text.
 
@@ -18,7 +18,7 @@ Sample Search assumes that the operator has placed Insert fully in the furnace. 
 Keep Insert fixed. Check fresh encoder readings, valid stage references, and X/Y limits in Motion.
 Select a ready turret profile. This workflow does not edit turret calibration.
 
-1. Open the **Sample Search** workspace and its **Sample Search** tab.
+1. Open the **Sample Search** workspace. For raw capture, open **XY Calibration** or **Lens Offsets**.
 2. Take stage and microscope control. Do not take another client's lease.
 3. Select the objective with **Select objective**. Changing the dropdown alone does not move the turret.
 4. Run **Autofocus at current height**, then wait for its result.
@@ -30,9 +30,12 @@ Repeated copies of one report do not establish settlement. The wait times out af
 An active jog, native calibration or homing, or a stage fault blocks capture.
 Capture starts no motion, lens change, or autofocus. Stop can cancel the wait.
 
-The live microscope view stays visible in Sample Search, XY Calibration, and Lens Offsets.
+The **Sample Search** operation tab contains automatic search controls, progress, and results.
+Raw frame evidence, the live microscope view, and microscope controls remain in **XY Calibration** and **Lens Offsets**.
+**5× Search Window** also keeps its live view, X/Y controls, and microscope controls for recording the rectangle.
+**Test matching** keeps its separate image capture.
 Live stage readings describe the current position. The saved image keeps its captured position separately.
-In a calibration tab, clicking the live view requests a fresh raw capture.
+In **XY Calibration** or **Lens Offsets**, clicking the live view requests a fresh raw capture.
 If the displayed and captured image geometry matches, the click proposes a tentative feature selection. Otherwise, select the feature on the captured image.
 The stream continues while you inspect the captured image. Video can lag behind the camera, so the live click does not identify a captured frame.
 Refine the selection on the saved image before recording it.
@@ -58,151 +61,106 @@ Otherwise, the frame reports unverified focus. Missing readings and unverified f
 
 See [stage controls](stage-panel.en.md), [microscope controls](microscope.en.md), and [Sample Transfer](dashboard.en.md).
 
+## Calibrate the 5x search window
+
+The window profile records absolute X/Y encoder coordinates. It is separate from the XY profile, which converts pixels to rotations.
+The recorded rectangle defines the permitted image-center positions for the scan. Camera views extend beyond their centers.
+Check the window against the current stage reference and physical setup before reusing a saved profile.
+
+1. Open **5× Search Window** and take stage and microscope control. Select the physical 5x objective before recording.
+2. Select **New profile**. The default name includes today's date; change it if needed.
+3. Use the live microscope view and X/Y hold controls to move to 1 corner of the desired scan rectangle. Set the jog speed beside the controls.
+4. Release the control and wait for stationary readings. Click **Record Corner A**.
+5. Move to the diagonally opposite corner, changing both X and Y. Wait for settlement, then click **Record Corner B**.
+6. Review both coordinates and the rectangle bounds. Either diagonal and either recording order are accepted.
+7. Click **Save changes**. Select this saved window in the automatic search controls.
+
+The Console calculates the other 2 corners by combining the recorded minimum and maximum X/Y values. It sends no movement or autofocus command when recording a corner.
+Keep Insert and the stage reference unchanged between corner recordings. Recording requires fresh, healthy, stationary encoder readings.
+A profile with missing corners can be saved as a draft. A search requires 2 valid corners with nonzero width and height.
+Load a saved profile to replace either corner or rename it. **Save changes** updates that profile; **Save copy** keeps the original.
+Upload and export use JSON. Delete removes the selected saved profile. Changing a profile does not rewrite existing search reports.
+Window profiles remain under `/var/lib/mg400/calibration/sample-search/windows`.
+
 ## Run an automatic 5x search
 
-This search moves physical equipment. Prepare the chip, lighting, clearance, and control leases before starting.
-Start with a focused chip view inside the furnace window. The opening can be circular or oval and larger than the camera view.
-The Console estimates the visible rim from images. It does not require a trained model or a separate rim calibration.
-Keep the existing XY calibration and turret profile ready. Image quality and actual rim recognition still require supervised physical validation.
+The scan covers the saved rectangle in alternating rows with fixed spacing between captures.
+It does not detect window edges or use scores to omit parts of the rectangle.
+The operator defines a rectangle that is appropriate for the sample and the current hardware setup.
+This operation moves physical equipment. Check clearance and native X/Y travel limits before starting; keep Insert fixed.
 
-1. In **Reference images**, save the 5x image, anchor, match region, and exclusions for the target.
-2. Return to **Sample Search**. Below the automatic search card, select the saved **5x** XY profile. A ready mapping with a high residual warning remains usable.
-3. Select the physical 5x objective and focus on a clear view inside the opening. Keep Insert fixed.
-4. Take stage and microscope control. In **Automatic 5× search**, select the **5× reference**.
-5. Open **Search settings**. The defaults are a 200 raw px scan step, 100 views, 30 min, and a 10 px center tolerance. **Initial autofocus** is on by default and runs only at the beginning. Turn it off to use manual focus throughout the search. For the first physical trial, use a small view budget.
-6. Click **Start search**. Watch the activity, search map, and latest search image. Do not jog the stage or change profiles during the search.
-7. Review **Top 5 candidate areas** as exploration continues. After the survey finishes, the Console returns to the highest-scoring eligible area if it meets the saved threshold. Inspect the final position and image-check result. Download the report if needed.
+1. In **Reference images**, save the 5x reference, anchor, match region, and exclusions.
+2. In the **Sample Search** operation tab, select a ready saved **5x** XY calibration profile.
+   A defined mapping with a high-residual warning remains usable.
+3. In a calibration tab, select the physical 5x objective and prepare focus and illumination. Take stage and microscope control.
+4. In **Automatic 5× search**, select the saved reference and **5× search window** profile.
+5. Set **Scan spacing (pixels)**, then click **Preview grid**. The default is 200 raw-image pixels.
+   Larger spacing reduces capture stops and scan time. Smaller spacing produces a denser scan.
+6. Review **Initial autofocus**, which defaults to on. On runs autofocus once at the starting position, before travel. Off uses the current manual focus.
+7. Click **Start search**. The stage moves directly to the first capture point at the rectangle's minimum X and Y.
+   It then sweeps alternate rows in opposite directions.
+   Do not jog or change profiles during the scan.
+8. Wait until the whole rectangular sweep finishes. The Console then returns to the highest-scoring captured view, even below the reporting threshold.
+9. Inspect the final measured position, top 5 views, and saved images. Download the report when needed.
 
-After optional initial autofocus, each view uses a bounded move and measured settlement, then raw capture and matching at the retained initial focus height.
-With **Initial autofocus** off, the search sends no autofocus commands. The starting view records **Operator assumed** focus. Later views, centering corrections, and Resume keep the initial height and report **Initial height retained · focus not rechecked**, with `verified: false`.
-Keeping the height does not measure focus again or prove an absolute height. Inspect image sharpness if the chip surface height varies.
+The selected full XY matrix converts pixel spacing to encoder rotations, including camera rotation and cross-axis effects.
+Spacing accepts integers from 1 to 2000. It must not exceed half the smaller raw image dimension.
+The plan includes both rectangle boundaries. It divides each axis evenly, reducing spacing as needed to fit those boundaries.
+Encoder rounding can also make small spacing differences. Matching scores never change the grid or its spacing.
+Before starting, the Console checks the planned count against the limit of 10000 points.
+Increase spacing within its allowed range or reduce the window if the plan is too large.
+This is a planning limit, not a storage guarantee. Each search retains at most 2 GiB of images and a 16 MiB report. A storage limit ends the search as incomplete and preserves its last valid report.
+Scan spacing controls the distance between captures. It does not control motor velocity.
+Movement uses existing absolute stage targets and native speed, limits, and faults.
+
+The first positioning move and final best-view return use direct absolute targets through the existing stage handler.
+Each moves Bottom (Y) before Top (X), without splitting travel into scan-spacing steps.
+Native command completion and cooldown still apply to each axis.
+After the full request, the Console checks final arrival and settlement once.
+Regular travel between grid captures remains split when needed to respect the calibrated scan-spacing bound.
+
+Before starting, **Preview grid** shows the planned capture count, rows, and columns without moving equipment.
+Progress shows completed and remaining grid positions and the total planned count.
+The Console saves the grid, spacing, completed views, scores, and next target for continuation.
 The Console moves Bottom (Y) before Top (X). It does not move Insert or change the objective.
-Settlement checks use fresh encoder reports; releasing a movement command does not mean the heavy stage stopped immediately.
-**Scan step (raw px)** accepts an integer from 1 to 2000, no larger than half the smaller raw image dimension. The selected XY calibration converts this pixel spacing through its full matrix into fixed encoder-rotation targets, including camera rotation and cross-axis effects.
-This sets movement distance, not velocity. The native move must complete successfully, with fresh, healthy encoder readings that show settlement, before capture. The configured motion speed is unchanged.
-If a post-move X/Y position differs from the target beyond tolerance, the search records a warning and continues using the measured position. Capture still requires measured settlement.
-Usable, overlapping views can retain an approximate route connection despite that warning. The route uses actual measured positions; it does not assume the requested target was reached.
-When current readings agree with the accepted image but differ from an old route position, the Console retains the measured anchor.
-If route evidence needs repair, it takes at most 1 fresh image at that position and checks overlap. This check sends no movement or autofocus command.
-Outside edge return, an unusable or non-overlapping anchor-check image pauses the search. Actual movement away from the accepted run position still blocks recovery.
-Transient missing or outdated readings, unfinished settlement, unavailable encoder feedback, or status-read failures trigger read-only readiness checks for up to 10 s.
-Checks run at 0.1 s intervals. The same deadline includes capture settlement. Sensor recovery repeats reads, not movement or autofocus commands.
-Before the next axis move or image capture, all axes must report positioning readiness after the stage cooldown. This wait uses the same deadline.
-The status and log show remaining cooldown and positioning readiness. An out-of-bounds error identifies the axis, target, and calibrated range.
-During an accepted stage move, temporary feedback gaps also trigger read-only recovery for up to 10 s. The Console continues waiting for the original command.
-Recovery checks that command's result before another move can start. Missing feedback does not consume a movement retry or authorize a duplicate command.
-The status area shows the affected axis and remaining time. The report retains the first and latest rejected readings, their ages, and the command identity.
-If feedback does not recover, the search stops with `stage_feedback_timeout`. Encoder hardware or reference faults and Stop remain immediate blockers.
-The activity area shows the check count, remaining time, and cause. If readings recover, the search continues. Otherwise it stops with an error.
-Stop, cancellation, device locks, unknown command outcomes, and changes to control, identities, profiles, limits, or Insert remain blocking.
-For a confirmed position miss, automatic search retries the same failed axis target up to 10 times after the initial attempt. This permits 11 attempts per axis target. Completed axes are not repeated.
-An explicit cooldown refusal or a successfully cleared axis fault can use the same retry budget. Other refusals and unknown command outcomes are not retried.
-Before another attempt, the Console waits for fresh, healthy, stationary readings and cooldown completion, then checks the saved target and search context again.
-Retries preserve absolute rotation targets, calibrated step bounds, and the original search time budget. They do not run autofocus or create extra scored views.
-The activity message and log show the axis, attempt count, and cause. Successful recovery continues the survey. Exhausted retries stop the search and retain the original movement error.
+Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures and compares a raw image.
+There is no intermediate edge-detection capture or automatic focus correction. Later views and Resume retain the initial focus height with `height_retained` evidence.
+Retaining height does not verify focus. Inspect sharpness if the sample surface height varies.
 
-Automatic search records recoverable stage faults and clears them through the existing stage service's `clear_fault` command.
-Supported fault codes are `direction`, `stall`, `tracking`, `timeout`, and `encoder`. An `encoder` fault requires current trusted feedback before clearing.
+Every processed view records its requested target, measured X/Y/Insert, image, score or unavailable score, and matching result.
+An image without a geometric match remains a processed view. It does not cause edge turnback or block the remaining sweep.
+The acceptance threshold is reporting information only. It cannot stop scanning or block return to the highest-scoring view.
+The score describes matching quality, not the probability of target identity. Undefined or invalid geometric transforms do not receive a fabricated score.
+If no view has a valid score, the scan finishes without a best-view return. Review the captured images and reference settings.
 
-Before clearing, the Console requires stopped axes, fresh trusted encoder readings, and unchanged search context, calibration, and travel limits.
-It checks the exact clear-command receipt and the single expected Stop revision change. Any additional Stop still cancels the search.
-After clearing, all axes must report healthy, stationary readings and positioning readiness before the search continues or retries the same absolute target.
+The return target is the winning image's measured capture position, not an estimated feature center. No final rematch or automatic centering is required.
+The report saves that image's full footprint in stage rotations as the future 20x search window. It does not use the original whole rectangle for that later search.
+Automatic 20x and 50x refinement are not implemented. A completed rectangular sweep does not prove that the rectangle covered the whole physical chip.
+Position discrepancies remain warnings with measured coordinates; the report must not claim exact arrival when the measurements disagree.
 
-Encoder disconnection, magnet faults, untrusted positions, or changed stage references prevent recovery. Failed or unconfirmed clearing stops the search with an error.
-This recovery applies only to automatic Sample Search. Firmware fault detection, Motion controls, and manual calibration behavior remain unchanged.
+**Pause** finishes the current bounded action and retains progress. **Resume** checks the saved setup and continues from the saved next target without autofocus.
+The time limit pauses the scan. Resume grants another time interval while retaining the saved grid, spacing, completed views, scores, and total elapsed time.
+**Stop search** cancels further work and requests stage and microscope stops. Read each device's result separately. A heavy stage can continue while decelerating.
+**Clear search** removes the inactive run from the panel and cancels its continuation. Settings, profiles, saved images, and reports remain.
+After a Console restart, no run resumes automatically. Existing fixed-spacing searches resume with their saved grid and spacing.
+Older dynamic-search and adaptive-spacing reports remain readable and downloadable, but cannot resume. Start a new search to use fixed spacing.
+The API uses `fixed_window_v1` with `step_px`. It rejects the removed `scan_pace` setting.
+The Console retains the latest 32 search reports. Export evidence before older reports are removed.
 
-Views extend from the starting view within native X/Y limits. Small steps do not guarantee that the next view is inside an unknown opening.
-The search explores toward the left, right, top, and bottom of the opening in raw-image directions, even when matching candidates are found.
-The opening can be circular or oval. These directions do not define straight walls, and edge evidence in all 4 directions does not prove complete coverage.
-The view budget includes transit, centering, and Resume verification images. The initial survey and optional autofocus count as 1 processed view. Saved searches with older overlap-based spacing retain their original plans; new searches use pixel steps.
-Repeated rim evidence can limit exploration. A broad dark region connected to the image border can trigger an inferred edge detection.
-A blurred border can qualify when a wider band retains a strong, localized brightness change. Detection tries a bounded sequence of wider bands; gradual lighting changes alone do not qualify.
-Saved view data include `edge_diagnostics` with tested contrast scales and rejection reasons. These details explain edge detection separately from image usability.
-The edge direction limits travel toward the dark side. A usable side-edge view can still support movement along the edge or away from it.
-When turnback is required and a recorded interior route exists, the Console abandons the current target and returns along that route in calibrated, bounded steps.
-Each return step waits for measured settlement and captures another image. It does not run autofocus.
-An edge view can be unusable for matching without causing an immediate pause. Blur, glare, or a blank image alone does not establish an edge.
-A usable starting view can contain a partial edge; a visible side edge alone does not require turnback.
+### Read motion warnings and fault statistics
 
-At a reached return anchor, the Console takes 1 additional fresh image if the received view is unusable.
-If that view remains unusable, it can continue along recorded route links to earlier usable anchors away from the edge.
-An unusable intermediate image or a missing edge detection does not alone end this return.
-These images do not establish a usable route anchor or a searched area.
-Other pending views resume only after a fresh, usable measured image supports the return anchor.
-A usable return view can retain a partial side edge.
+Transient missing or outdated readings, unsettled motion, cooldown, and status-read failures trigger read-only checks for up to 10 s.
+The same deadline includes capture settlement. An accepted movement keeps its original command receipt; missing feedback never authorizes a duplicate unknown command.
+For a confirmed position miss or explicit cooldown refusal, the existing handler can retry the same absolute axis target up to 10 times after the initial attempt, for 11 attempts total. Completed axes are not repeated.
+Recoverable faults use the existing stage service `clear_fault` handler after fresh trusted feedback and stopped axes are established.
+Recovery checks the exact command receipt and its expected Stop revision change. Any additional Stop remains blocking.
+After recovery, all axes must report healthy stationary readings and positioning readiness before work continues.
+Unknown outcomes, untrusted encoder feedback, failed clearing, changed identities or references, changed profiles or limits, active Insert movement, loss of control, and Stop still interrupt the scan.
+This recovery changes neither firmware fault detection nor manual Motion behavior.
 
-The return does not retry failed anchors as destinations. It can cross them as intermediate waypoints on a recorded route without loops.
-Each failed anchor remains unavailable for normal routing until a fresh usable observation restores it.
-The search pauses if no recorded return route remains, return motion makes no measured progress, or bounded recovery finds no usable anchor.
-If no fresh image arrives, existing capture and sensor-read timeouts still apply.
-Native limits, faults, control checks, and budgets still apply. Return travel can end as incomplete when the time or view budget expires.
-Detected edges remain inferred coverage gaps. They do not prove a physical window boundary or target absence.
-Destinations without a supported approach are deferred while other ready views continue. New supporting route evidence can make a deferred destination eligible for another attempt.
-Repeated captures at the same known position do not reopen deferred destinations. Each evidence revision permits a bounded retry, still subject to view and time budgets.
-
-Matching during exploration records candidates without centering them or pausing for multiple accepted matches. Repeated observations of the same target area are grouped. The best observation represents each area in **Top 5 candidate areas**; below-threshold candidates remain visible.
-Each card separates the measured **Captured X / Y (rot)** from the calculated **Estimated target X / Y (rot)**. The score describes image matching, not a probability. **Open saved image** opens the original evidence without moving equipment.
-Automatic return requires a finished survey: all 4 edge directions have inferred evidence, and no reachable unsearched area or unresolved interior gap remains. Edge-excluded areas remain inferred boundaries, not proof of complete physical chip coverage.
-After that survey, the Console selects the highest-scoring eligible area that meets the saved threshold. It returns along recorded routes and makes bounded positioning steps to the fixed target. A fresh image checks the selected location; the Console does not chase a changed match or silently choose another candidate when that check fails.
-**Best candidate positioned and checked**, **Best candidate return · unconfirmed**, and **Best candidate not positioned** report different outcomes. An unconfirmed return can mean an arrival discrepancy or a failed image check. Read the last measured coordinates; neither target identity nor arrival is assumed. If no eligible candidate meets the threshold, no candidate-return move starts.
-An incomplete survey retains its ranking but does not select a final destination. Time, view, route, or limit constraints can prevent automatic return. Increase an appropriate budget or inspect unresolved areas before a new search.
-Expand **Captured views and scores** for each processed capture's measured X/Y/Insert coordinates, purpose, and matching result. A missing score means no geometric candidate was available; it is not a score of 0. Older reports without this evidence do not acquire a new ranking.
-The result does not start 20x or 50x refinement.
-
-**Pause** finishes the current bounded action and saves progress. **Resume** checks the saved identities, references, position, and a fresh chip image before continuing.
-If the initial focus reference was not established, Resume is unavailable. Start a new search. **Last requested step** shows requested pixel displacement and encoder targets, not proof of arrival.
-To continue existing work, use **Resume**. A validated **Start search** cancels older paused or interrupted continuations; their reports and images remain subject to the 32-search retention limit.
-To start again with an empty panel, select **Clear search**, then **Start search**. Stop an active search first.
-Clear removes the current map, results, and messages from the panel. It retains settings, selected profiles, reference images, and saved reports.
-Clearing a paused or interrupted search cancels its continuation. Clear sends no equipment commands and does not clear device faults.
-The new search begins from the current stage position. It does not return to the previous starting position.
-**Stop search** is always available. It cancels further work and requests stage and microscope stops; read each stop result separately.
-The stage can continue while it decelerates. Closing the browser or changing tabs is not Stop.
-After a Console restart, saved active work becomes interrupted. Nothing resumes automatically.
-If a command outcome is unknown or the setup changed, inspect the equipment and start a new search instead of repeating the old move.
-
-The map shows measured image footprints and thumbnails. Green marks usable image evidence; yellow means **Usable · window uncertain**; red means **Image unusable**; gray marks a usable image with a suspected rim; blue marks a candidate.
-Gray diamond markers and thick dashed outlines show **Dark edge detected**, including edge observations between grid views. The latest-image note reports edge evidence and image usability separately.
-The activity area shows edge detection, turnback, movement along the observed route, and fresh anchor checks. The saved log retains edge and anchor-recovery events.
-Usable means the image can be used for matching under its recorded focus evidence. It does not prove that the view lies inside the opening. Read **Image focus** beside the latest image to distinguish verified autofocus, an operator assumption, retained height without a new focus check, and unverified focus.
-These are inferred classifications, not a stitched image or proof of complete coverage.
-The latest search image is a saved raw image. The live stream remains below the search card.
-View and time limits, travel limits, uncertain boundaries, or unusable images can end the search with unvisited areas.
-**Search incomplete** does not mean the target is absent. The report retains observations, candidates, gaps, settings, and pinned profile revisions.
-The progress row separates **Searched fields**, **Ready**, **Deferred**, and **Edge-limited fields**. Searched fields counts usable grid views compared with the reference, including comparisons that found no match.
-Edge-limited fields is an inferred subset of Deferred, not an additional count. Processed views also include travel and verification captures. Missing counts in older reports remain unavailable.
-**Window edge evidence** shows each direction as observed, not yet observed, or unavailable. These directions follow the raw camera image, not the stage diagram.
-The remaining directions stay visible when a budget expires or no supported route remains. Finding a candidate does not end exploration. Observing all 4 edges does not alone finish the survey.
-When deferred areas remain but no supported approach is available, the result explains this instead of reporting completed coverage. A budget limit or an exhausted queue has its own reason.
-Use **Saved searches** to download previous reports or resume an eligible paused or interrupted search.
-The bottom **Warnings and errors** log retains timestamps, severity, type, and messages for the displayed search.
-Each readiness wait records its start and recovery or timeout. Individual status polls do not add log entries.
-Position warnings also show each axis's target, measured position, difference, and tolerance in rotations. Difference means measured position minus target.
-The log remains in the saved report after reload. It retains the latest 1000 entries and shows the number of omitted entries. Older reports without a log show their final reason and message.
-
-**Stage fault statistics** shows recorded faults across automatic searches, with counts by axis and fault code, plus recovery outcomes.
-The Console saves these statistics across reloads and restarts. Each recovery remains in its search log.
-**Reset fault statistics** resets only these counters. It does not clear device faults, erase saved search logs, or reset an active movement's retry budget.
-
-## Preview coordinates without motion
-
-In **Sample Search**, select a ready XY profile for the captured objective before capture.
-For conversion between objectives, also select a ready lens-offset profile.
-Each capture records the selected profile IDs and revisions. If a selection or saved revision changes, capture again before calculating.
-
-1. Capture a raw frame at the required objective.
-2. Click the feature on that captured frame, or enter its raw pixel coordinates.
-3. Under **Coordinate preview**, choose **Destination objective** if a different objective is required.
-4. Click **Calculate adjustment**.
-
-The result shows the capture ID, frame identity, captured position, calculated centering adjustment, target position, and image spans.
-Positions and adjustments use encoder rotations. Image spans are the axis-aligned extents of the mapped raw image.
-With a compatible offset profile, the result can also show the equivalent 5x position and the selected destination position.
-Review warnings beside the result. Targets are predictions in the captured stage reference, without travel-limit or clearance checks.
-A calculation does not verify physical arrival.
-The calculation requires no device lease and sends no movement, objective, focus, or capture command.
-Changing the feature, frame, destination, selected profile, or profile revision clears the displayed result.
-Coordinate preview remains separate from **Test matching** and calibration point editing.
+The bottom **Warnings and errors** log retains timestamps, severity, causes, retry counts, and measured position differences.
+**Stage fault statistics** persists counts by axis, code, and recovery outcome across searches and restarts.
+**Reset fault statistics** clears only those counters. It does not clear device faults, erase saved logs, or reset an active retry budget.
 
 ## Save reference images
 
@@ -282,7 +240,7 @@ Reprojection error is the RMS distance between matched test points and transform
 `no_match` means no candidate passes the geometry checks. It does not prove that the target is absent.
 Blur, glare, changed illumination, occlusion, and repeated patterns can prevent a useful result.
 Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
-**Test matching** compares images without moving equipment. The separate **Automatic 5× search** controls provide the bounded human-operated scan and image-based rim estimates.
+**Test matching** compares images without moving equipment. The separate **Automatic 5× search** controls provide the human-started fixed-window scan.
 Agent search commands remain planned for a later phase.
 
 The JSON report records the exact reference revision, selected objective, algorithm identifier, input identities, and available capture evidence.
@@ -313,11 +271,10 @@ This is a matching-quality measure, not a probability that the physical target i
 The current score version is `geometric-quality-v1`. Older reports without these fields show unavailable confidence, not a reconstructed score.
 Geometry checks still reject undefined or degenerate transforms. Lowering the threshold cannot make those transforms usable.
 
-**Automatic 5× search** has a separate acceptance threshold. Copy your tested value into that field before starting a search.
-The browser stores separate preferences for Test matching and automatic search. Each search saves its threshold for target matching, including centering, verification, and target matching after Resume. Separate scene-continuity checks retain their fixed rules.
-During exploration, below-threshold and multiple accepted candidates remain visible while the search continues. Candidate ranking compares distinct target areas after exploration.
-If the selected candidate cannot be confirmed during final positioning, the result reports unconfirmed or unpositioned evidence instead of claiming success. This does not erase the survey or its ranking.
-Changing a threshold does not change saved reports or an existing search. Start a new search to use a different threshold.
+**Automatic 5× search** has a separate reporting threshold. Copy your tested value into that field before starting.
+The browser stores separate preferences for Test matching and automatic search. Each search pins its threshold with the reference and window profile.
+Below-threshold scores remain in the ranking. The threshold does not block the fixed-window sweep or return to the best-scoring captured view.
+Changing the field does not alter saved reports or an active search. Start a new search to use a different threshold.
 
 ## Measure XY calibration manually
 
@@ -415,8 +372,9 @@ You can delete incorrect pairs and add new trials. Save changes or save a copy a
 
 ## Select, import, and retain profiles
 
-In the **Sample Search** tab, select an XY profile separately for 5x, 20x, and 50x.
+In **XY Calibration** or **Lens Offsets**, select an XY profile separately for 5x, 20x, and 50x.
 Select the lens-offset profile independently. Each XY selector accepts only a ready profile for its objective.
+The **Sample Search** operation tab also has a **5x** XY selector for automatic search.
 Selection does not load or overwrite editing drafts. Clear a selection when that profile is not required.
 Compatibility uses the last capture for each objective and checks raw image geometry and the turret profile.
 Saved-profile comparison ignores differences in `insert_rotations`, `camera_session`, `microscope_instance`, `stage_instance`, and `stage_reference_revision` against current state or raw observations.

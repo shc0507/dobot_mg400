@@ -95,6 +95,7 @@ test("server DEMO uses only the real local stage lease while live calibration st
 test("clearing Sample Search errors is local, preserves unavailable status and permits retry after a fresh read", async () => {
   let fail = true;
   const p = setup(state(), path => { if (path === "capture" || fail) throw new Error("Camera unavailable"); return state(); });
+  p.role("tab-xy").click();
   await p.ui.show();
   const calls = p.calls.length;
   await p.role("dismiss").click();
@@ -123,7 +124,7 @@ test("Sample Search dismisses only unchanged failed operation details and retain
 });
 test("a new Sample Search attempt reports the same failed operation again", async () => {
   const failed = state({ operation: { status: "failed", message: "Capture failed" } });
-  const p = setup(failed); p.role("dismiss-operation").click();
+  const p = setup(failed); p.role("tab-xy").click(); p.role("dismiss-operation").click();
   await p.role("capture").click(); assert.match(p.role("status-text").textContent, /Capture failed/);
   assert.equal(p.calls.length, 1);
 });
@@ -368,6 +369,32 @@ test("jog controls are only shown in calibration tabs",()=>{
   const p=setup();assert.equal(p.role("jog-panel").hidden,true);p.role("tab-xy").click();assert.equal(p.role("jog-panel").hidden,false);p.role("tab-offset").click();assert.equal(p.role("jog-panel").hidden,false);p.role("tab-acquisition").click();assert.equal(p.role("jog-panel").hidden,true);
 });
 
+test("operation tab removes acquisition panels and coordinate preview while calibration retains its tools",async()=>{
+  const live=liveFixture(),windowModule={create:()=>({mount(){},update(){},show(){},hide(){}})};
+  const p=setup(state(),undefined,{environment:{...live.environment,SampleSearchWindow:windowModule}});
+  const visibleText=node=>node.hidden?"":node.ownText+node.children.map(visibleText).join("");
+  assert.equal(p.role("equipment").hidden,true);
+  assert.doesNotMatch(visibleText(p.root),/Raw frame evidence|Coordinate preview|Live microscope|Microscope controls/);
+  assert.equal(p.role("coordinate-preview"),undefined);assert.equal(p.role("calculate-adjustment"),undefined);
+  for(const tab of ["xy","offset"]){p.role("tab-"+tab).click();assert.equal(p.role("equipment").hidden,false);assert.match(visibleText(p.root),/Live microscope/);assert.match(visibleText(p.root),/Raw frame evidence/);assert.match(visibleText(p.root),/Microscope controls/);assert.equal(p.role("capture").hidden,false);}
+  p.role("tab-window").click();assert.match(visibleText(p.root),/Live microscope/);assert.match(visibleText(p.root),/Microscope controls/);assert.equal(p.role("raw-panel").hidden,true);assert.equal(p.role("capture").hidden,true);
+  p.role("tab-acquisition").click();assert.doesNotMatch(visibleText(p.root),/Raw frame evidence|Coordinate preview|Live microscope|Microscope controls/);
+  assert.equal(p.role("stop").disabled,false);assert.equal(p.calls.length,0);assert.equal(live.stops(),1);
+});
+
+test("search window reuses continuous video and XY jog without click capture or automatic movement",async()=>{
+  const live=liveFixture(),starts=[],visibility=[];let active=null,change,windowShown=0,windowHidden=0;
+  const windowModule={create:()=>({mount(){},update(){},show(){windowShown++;},hide(){windowHidden++;}})};
+  const helper={create:options=>{change=options.onChange;return {get active(){return active;},ready:()=>true,limits:()=>({min:.001,max:.5}),setVisible:value=>visibility.push(value),stop(){active=null;change(null);},update(){},start(axis,direction,speed){starts.push({axis,direction,speed});active={axis,direction};change(active);}};}};
+  const p=setup(state(),undefined,{environment:{...live.environment,SampleSearchWindow:windowModule,SampleSearchJog:helper}});await p.ui.show();p.role("tab-window").click();
+  assert.equal(p.role("window").hidden,false);assert.equal(p.role("jog-panel").hidden,false);assert.equal(windowShown,1);assert.equal(visibility.at(-1),true);
+  p.role("jog-speed-x").type("0.02");p.role("jog-left").listeners.pointerdown({button:0});assert.deepEqual(starts,[{axis:"x",direction:"cw",speed:"0.02"}]);p.role("jog-left").listeners.pointerup();
+  await p.ui._test.liveClick({clientX:250,clientY:250,target:{}});assert.equal(p.calls.filter(c=>c[0]==="capture").length,0);
+  p.role("tab-xy").click();p.role("tab-window").click();assert.equal(live.created(),1);assert.equal(live.stops(),0);assert.equal(p.role("jog-speed-x").value,"0.02");
+  p.lang("zh");assert.match(p.role("tab-window").textContent,/搜索窗口/);assert.equal(live.created(),1);
+  p.ui.hide();assert.equal(live.stops(),1);assert(windowHidden>0);assert.equal(visibility.at(-1),false);
+});
+
 test("XY jog needs only the stage lease while calibration captures still need both leases",()=>{
   let stageOwned=true, started=0;
   const helper={create:()=>({active:null,ready:()=>stageOwned,limits:()=>({min:.001,max:.6}),setVisible(){},stop(){},update(){},start(){started++;}})};
@@ -430,61 +457,6 @@ test("undefined affine mappings remain saveable drafts and cannot be selected", 
   const p=setup(state({calibration:{xy:draft,offset:calibration("offset")}}));p.role("tab-xy").click();
   assert.match(p.role("fit").textContent,/Calibration needs correction/);assert.match(p.role("result-details").textContent,/unstable_mapping/);assert.equal(p.role("save").disabled,false);
   p.role("tab-acquisition").click();assert.equal(p.role("select-5x").children.find(node=>node.value==="incomplete").disabled,true);
-});
-
-const coordinatePreview = (overrides = {}) => ({ observation_id: "frame1", objective: "5x", pixel: [600, 300],
-  delta_rotations: {x: -.1, y: .2}, target_rotations: {x: 3.9, y: 8.2, insert: 42},
-  image_footprint_rotations: {x_span: 1.2, y_span: 1.6}, warnings: [], ...overrides });
-
-test("coordinate preview uses captured pixels without device control and sends no motion", async () => {
-  const result = state({has_control:false, coordinate_preview:coordinatePreview({warnings:["Autofocus is unverified."]})});
-  const p = setup(state({has_control:false}), () => result);
-  assert.equal(p.role("calculate-adjustment").disabled, true);
-  p.role("pixel-x").type("600"); p.role("pixel-y").type("300");
-  assert.equal(p.role("calculate-adjustment").disabled, false);
-  await p.role("calculate-adjustment").click();
-  assert.deepEqual(p.calls.map(call=>call.slice(0,2)), [["coordinates/preview",{observation_id:"frame1",point:[600,300]}]]);
-  assert.equal(p.role("coordinate-details").hidden, false);
-  assert.match(p.role("coordinate-details").textContent, /Capture IDframe1.*Captured.*4\.0000 \/ 8\.0000 \/ 42\.0000.*adjustment.*-0\.1000 \/ 0\.2000.*1\.2000 \/ 1\.6000/);
-  assert.match(p.role("coordinate-preview").textContent, /rotations/);
-  assert.match(p.role("coordinate-warnings").textContent, /Autofocus is unverified/);
-  assert.equal(p.role("move"), undefined);
-  p.role("tab-xy").click(); assert.equal(p.role("coordinate-preview").hidden, true);
-  p.role("tab-offset").click(); assert.equal(p.role("coordinate-preview").hidden, true);
-});
-
-test("destination preview is explicit and labels its common and destination coordinates", async () => {
-  const p = setup(state(), () => state({coordinate_preview:coordinatePreview({destination:"20x",common_5x_rotations:{x:3.9,y:8.2},destination_target_rotations:{x:4.1,y:8.5}})}));
-  p.role("pixel-x").type("600"); p.role("pixel-y").type("300"); p.role("coordinate-destination").change("20x");
-  assert.equal(p.calls.length, 0); await p.role("calculate-adjustment").click();
-  assert.deepEqual(p.calls[0].slice(0,2), ["coordinates/preview",{observation_id:"frame1",point:[600,300],destination:"20x"}]);
-  assert.match(p.role("coordinate-details").textContent, /Equivalent 5x.*3\.9000 \/ 8\.2000.*20x position.*4\.1000 \/ 8\.5000/);
-  p.lang("zh"); assert.equal(p.role("calculate-adjustment").textContent,"计算调整量"); assert.equal(p.role("coordinate-details").hidden,false);
-});
-
-test("coordinate results cannot survive changed points, captures, selections, revisions or server invalidation", async () => {
-  for (const mutate of [
-    p => { p.role("pixel-x").type("601"); p.role("pixel-x").type("600"); },
-    p => p.role("coordinate-destination").change("50x"),
-    (p, next) => { next.observation = observation("new-frame"); p.ui._test.apply(next); },
-    (p, next) => { next.calibration.xy.selected_ids["5x"] = "another"; p.ui._test.apply(next); },
-    (p, next) => { next.calibration.xy.profiles[0].revision = "new-revision"; p.ui._test.apply(next); },
-    (p, next) => { next.coordinate_preview = null; p.ui._test.apply(next); },
-  ]) {
-    const value = state({coordinate_preview:coordinatePreview()}); value.calibration.xy.selected_ids["5x"] = "xy1";
-    const p = setup(value); p.role("pixel-x").type("600"); p.role("pixel-y").type("300"); await p.role("calculate-adjustment").click();
-    assert.equal(p.role("coordinate-details").hidden,false); mutate(p, structuredClone(value));
-    assert.equal(p.role("coordinate-details").hidden,true); assert.match(p.role("coordinate-message").textContent,/input changed/);
-    assert.equal(p.calls.length,1);
-  }
-});
-
-test("late coordinate response cannot restore a result after the point changes", async () => {
-  let done; const wait = new Promise(resolve => {done = resolve;});
-  const p = setup(state(), () => wait); p.role("pixel-x").type("600"); p.role("pixel-y").type("300");
-  const action = p.role("calculate-adjustment").click(); p.role("pixel-x").type("601");
-  done(state({coordinate_preview:coordinatePreview()})); await action;
-  assert.equal(p.role("coordinate-details").hidden,true);
 });
 
 test("capture reports waiting, settling and raw capture phases while Stop stays available", () => {

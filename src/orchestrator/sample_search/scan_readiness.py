@@ -114,6 +114,7 @@ class ScanReadiness:
         self.started = self.stable_since = None
         self.hold = False
         self.attempts = 0
+        self.gap_revision = 0
         self.active = False
         self.previous = None
         self.details = None
@@ -137,9 +138,9 @@ class ScanReadiness:
             return self.faults.recover(stage, receipt=receipt, operation=operation)
 
     def stage_retry_guard(self, target):
-        """Recheck scan context and remaining pixel travel before an axis retry."""
+        """Recheck context, native bounds, and scoped travel before axis dispatch."""
         from .acquisition import stationary
-        from .scan_motion import next_leg
+        from .scan_motion import motion_step, next_leg
         from .wizard import validate_targets
 
         stage, _ = self.runtime.check(require_idle=True)
@@ -147,9 +148,15 @@ class ScanReadiness:
             return  # The transfer worker verifies its terminal receipt before clearing.
         current = stationary(stage)
         validate_targets(stage, [target])
+        direct = getattr(self.runtime, "direct_motion", None)
+        if direct is not None:
+            if target != direct["target"]:
+                raise ValueError("The direct positioning request changed during movement.")
+            self.runtime.positioning_leg(current, target, direct["purpose"])
+            return
         run = self.runtime.run
         matrix = run["pinned"]["xy"]["lenses"]["5x"]["fit"]["matrix_px_per_rotation"]
-        step = run["settings"].get("step_px", 200)
+        step = motion_step(run)
         leg = next_leg(
             current,
             target,
@@ -393,6 +400,7 @@ class ScanReadiness:
                     reports=reports,
                 )
             except ReadinessPending as pending:
+                self.gap_revision += 1
                 pending.details["read_errors"] = {
                     k: v for k, v in (("stage", stage_error), ("microscope", microscope_error)) if v
                 }

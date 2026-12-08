@@ -30,6 +30,7 @@ def scan_client(tmp_path, monkeypatch):
     }
     scan.history = lambda: [{"id": identifier}]
     scan.start = lambda page, data: calls.append(("start", page, data))
+    scan.plan = lambda page, data: calls.append(("plan", page, data)) or {"total": 6}
     scan.pause = lambda page, ident: calls.append(("pause", page, ident))
     scan.resume = lambda page, ident: calls.append(("resume", page, ident))
     scan.clear = lambda page, ident: calls.append(("clear", page, ident)) or scan.state(page)
@@ -46,7 +47,12 @@ def scan_client(tmp_path, monkeypatch):
 
 def test_scan_routes_reject_extra_fields_and_missing_client_before_start(scan_client):
     client, _, _, calls = scan_client
-    data = {"reference_id": "ref", "reference_revision": "rev"}
+    data = {
+        "reference_id": "ref",
+        "reference_revision": "rev",
+        "window_profile_id": "window",
+        "window_profile_revision": "window-rev",
+    }
     assert client.post(BASE + "/scan/start", json=data).status_code == 400
     response = client.post(
         BASE + "/scan/start", headers=HEADERS, json={**data, "bypass_limits": True}
@@ -82,6 +88,8 @@ def test_scan_start_passes_explicit_initial_autofocus_choice(scan_client, enable
     data = {
         "reference_id": "ref",
         "reference_revision": "rev",
+        "window_profile_id": "window",
+        "window_profile_revision": "window-rev",
         "initial_autofocus": enabled,
         "step_px": 200,
     }
@@ -96,16 +104,38 @@ def test_scan_start_accepts_confidence_field_from_browser(scan_client, threshold
     data = {
         "reference_id": "ref",
         "reference_revision": "rev",
+        "window_profile_id": "window",
+        "window_profile_revision": "window-rev",
         "confidence_threshold": threshold,
         "step_px": 200,
-        "max_tiles": 100,
         "max_seconds": 1800,
-        "centering_tolerance_px": 10,
         "initial_autofocus": False,
     }
     response = client.post(BASE + "/scan/start", headers=HEADERS, json=data)
     assert response.status_code == 202, response.get_json()
     assert calls == [("start", HEADERS["X-MG400-Client"], data)]
+
+
+def test_grid_preview_requires_profiles_and_never_starts_equipment(scan_client):
+    client, _, _, calls = scan_client
+    data = {
+        "window_profile_id": "window",
+        "window_profile_revision": "window-rev",
+        "step_px": 200,
+    }
+    response = client.post(BASE + "/scan/plan", headers=HEADERS, json=data)
+    assert response.status_code == 200 and response.get_json() == {"total": 6}
+    assert calls == [("plan", HEADERS["X-MG400-Client"], data)]
+    calls.clear()
+    for field in ("window_profile_id", "window_profile_revision"):
+        missing = {key: value for key, value in data.items() if key != field}
+        assert client.post(BASE + "/scan/plan", headers=HEADERS, json=missing).status_code == 400
+    for field in ("max_tiles", "centering_tolerance_px", "bypass_limits"):
+        assert (
+            client.post(BASE + "/scan/plan", headers=HEADERS, json={**data, field: 10}).status_code
+            == 400
+        )
+    assert calls == []
 
 
 def test_scan_clear_requires_client_and_exact_fields_without_dispatching_stop(scan_client):
@@ -158,6 +188,7 @@ def test_scan_decorates_survey_images_without_exposing_unchecked_paths(scan_clie
         value["run"].update(
             top_candidates=[{"artifact": "b" * 32 + ".png"}, {"artifact": "../../private"}],
             selection={"candidate": {"artifact": "b" * 32 + ".png"}},
+            winning_view={"artifact": "b" * 32 + ".png"},
             observations=[{"artifact": "b" * 32 + ".png"}],
         )
         return value
@@ -169,6 +200,7 @@ def test_scan_decorates_survey_images_without_exposing_unchecked_paths(scan_clie
     assert "/scan/artifact/" in top["image_url"]
     assert "thumbnail_url" not in run["top_candidates"][1]
     assert run["selection"]["candidate"]["thumbnail_url"] == top["thumbnail_url"]
+    assert run["winning_view"]["image_url"] == top["image_url"]
     assert run["observations"][0]["image_url"] == top["image_url"]
     assert not calls
 

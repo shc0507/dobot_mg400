@@ -136,7 +136,7 @@ class ScanFaultRecovery:
         self.manager._context(
             self.run,
             self.runtime.page,
-            moving=self.runtime.job["moving"],
+            moving=self.runtime.job["moving"] or self.runtime.job.get("settling", False),
             readings=(stage, microscope),
             readiness_only=True,
             allow_axis_faults=True,

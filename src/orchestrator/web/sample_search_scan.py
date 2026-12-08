@@ -13,12 +13,18 @@ LOCK = threading.Lock()
 START_FIELDS = {
     "reference_id",
     "reference_revision",
+    "window_profile_id",
+    "window_profile_revision",
     "step_px",
-    "max_tiles",
     "max_seconds",
-    "centering_tolerance_px",
     "initial_autofocus",
     "confidence_threshold",
+}
+REQUIRED_FIELDS = {
+    "reference_id",
+    "reference_revision",
+    "window_profile_id",
+    "window_profile_revision",
 }
 
 
@@ -63,6 +69,7 @@ def register(blueprint, get_manager, page):
         for item in [
             *run.get("top_candidates", []),
             (run.get("selection") or {}).get("candidate", {}),
+            run.get("winning_view") or {},
         ]:
             artifact = item.get("artifact", "")
             if re.fullmatch(r"[0-9a-f]{32}\.png", artifact):
@@ -106,11 +113,19 @@ def register(blueprint, get_manager, page):
 
     @blueprint.post("/scan/start", endpoint="scan_start")
     def start():
-        data = fields(START_FIELDS, {"reference_id", "reference_revision"})
+        data = fields(START_FIELDS, REQUIRED_FIELDS)
         client = page()
         scan = scanner()
         scan.start(client, data)
         return jsonify(decorate(scan.state(client))), 202
+
+    @blueprint.post("/scan/plan", endpoint="scan_plan")
+    def plan():
+        data = fields(
+            {"window_profile_id", "window_profile_revision", "step_px"},
+            {"window_profile_id", "window_profile_revision"},
+        )
+        return jsonify(scanner().plan(page(), data))
 
     @blueprint.post("/scan/pause", endpoint="scan_pause")
     def pause():

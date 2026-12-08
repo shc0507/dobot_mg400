@@ -6,7 +6,7 @@ import pytest
 from test_sample_search_manager import run
 from test_sample_search_manual_flow import manual as manual
 from test_sample_search_manual_flow import six_points
-from test_sample_search_phase1 import capture_at, preview
+from test_sample_search_phase1 import capture_at
 from test_sample_search_phase1 import phase1 as phase1
 from test_sample_search_scan import no_match, start, wait
 from test_sample_search_scan import scan as scan
@@ -34,22 +34,19 @@ def test_new_stage_capture_reuses_selected_profile_and_current_coordinate_origin
     phase1, field, value
 ):
     manager, adapter, profiles = phase1
-    old = capture_at(manager, adapter)
-    first = preview(manager, old)["coordinate_preview"]
+    capture_at(manager, adapter)
     before = copy.deepcopy(profiles)
     change_stage(adapter, field, value)
     adapter.position.update(x=2.5, y=3.5)
-    assert manager.state("page")["coordinate_preview"] is None
+    assert not manager.state("page")["calibration"]["xy"]["compatibility_by_objective"]["5x"][
+        "compatible"
+    ]
     fresh = capture_at(manager, adapter)
-    state = preview(manager, fresh)
-    result = state["coordinate_preview"]
+    state = manager.state("page")
     assert state["calibration"]["xy"]["compatibility_by_objective"]["5x"]["compatible"]
-    assert result["delta_rotations"] == first["delta_rotations"]
-    assert result["target_rotations"] == pytest.approx({"x": 2.7, "y": 3.4, "insert": 3})
+    assert fresh["position_rotations"] == pytest.approx({"x": 2.5, "y": 3.5, "insert": 3})
     assert fresh["bindings"][field] == value
     assert manager.stores["xy"].selected("5x") == before["5x"]
-    with pytest.raises(ValueError, match="Capture an image"):
-        preview(manager, old)
 
 
 @pytest.mark.parametrize(
@@ -62,8 +59,8 @@ def test_new_scan_reuses_saved_stage_conversion_but_pins_current_stage_context(s
     change_stage(adapter, field, value)
     matched = []
     manager.matcher = lambda *args, **kwargs: matched.append(True) or no_match()
-    outcome = wait(manager, start(scan, initial_autofocus=False, max_tiles=2))
-    assert outcome["status"] == "incomplete", outcome["message"]
+    outcome = wait(manager, start(scan, initial_autofocus=False))
+    assert outcome["status"] == "completed", outcome["message"]
     assert matched and adapter.moves and not adapter.stops
     saved = manager.records.load(outcome["id"])
     assert saved["pinned"]["xy"] == before
@@ -95,7 +92,7 @@ def test_reused_profile_does_not_allow_another_stage_change_inside_active_scan(
         return no_match()
 
     manager.matcher = match
-    outcome = wait(manager, start(scan, initial_autofocus=False, max_tiles=2))
+    outcome = wait(manager, start(scan, initial_autofocus=False))
     assert matched, outcome["message"]
     assert outcome["status"] == "failed" and "changed" in outcome["message"]
     assert not adapter.moves and adapter.stops == ["stage", "microscope"]
@@ -114,7 +111,7 @@ def test_saved_profile_reuse_does_not_resume_old_scan_after_stage_change(scan, f
         return observed
 
     adapter.capture = pause_capture
-    outcome = wait(manager, start(scan, initial_autofocus=False, max_tiles=3))
+    outcome = wait(manager, start(scan, initial_autofocus=False))
     assert outcome["status"] == "paused", outcome["message"]
     change_stage(adapter, field, value)
     with pytest.raises(ValueError, match="changed"):

@@ -2,21 +2,20 @@
 
 import copy
 import json
-import threading
 from pathlib import Path
-from unittest.mock import patch
 
-import numpy as np
 import pytest
 from PIL import Image
 from test_sample_search_manager import Adapter
-from test_sample_search_manual_flow import MATRIX, six_points
+from test_sample_search_manual_flow import six_points
+from test_sample_search_settlement import Clock
 
 from orchestrator.sample_search.manager import SampleSearchManager
 from orchestrator.sample_search.profiles import RegistrationProfileStore
 from orchestrator.sample_search.records import finish_record
 from orchestrator.sample_search.reference_sets import ReferenceSetStore
 from orchestrator.sample_search.scan import ScanManager, settings
+from orchestrator.sample_search.window_profiles import new_profile, set_corner
 
 
 class ScanAdapter(Adapter):
@@ -27,12 +26,17 @@ class ScanAdapter(Adapter):
         self.stage_last = {"id": "initial-stage", "action": "position", "result": "ok"}
         self.capture_error = None
         self.camera_session = "camera-a"
+        self.clock = Clock()
+        self.stage_seq = 0
 
     def stage(self):
         value = super().stage()
         value["last_command"] = copy.deepcopy(self.stage_last)
+        self.stage_seq += 1
+        value.update(seq=self.stage_seq, sampled_at=getattr(self, "read_clock", self.clock)())
         for axis in value["motors"]:
             axis["upper_limit_rotations"] = 100
+            axis.update(telemetry_age_ms=0, limit_telemetry_age_ms=0)
         return value
 
     def microscope(self):
@@ -74,17 +78,6 @@ class ScanAdapter(Adapter):
         return value
 
 
-def visible(path, observation, *, seed=False):
-    return {
-        "classification": "opening",
-        "evidence": "inferred",
-        "usable": True,
-        "focus_roi": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8},
-        "boundaries": [],
-        "quality": {},
-    }
-
-
 def no_match(*args, **kwargs):
     return {"status": "no_match", "candidates": [], "message": "No target in this view."}
 
@@ -106,9 +99,34 @@ def scan(tmp_path):
         objective="5x",
         image=(root / f"{adapter.serial:032x}.png").read_bytes(),
     )
+    window = new_profile()
+    for slot, delta in (("a", 0), ("b", 0.25)):
+        window = set_corner(
+            window,
+            slot,
+            {
+                "position_rotations": {
+                    **adapter.position,
+                    "x": adapter.position["x"] + delta,
+                    "y": adapter.position["y"] + delta,
+                },
+                "captured_at": "2026-12-07T12:00:00+00:00",
+                "bindings": {
+                    "stage_instance": "stage-a",
+                    "stage_reference_revision": 1,
+                    "stage_stop_epoch": 0,
+                    "microscope_instance": adapter.instance,
+                    "objective": "5x",
+                },
+            },
+        )
+    window = owner.window_profiles.save(window)
+    owner.window_profiles.select(window["id"])
     manager = ScanManager(
-        owner, tmp_path / "scans", references, matcher=no_match, visibility=visible
+        owner, tmp_path / "scans", references, matcher=no_match, clock=adapter.clock
     )
+    manager.readiness_sleep = adapter.clock.sleep
+    adapter.read_clock = lambda: manager.clock()
     owner.scan = manager
     adapter.moves.clear()
     adapter.commands.clear()
@@ -118,35 +136,37 @@ def scan(tmp_path):
 
 
 def start(scan, **extra):
-    manager, _, _, reference = scan
+    manager, owner, _, reference = scan
+    window = owner.window_profiles.selected()
+    pause_after = extra.pop("pause_after", None)
+    if pause_after:
+        matcher = manager.matcher
+        calls = []
+
+        def paused_match(*args, **kwargs):
+            value = matcher(*args, **kwargs)
+            calls.append(True)
+            if len(calls) == pause_after:
+                manager.pause("page", manager.current["id"])
+            return value
+
+        manager.matcher = paused_match
     manager.start(
         "page",
         {
             "reference_id": reference["id"],
             "reference_revision": reference["revision"],
-            "max_tiles": 1,
+            "window_profile_id": window["id"],
+            "window_profile_revision": window["revision"],
             **extra,
         },
     )
     return manager.active
 
 
-def start_legacy(scan, **extra):
-    """Construct an explicit pre-survey checkpoint for legacy continuation tests."""
-    manager = scan[0]
-    launch = manager._launch
-
-    def legacy_launch(page, run, *, resume):
-        run.pop("workflow", None)
-        return launch(page, run, resume=resume)
-
-    with patch.object(manager, "_launch", legacy_launch):
-        return start(scan, **extra)
-
-
 def wait(manager, job):
     if job:
-        job["thread"].join(5)
+        job["thread"].join(15)
         assert not job["thread"].is_alive(), manager.current
     return manager.state("page")["run"]
 
@@ -167,43 +187,6 @@ def candidate(anchor):
     }
 
 
-def test_scan_visits_budget_and_never_calls_negative_complete(scan):
-    manager, _, adapter, _ = scan
-    run = wait(manager, start(scan, max_tiles=3))
-    assert run["status"] == "incomplete", run
-    assert len(run["tiles"]) == 2
-    assert run["coverage"]["usable"] == 2
-    assert not run["coverage"]["coverage_complete"]
-    assert len(adapter.moves) == 2
-    assert run["views_used"] == 3
-    assert all(set(target) == {"x", "y"} for target in adapter.moves)
-    assert all(
-        command == "autofocus" and params["current_height"] for command, params in adapter.commands
-    )
-    assert adapter.position["insert"] == 3
-    assert not adapter.stops
-
-
-def test_legacy_scan_centers_then_verifies_fresh_target(scan):
-    manager, _, adapter, _ = scan
-    desired = {"x": adapter.position["x"] + 0.15, "y": adapter.position["y"] + 0.05}
-
-    def match(*args, **kwargs):
-        anchor = np.array([320, 240]) + MATRIX @ [
-            adapter.position[key] - desired[key] for key in ("x", "y")
-        ]
-        return candidate(anchor)
-
-    manager.matcher = match
-    run = wait(manager, start_legacy(scan, max_tiles=10))
-    assert run["status"] == "completed", run["message"]
-    assert run["result"]["error_px"] < 0.1
-    assert run["result"]["position_rotations"]["x"] == pytest.approx(desired["x"], abs=1 / 4096)
-    assert len(adapter.moves) == 1
-    assert len(adapter.commands) == 1
-    assert run["result"]["observation_id"] != run["tiles"][0]["observation_id"]
-
-
 def select_profile_from_previous_processes(owner):
     profile = owner.stores["xy"].selected("5x")
     profile["bindings"].update(
@@ -212,29 +195,6 @@ def select_profile_from_previous_processes(owner):
     saved = owner.stores["xy"].save(profile, as_new=True)
     owner.stores["xy"].select(saved["id"], "5x")
     return saved
-
-
-def test_legacy_saved_profile_from_previous_camera_and_service_can_scan_and_center(scan):
-    manager, owner, adapter, _ = scan
-    profile = select_profile_from_previous_processes(owner)
-    desired = {"x": adapter.position["x"] + 0.15, "y": adapter.position["y"] + 0.05}
-
-    def match(*args, **kwargs):
-        anchor = np.array([320, 240]) + MATRIX @ [
-            adapter.position[key] - desired[key] for key in ("x", "y")
-        ]
-        return candidate(anchor)
-
-    manager.matcher = match
-    run = wait(manager, start_legacy(scan, max_tiles=10))
-    assert run["status"] == "completed", run["message"]
-    assert len(adapter.moves) == 1
-    assert run["result"]["position_rotations"]["x"] == pytest.approx(desired["x"], abs=1 / 4096)
-    saved_run = manager.records.load(run["id"])
-    assert saved_run["pinned"]["xy"]["bindings"] == profile["bindings"]
-    assert saved_run["context"]["microscope"][:2] == [adapter.instance, adapter.camera_session]
-    assert run["latest_observation"]["bindings"]["microscope_instance"] == adapter.instance
-    assert run["latest_observation"]["bindings"]["camera_session"] == adapter.camera_session
 
 
 @pytest.mark.parametrize("change_during_run", [False, True])
@@ -261,9 +221,9 @@ def test_saved_insert_metadata_does_not_replace_active_search_insert_guard(scan,
         assert run["status"] == "failed" and "Insert changed" in run["message"]
         assert adapter.stops == ["stage", "microscope"]
     else:
-        assert run["status"] == "incomplete" and not adapter.stops
+        assert run["status"] == "completed" and not adapter.stops
         assert run["latest_observation"]["position_rotations"]["insert"] == 28
-    assert not adapter.moves and not adapter.commands
+    assert not adapter.commands
 
 
 @pytest.mark.parametrize("identity", ["instance", "camera_session"])
@@ -278,7 +238,7 @@ def test_old_profile_reuse_does_not_allow_identity_changes_during_scan(scan, ide
         return no_match()
 
     manager.matcher = restart
-    run = wait(manager, start(scan, max_tiles=2))
+    run = wait(manager, start(scan))
     assert matched, "The saved profile must be accepted before the live restart occurs."
     assert run["status"] == "failed"
     assert "changed" in run["message"]
@@ -308,46 +268,12 @@ def test_old_profile_reuse_does_not_resume_a_run_across_live_restart(scan, ident
         return value
 
     adapter.capture = pause_capture
-    run = wait(manager, start(scan, initial_autofocus=False, max_tiles=3))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "paused", run["message"]
     setattr(adapter, identity, "restarted-while-paused")
     with pytest.raises(ValueError, match="changed"):
         manager.resume("page", run["id"])
     assert not manager.busy and not adapter.moves and not adapter.commands
-
-
-def test_pause_waits_for_current_primitive_then_resume_checks_image(scan):
-    manager, _, adapter, _ = scan
-    entered, release = threading.Event(), threading.Event()
-    original = adapter.capture
-
-    def capture(*args, **kwargs):
-        result = original(*args, **kwargs)
-        entered.set()
-        release.wait(3)
-        return result
-
-    adapter.capture = capture
-    job = start(scan, initial_autofocus=False, max_tiles=3)
-    assert entered.wait(2)
-    manager.pause("page", job["run"]["id"])
-    release.set()
-    run = wait(manager, job)
-    assert run["status"] == "paused", run
-    assert not adapter.moves and not adapter.commands
-    assert run["can_resume"]
-    adapter.capture = original
-    calls = []
-
-    def match(*args, **kwargs):
-        calls.append(args)
-        return candidate([320, 240]) if len(calls) == 1 else no_match()
-
-    manager.matcher = match
-    manager.resume("page", run["id"])
-    run = wait(manager, manager.active)
-    assert run["status"] == "incomplete", run
-    assert calls[0][0].name != "reference.png", "Resume must compare the saved physical view."
 
 
 def test_cancel_during_motion_does_not_issue_next_command(scan):
@@ -359,7 +285,7 @@ def test_cancel_during_motion_does_not_issue_next_command(scan):
         original(page, target, check)
 
     adapter.move = move
-    run = wait(manager, start(scan, max_tiles=3))
+    run = wait(manager, start(scan))
     assert run["status"] == "cancelled", run["message"]
     assert not adapter.moves
     assert len(run["tiles"]) == 1
@@ -386,7 +312,7 @@ def test_changes_block_next_motion(scan, change):
         return no_match()
 
     manager.matcher = match
-    run = wait(manager, start(scan, max_tiles=3))
+    run = wait(manager, start(scan))
     assert run["status"] == "failed"
     assert not adapter.moves
 
@@ -398,7 +324,7 @@ def test_unknown_move_result_is_not_resumable(scan):
         raise ValueError("Unknown command outcome")
 
     adapter.move = move
-    run = wait(manager, start(scan, max_tiles=2))
+    run = wait(manager, start(scan))
     assert run["status"] == "failed" and not run["can_resume"]
     saved = manager.records.load(run["id"])
     assert saved["pending"]["kind"] == "moving"
@@ -416,7 +342,7 @@ def test_checkpoint_failure_prevents_motion(scan, monkeypatch):
         return save(run)
 
     monkeypatch.setattr(manager.records, "save", fail)
-    run = wait(manager, start(scan, max_tiles=2))
+    run = wait(manager, start(scan))
     assert run["status"] == "failed"
     assert not adapter.moves
 
@@ -428,34 +354,19 @@ def test_restart_marks_running_checkpoint_interrupted_without_commands(scan):
     saved.update(status="running", pending={"kind": "moving", "target_rotations": {"x": 2, "y": 3}})
     manager.records.save(saved)
     commands = len(adapter.commands)
-    restored = ScanManager(
-        owner, manager.records.root, manager.references, matcher=no_match, visibility=visible
-    )
+    restored = ScanManager(owner, manager.records.root, manager.references, matcher=no_match)
     value = restored.state("page")["run"]
     assert value["status"] == "interrupted" and not value["can_resume"]
     assert not restored.busy and len(adapter.commands) == commands
     restored.close()
 
 
-def test_legacy_ambiguous_candidates_pause_before_centering(scan):
-    manager, _, adapter, _ = scan
-    result = candidate([320, 240])
-    result["status"] = "ambiguous"
-    result["candidates"].append(copy.deepcopy(result["candidates"][0]))
-    manager.matcher = lambda *args, **kwargs: copy.deepcopy(result)
-    run = wait(manager, start_legacy(scan))
-    assert run["status"] == "paused" and run["reason"] == "ambiguous_match"
-    assert not adapter.moves
-
-
 @pytest.mark.parametrize(
     "values",
     [
         {"step_px": float("nan")},
-        {"max_tiles": True},
-        {"max_tiles": 501},
         {"max_seconds": 0},
-        {"centering_tolerance_px": 101},
+        {"max_seconds": float("inf")},
     ],
 )
 def test_settings_reject_undefined_or_unbounded_inputs(values):
@@ -473,3 +384,14 @@ def test_scan_artifacts_are_local_and_immutable_inputs(scan):
         with pytest.raises(ValueError):
             manager.artifact(run["id"], name)
     assert Path(manager.artifact(run["id"], run["latest_observation"]["artifact"])).is_file()
+
+
+def scored(anchor=(320, 240), score=75, *, ambiguous=False):
+    result = candidate(anchor)
+    result["candidates"][0].update(confidence_score=score, accepted=score >= 60)
+    result.update(
+        confidence_version="test-score",
+        confidence_threshold=60,
+        status="ambiguous" if ambiguous else "matched" if score >= 60 else "low_confidence",
+    )
+    return result

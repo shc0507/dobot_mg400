@@ -288,11 +288,6 @@
   Object.assign(i18n.en, { references: "Reference images", matching: "Test matching" });
   Object.assign(i18n.zh, { references: "参考图像", matching: "匹配测试" });
   Object.assign(i18n.en, {
-    coordinatePreview: "Coordinate preview", coordinateHelp: "Select a feature in the captured raw frame. Calculate its centering adjustment in encoder rotations. This calculation starts no motion.",
-    calculateAdjustment: "Calculate adjustment", destination: "Destination objective", currentLens: "Captured objective", previewEmpty: "Select a feature, then calculate the adjustment.",
-    previewInvalid: "The input changed. Calculate the adjustment again.", adjustment: "Centering adjustment X / Y (rotations)", predictedTarget: "Calculated position X / Y (rotations)",
-    footprint: "Image span X / Y (rotations)", footprintNote: "Axis-aligned spans of the mapped raw image.", capturedPosition: "Captured X / Y / Insert (rotations)",
-    observation: "Capture ID", commonPosition: "Equivalent 5x position X / Y (rotations)", destinationPosition: "{lens} position X / Y (rotations)", warnings: "Warnings",
     waiting: "Waiting for the stage to stop…", settling: "Waiting for the stage to settle…", capturing: "Capturing a raw frame…",
     binding_stage_instance: "Stage service identity changed or is unavailable.", binding_stage_reference_revision: "Stage reference changed or is unavailable.",
     binding_camera_session: "Camera session changed or is unavailable.", binding_width: "Raw image width changed.", binding_height: "Raw image height changed.",
@@ -303,11 +298,6 @@
     binding_calibration_incomplete: "Calibration is incomplete.", binding_no_profile_selected: "No profile is selected."
   });
   Object.assign(i18n.zh, {
-    coordinatePreview: "坐标预览", coordinateHelp: "在已采集的原始图像中选择特征点，计算居中调整量。单位为编码器转数。计算不会启动运动。",
-    calculateAdjustment: "计算调整量", destination: "目标物镜", currentLens: "采集时的物镜", previewEmpty: "选择特征点后计算调整量。",
-    previewInvalid: "输入已更改。请重新计算调整量。", adjustment: "居中调整量 X / Y（转）", predictedTarget: "计算位置 X / Y（转）",
-    footprint: "图像跨度 X / Y（转）", footprintNote: "图像映射范围沿 X、Y 轴的跨度。", capturedPosition: "采集位置 X / Y / Insert（转）",
-    observation: "采集标识", commonPosition: "等效 5x 位置 X / Y（转）", destinationPosition: "{lens} 位置 X / Y（转）", warnings: "警告",
     waiting: "等待位移台停止…", settling: "等待位移台稳定…", capturing: "正在采集原始图像…",
     binding_stage_instance: "位移台服务标识已更改或不可用。", binding_stage_reference_revision: "位移台参考已更改或不可用。",
     binding_camera_session: "相机会话已更改或不可用。", binding_width: "原始图像宽度已更改。", binding_height: "原始图像高度已更改。",
@@ -332,6 +322,8 @@
   function validPixel(pixel, observation) {
     return Array.isArray(pixel) && pixel.length === 2 && pixel.every(Number.isFinite) && pixel[0] >= 0 && pixel[1] >= 0 && pixel[0] < observation?.width && pixel[1] < observation?.height;
   }
+  Object.assign(i18n.en, { window: "5× Search Window", windowLiveHelp: "Use the XY arrows to frame each corner at 5×. Record the coordinates beside this view after the stage stops." });
+  Object.assign(i18n.zh, { window: "5× 搜索窗口", windowLiveHelp: "在 5× 下用 XY 箭头移到各角点。位移台停止后，在画面旁记录坐标。" });
   const KINDS = ["xy", "offset"];
   const PAIRS = ["pair-1", "pair-2", "pair-3"];
   const timestamp = value => typeof value === "number" && Number.isFinite(value) && Math.abs(value) < 8.64e12 ? new Date(value * 1000).toISOString() : typeof value === "string" ? value : "—";
@@ -341,13 +333,12 @@
     let visible = false, timer = null, pending = false, polling = false, available = false, error = "", generation = 0, stopResults = null, followCapture = false;
     let tableSignature = "", profileSignature = "", progressSignature = "", selectionSignature = "", resultSignature = "", failedImage = null;
     let dismissedPollError = "", dismissedOperation = "", availabilityKnown = false;
-    let coordinateResult = null, coordinateContext = "", coordinateChanged = false, destination = "";
     const emptyName = () => ({ value: "", dirty: false, initialized: false, dataDirty: false });
     const xyNames = Object.fromEntries(LENSES.map(lens => [lens, emptyName()]));
     const names = { get xy() { return xyNames[state?.calibration?.xy?.objective || "5x"]; }, offset: emptyName() }, marks = new Map();
-    let liveTile = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null, scan = null;
+    let liveTile = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null, scan = null, windowEditor = null;
     const imageOnly = () => section === "references" || section === "matching";
-    const calibrationTab = () => section === "xy" || section === "offset";
+    const calibrationTab = () => section === "xy" || section === "offset" || section === "window";
     const jogSpeed = { x: "0.01", y: "0.01" };
     const invalidateLive = () => { liveEpoch++; liveSelection = null; reviewNote = ""; };
     const stageIdle = () => !jog?.active && (!api?.consoleRequest || Boolean(stage?.connected && Date.now() - stage._receivedAt <= 1500 && stage.motors?.every(motor => motor.mode === "idle")));
@@ -383,9 +374,6 @@
     const markKey = () => historical ? "sample:" + calibration("xy").draft?.id + ":" + historical.objective + ":" + historical.point.id : "frame:" + state?.observation?.id;
     const mark = () => { const key = markKey(); if (!marks.has(key)) marks.set(key, historical ? historical.point.pixel.map(String) : ["", ""]); return marks.get(key); };
     const pixel = () => mark().map(numeric);
-    const coordinateKey = () => JSON.stringify([state?.observation, pixel(), destination, state?.objective,
-      ...KINDS.map(kind => { const value = calibration(kind); return [value.selected_ids || value.selected_id, (value.profiles || []).filter(profile => Object.values(value.selected_ids || { selected: value.selected_id }).includes(profile.id)).map(profile => [profile.id, profile.revision])]; })]);
-    const invalidateCoordinates = () => { if (coordinateResult) coordinateChanged = true; coordinateResult = null; coordinateContext = ""; };
     const button = (key, action, role = key, extra = "") => h("button", { type: "button", class: "ss-button " + extra, text: t(key), "data-role": "ss-" + role, onclick: action });
     const field = (key, input) => h("label", { class: "ss-field" }, h("span", { text: t(key) }), input);
     const text = (node, value) => { if (node.textContent !== String(value)) node.textContent = String(value); };
@@ -405,7 +393,6 @@
       const previousMark = markKey(), newFrame = state?.observation?.id !== value?.observation?.id, changedLens = state?.objective !== value?.objective, changedDraft = calibration("xy").draft?.id !== value?.calibration?.xy?.draft?.id;
       if (changedLens || (state?.has_control && !value?.has_control)) invalidateLive();
       state = value; available = availabilityKnown = true; dismissedPollError = "";
-      if (!state?.coordinate_preview) invalidateCoordinates();
       if (operationFailure() !== dismissedOperation) dismissedOperation = "";
       if (changedDraft) historical = null;
       for (const value of KINDS) syncName(value);
@@ -424,7 +411,7 @@
       if (previousMark !== markKey()) syncMarkInputs();
       render();
     }
-    function changeSection(value) { invalidateLive(); jog?.stop(); section = value; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (imageOnly()) { liveTile?.labCameras?.stop?.(); matching?.show(section); } else matching?.hide(); if (visible && section === "acquisition") scan?.show(); historical = null; tableSignature = profileSignature = progressSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
+    function changeSection(value) { invalidateLive(); jog?.stop(); section = value; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (!calibrationTab()) liveTile?.labCameras?.stop?.(); if (imageOnly()) matching?.show(section); else matching?.hide(); if (visible && section === "acquisition") scan?.show(); if (visible && section === "window") windowEditor?.show(); else windowEditor?.hide(); historical = null; tableSignature = profileSignature = progressSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
     async function reviewObjective(lens) {
       if (!metadataWritable()) return;
       invalidateLive(); jog?.stop(); historical = null;
@@ -435,7 +422,7 @@
     }
     function build() {
       nodes = {}; tableSignature = profileSignature = progressSignature = selectionSignature = resultSignature = "";
-      nodes.tabs = Object.fromEntries(["acquisition", "xy", "offset", ...(matching ? ["references", "matching"] : [])].map(key => [key, button(key, () => changeSection(key), "tab-" + key)]));
+      nodes.tabs = Object.fromEntries(["acquisition", ...(windowEditor ? ["window"] : []), "xy", "offset", ...(matching ? ["references", "matching"] : [])].map(key => [key, button(key, () => changeSection(key), "tab-" + key)]));
       for (const [key, node] of Object.entries(nodes.tabs)) { node.setAttribute("role", "tab"); node.setAttribute("aria-controls", "ss-panel-" + key); node.setAttribute("id", "ss-tab-" + key); }
       nodes.control = button("take", control); nodes.demo = h("span", { class: "ss-badge", text: t("demo") });
       nodes.statusText = h("span", { "data-role": "ss-status-text" });
@@ -463,20 +450,11 @@
       nodes.record = button("record", recordPoint, "record", "ss-primary"); nodes.savePoint = button("savePoint", savePoint); nodes.center = button("center", recordCenter, "center", "ss-primary");
       nodes.pointNote = h("p", { class: "ss-muted", "data-role": "ss-point-note" });
       nodes.reviewNote = h("p", { class: "ss-status", "data-role": "ss-review-note" });
-      const evidence = h("section", { class: "ss-card ss-evidence-card" }, h("h2", { text: t("raw") }), nodes.reviewNote, nodes.historyNote, nodes.latest,
+      const evidence = h("section", { class: "ss-card ss-evidence-card", "data-role": "ss-raw-panel" }, h("h2", { text: t("raw") }), nodes.reviewNote, nodes.historyNote, nodes.latest,
         h("div", { class: "ss-evidence" }, nodes.imageWrap, nodes.empty),
         h("div", { class: "ss-readings" }, ...Object.entries(nodes.position).map(([key, node]) => h("div", { class: "ss-reading" }, h("span", { class: "ss-muted", text: key === "insert" ? "Insert" : key.toUpperCase() }), node, h("small", { class: "ss-muted", text: "rot" })))),
         nodes.details, h("p", { class: "ss-muted", text: t("pointHint") }), h("div", { class: "ss-fields" }, field("pixelX", nodes.pixelX), field("pixelY", nodes.pixelY)),
         h("div", { class: "ss-row" }, nodes.record, nodes.savePoint, nodes.center), nodes.pointNote);
-      nodes.destination = h("select", { value: destination, "data-role": "ss-coordinate-destination", onchange: event => { destination = event.target.value; renderCoordinates(); } },
-        h("option", { value: "", text: t("currentLens") }), ...LENSES.map(lens => h("option", { value: lens, text: lens })));
-      nodes.calculateAdjustment = button("calculateAdjustment", calculateAdjustment, "calculate-adjustment", "ss-primary");
-      nodes.coordinateDetails = h("dl", { class: "ss-details ss-coordinate-values", "data-role": "ss-coordinate-details" });
-      nodes.coordinateMessage = h("p", { class: "ss-muted", "data-role": "ss-coordinate-message", role: "status", "aria-live": "polite" });
-      nodes.coordinateWarnings = h("div", { class: "ss-status ss-error", "data-role": "ss-coordinate-warnings" });
-      nodes.coordinates = h("section", { class: "ss-card", "data-role": "ss-coordinate-preview" }, h("h2", { text: t("coordinatePreview") }),
-        h("p", { class: "ss-muted", text: t("coordinateHelp") }), h("div", { class: "ss-objective-control" }, field("destination", nodes.destination), nodes.calculateAdjustment),
-        nodes.coordinateMessage, nodes.coordinateDetails, nodes.coordinateWarnings);
       const liveFactory = environment.LabCameras?.tile || environment.LabCameraTiles?.tile;
       if (!liveTile && liveFactory) {
         liveTile = liveFactory("microscope", { api, large: true, preferH264: true });
@@ -493,16 +471,17 @@
         onpointerdown: event => { if (calibrationTab() && !liveSelection && jogWritable()) jog?.start(axis, direction, jogSpeed[axis], event); }, onpointerup: () => jog?.stop(), onpointercancel: () => jog?.stop(), onlostpointercapture: () => jog?.stop(), oncontextmenu: event => { event.preventDefault(); jog?.stop(); } });
       nodes.jogHelp = h("p", { class: "ss-muted" });
       nodes.jogPanel = h("section", { class: "ss-stack ss-divider", "data-role": "ss-jog-panel" }, h("h3", { text: t("jog") }), h("div", { class: "ss-fields" }, ...jogFields), h("div", { class: "ss-row ss-jog" }, ...Object.values(nodes.jogButtons)), nodes.jogHelp);
-      const live = h("section", { class: "ss-card ss-live-card" }, h("h2", { text: t("live") }), liveTile || h("p", { text: t("liveUnavailable") }), h("p", { class: "ss-muted", text: t("liveHelp") }),
+      nodes.liveHelp = h("p", { class: "ss-muted" });
+      const live = h("section", { class: "ss-card ss-live-card", "data-role": "ss-live-panel" }, h("h2", { text: t("live") }), liveTile || h("p", { text: t("liveUnavailable") }), nodes.liveHelp,
         nodes.jogPanel);
       nodes.lens = h("select", { value: selectedLens, "data-role": "ss-objective", onchange: event => { invalidateLive(); selectedLens = event.target.value; } }, ...LENSES.map(lens => h("option", { value: lens, text: lens })));
       nodes.selectLens = button("selectObjective", () => command("objective", { objective: selectedLens }));
       nodes.focus = button("autofocus", autofocus); nodes.capture = button("capture", capture, "capture", "ss-primary");
       const roiFields = Object.entries(focusROI).map(([key, value]) => field("roi" + key[0].toUpperCase() + key.slice(1), input("roi-" + key, value, next => { focusROI[key] = next; })));
-      const acquisition = h("section", { class: "ss-card ss-device-controls" }, h("h2", { text: t("microscopeControls") }), h("div", { class: "ss-objective-control" }, field("objective", nodes.lens), nodes.selectLens), h("div", { class: "ss-row" }, nodes.focus, nodes.capture),
+      const acquisition = h("section", { class: "ss-card ss-device-controls", "data-role": "ss-microscope-controls" }, h("h2", { text: t("microscopeControls") }), h("div", { class: "ss-objective-control" }, field("objective", nodes.lens), nodes.selectLens), h("div", { class: "ss-row" }, nodes.focus, nodes.capture),
         h("details", {}, h("summary", { text: t("focusRegion") }), h("p", { class: "ss-muted", text: t("roiNote") }), h("div", { class: "ss-fields" }, ...roiFields)), h("p", { class: "ss-muted", text: t("focusNote") }));
       nodes.selects = {}; nodes.selectionInfo = {};
-      nodes.acquisition = h("section", { class: "ss-card", role: "tabpanel", id: "ss-panel-acquisition", "aria-labelledby": "ss-tab-acquisition" }, h("h2", { text: t("selectedProfiles") }), ...[...LENSES, "offset"].map(key => {
+      nodes.acquisition = h("section", { class: "ss-card", "data-role": "ss-selected-profiles" }, h("h2", { text: t("selectedProfiles") }), ...[...LENSES, "offset"].map(key => {
         const value = key === "offset" ? "offset" : "xy", lens = value === "xy" ? key : null;
         nodes.selects[key] = h("select", { "data-role": "ss-select-" + key, onchange: event => command("profile/select", { kind: value, ...(lens ? { objective: lens } : {}), id: event.target.value || null }, false) });
         nodes.selectionInfo[key] = h("p", { class: "ss-muted", "data-role": "ss-selected-" + key });
@@ -531,9 +510,11 @@
       nodes.profileHelp = h("p", { class: "ss-muted" });
       nodes.profileCard = h("section", { class: "ss-card ss-profile-card" }, nodes.profileTitle, nodes.draftState, field("name", nodes.name), h("div", { class: "ss-row" }, nodes.newProfile, nodes.save, nodes.copy), nodes.profileHelp, h("details", {}, h("summary", { text: t("upload") }), field("upload", nodes.upload)), h("h3", { text: t("savedProfiles") }), nodes.profiles);
       nodes.legacyList = h("ul", { class: "ss-profiles" }); nodes.legacy = h("details", { class: "ss-card" }, h("summary", { text: t("legacy") }), h("p", { class: "ss-muted", text: t("legacyHelp") }), nodes.legacyList);
-      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence, nodes.coordinates), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard));
+      nodes.evidence = evidence; nodes.deviceControls = acquisition;
+      nodes.window = h("section", { class: "ss-stack", role: "tabpanel", id: "ss-panel-window", "aria-labelledby": "ss-tab-window", "data-role": "ss-window" }); windowEditor?.mount(nodes.window);
+      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard, nodes.window));
       nodes.matching = h("div", { class: "ss-stack", "data-role": "ss-image-tools" }); matching?.mount(nodes.matching);
-      nodes.scan = h("div", { class: "ss-stack", "data-role": "ss-automatic-search" }); scan?.mount(nodes.scan);
+      nodes.scan = h("div", { class: "ss-stack", role: "tabpanel", id: "ss-panel-acquisition", "aria-labelledby": "ss-tab-acquisition", "data-role": "ss-automatic-search" }); scan?.mount(nodes.scan);
       host.replaceChildren(h("div", { class: "ss-toolbar" }, h("div", { class: "ss-tabs", role: "tablist", "aria-label": t("title") }, ...Object.values(nodes.tabs)), h("div", { class: "ss-row" }, nodes.demo, nodes.control, button("stop", stop, "stop", "ss-stop"))),
         nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.calibrationHeading, nodes.scan, nodes.equipment, nodes.legacy, nodes.matching);
       render();
@@ -550,38 +531,11 @@
       nodes.savePoint.disabled = paired() || !stageIdle() || !metadataWritable() || !valid || !historical;
       nodes.center.disabled = !stageIdle() || !writable() || state?.stage_ready === false || !valid || Boolean(historical) || state?.observation?.capture_kind !== "offset" || Math.hypot(values[0] - image.width / 2, values[1] - image.height / 2) > 10;
       text(nodes.pointNote, section !== "acquisition" && !historical && state?.observation?.capture_kind !== kind() ? t("captureHere") : section === "offset" ? t("centerTolerance") : section === "xy" && recorded && !historical ? t("alreadyRecorded") : "");
-      renderCoordinates();
     }
     function bindingMessage(value, lens) {
       if (!value) return t("unknown"); if (value.compatible) return t("compatible");
       const differences = value.mismatches || [];
       return differences.some(key => ["fresh_capture_required", "capture_required_for_objective"].includes(key)) ? t(lens ? "lensFreshCapture" : "freshCapture", { lens }) : t("mismatch") + (differences.length ? ": " + differences.map(key => i18n.en["binding_" + key] ? t("binding_" + key) : t("bindingUnknown", { field: key.replaceAll("_", " ") })).join(" ") : "");
-    }
-    function renderCoordinates() {
-      if (!nodes.coordinates) return;
-      if (coordinateResult && coordinateContext !== coordinateKey()) invalidateCoordinates();
-      nodes.coordinates.hidden = section !== "acquisition";
-      nodes.calculateAdjustment.disabled = !metadataWritable() || Boolean(historical) || !validPixel(pixel(), shown());
-      nodes.destination.disabled = busy();
-      const result = coordinateResult, image = state?.observation;
-      nodes.coordinateDetails.hidden = !result; nodes.coordinateMessage.hidden = Boolean(result);
-      text(nodes.coordinateMessage, t(coordinateChanged ? "previewInvalid" : "previewEmpty"));
-      const details = result ? [[t("observation"), result.observation_id], [t("frame"), `${image?.frame_id ?? "—"} / ${image?.camera_session ?? "—"}`],
-        [t("capturedPosition"), ["x", "y", "insert"].map(axis => number(image?.position_rotations?.[axis])).join(" / ")],
-        [t("adjustment"), axisValues(result.delta_rotations)], [t("predictedTarget"), axisValues(result.target_rotations)],
-        [t("footprint"), `${number(result.image_footprint_rotations?.x_span)} / ${number(result.image_footprint_rotations?.y_span)}`]] : [];
-      if (result?.common_5x_rotations) details.push([t("commonPosition"), axisValues(result.common_5x_rotations)]);
-      if (result?.destination_target_rotations) details.push([t("destinationPosition", { lens: result.destination }), axisValues(result.destination_target_rotations)]);
-      nodes.coordinateDetails.replaceChildren(...details.flatMap(([key, value]) => [h("dt", { text: key }), h("dd", { text: value ?? t("unknown") })]), ...(result ? [h("dt", { text: "" }), h("dd", { class: "ss-muted", text: t("footprintNote") })] : []));
-      nodes.coordinateWarnings.hidden = !result?.warnings?.length;
-      text(nodes.coordinateWarnings, result?.warnings?.length ? t("warnings") + ": " + result.warnings.join(" ") : "");
-    }
-    async function calculateAdjustment() {
-      if (section !== "acquisition" || historical || !validPixel(pixel(), shown())) return;
-      invalidateCoordinates(); const context = coordinateKey();
-      await command("coordinates/preview", { observation_id: shown().id, point: pixel(), ...(destination ? { destination } : {}) }, false, () => {
-        if (context === coordinateKey()) { coordinateResult = state?.coordinate_preview || null; coordinateContext = context; coordinateChanged = false; }
-      });
     }
     function readiness(item) { return t(item?.ready || item?.complete ? "ready" : "incomplete"); }
     function renderSelection() {
@@ -705,16 +659,19 @@
       const progress = state?.operation?.progress, progressMessage = !failure && progress ? (["waiting", "settling", "capturing"].includes(progress.phase) ? t(progress.phase) : progress.message) : "";
       text(nodes.statusText, !available ? t(availabilityKnown ? "unavailable" : "loading") : progressMessage || operationMessage || (busy() ? t("busy") : t(state?.operation?.status || "idle")));
       nodes.operationDismiss.hidden = !available || !failure || !operationMessage;
-      nodes.status.hidden = imageOnly();
+      nodes.status.hidden = imageOnly() || section === "acquisition";
       nodes.error.hidden = !error; text(nodes.errorText, error); nodes.stops.hidden = !stopResults;
       nodes.stageHelp.hidden = !calibrationTab() || state?.stage_ready !== false;
       text(nodes.stageHelp, state?.stage_message || t("motionNote"));
       if (stopResults) text(nodes.stops, [t("stopResults"), ...["stage", "microscope"].map(key => t(key) + ": " + (stopResults[key]?.outcome || stopResults[key]?.stop || stopResults[key] || "unknown"))].join(" · "));
       for (const [key, tab] of Object.entries(nodes.tabs)) tab.setAttribute("aria-selected", String(key === section));
-      nodes.equipment.hidden = imageOnly(); nodes.matching.hidden = !imageOnly(); matching?.update(state);
+      nodes.equipment.hidden = !calibrationTab(); nodes.matching.hidden = !imageOnly(); matching?.update(state);
       nodes.scan.hidden = section !== "acquisition" || !scan; scan?.update(state);
       nodes.jogPanel.hidden = !calibrationTab();
-      nodes.acquisition.hidden = section !== "acquisition"; nodes.profileCard.hidden = section === "acquisition";
+      nodes.acquisition.hidden = !["xy", "offset"].includes(section); nodes.profileCard.hidden = section === "acquisition" || section === "window";
+      nodes.window.hidden = section !== "window"; windowEditor?.update();
+      nodes.evidence.hidden = section === "window"; nodes.deviceControls.hidden = !calibrationTab(); nodes.capture.hidden = section === "window";
+      text(nodes.liveHelp, t(section === "window" ? "windowLiveHelp" : "liveHelp"));
       for (const node of [nodes.focus, nodes.capture, nodes.selectLens]) node.disabled = !writable();
       nodes.lens.disabled = busy(); nodes.pixelX.disabled = nodes.pixelY.disabled = busy() || section === "xy" && paired();
       if (section === "xy" && paired() || !matchingObjective() || !captureReady()) nodes.capture.disabled = true;
@@ -730,6 +687,7 @@
       const details = [["currentObjective", image?.objective], ["dimensions", image ? `${image.width} × ${image.height} px` : null], ["frame", image ? `${image.frame_id ?? "—"} / ${image.camera_session ?? "—"}` : null], ["focus", typeof image?.focus === "object" ? t(image.focus.status || (image.focus.verified === true ? "verified" : "unverified")) : image?.focus], ["source", image ? (image.demo || state?.demo ? "DEMO · " : "") + timestamp(image.captured_at) : null]];
       nodes.details.replaceChildren(...details.flatMap(([key, value]) => [h("dt", { text: t(key) }), h("dd", { text: value || t("unknown") })]));
       renderSelection(); renderCalibration(); renderProfiles(); renderPoint();
+      if (section === "window") { nodes.calibration.hidden = nodes.calibrationHeading.hidden = nodes.legacy.hidden = true; }
     }
     function renderJog() {
       if (!nodes.jogButtons) return;
@@ -752,14 +710,14 @@
       finally { stagePolling = false; jog?.update(); if (!stageIdle()) invalidateLive(); render(); }
     }
     async function liveClick(event) {
-      if (event.target?.closest?.("button,a,input") || !visible || imageOnly() || section === "xy" && paired() || !matchingObjective() || !writable() || !stageIdle() || state?.stage_ready === false) return;
+      if (event.target?.closest?.("button,a,input") || !visible || !["xy", "offset"].includes(section) || section === "xy" && paired() || !matchingObjective() || !writable() || !stageIdle() || state?.stage_ready === false) return;
       const media = liveTile?.querySelector?.("video:not([hidden])") || liveTile?.querySelector?.("img:not([hidden])");
       if (!media || (media.tagName?.toLowerCase() === "video" && media.readyState < 2)) return;
       const width = media.videoWidth || media.naturalWidth, height = media.videoHeight || media.naturalHeight;
       const point = containPoint(event, media.getBoundingClientRect(), width, height); if (!point) return;
       invalidateLive(); const epoch = liveEpoch;
       liveSelection = { point, aspect: width / height, epoch, objective: state?.objective }; reviewNote = ""; followCapture = true;
-      if (!await command("capture", section === "acquisition" ? {} : { kind: kind() })) { if (epoch === liveEpoch) invalidateLive(); followCapture = false; render(); }
+      if (!await command("capture", { kind: kind() })) { if (epoch === liveEpoch) invalidateLive(); followCapture = false; render(); }
     }
     async function refresh() {
       if (polling || pending) return; polling = true; const version = generation;
@@ -769,7 +727,6 @@
     }
     async function command(path, data, equipment = true, after) {
       if (equipment ? !writable() : !metadataWritable()) return;
-      if (path !== "coordinates/preview") invalidateCoordinates();
       pending = true; beginAttempt(); const version = ++generation; render();
       try { const value = await api.request(path, data, { timeout: 45000 }); if (version === generation) { if (path.startsWith("calibration/")) names.xy.dataDirty = true; if (path.startsWith("offset/")) names.offset.dataDirty = true; apply(value); after?.(); } return true; }
       catch (failure) { if (version === generation) { error = failure.message; available = false; } return false; }
@@ -791,7 +748,7 @@
       if (!(region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x !== null && region.y !== null && region.x + region.width <= 1 && region.y + region.height <= 1)) { error = t("roiError"); render(); return; }
       return command("autofocus", { focus_roi: region });
     }
-    async function capture() { invalidateLive(); if (section === "xy" && paired() || !matchingObjective() || !captureReady()) return; followCapture = true; if (!await command("capture", section === "acquisition" ? {} : { kind: kind() })) followCapture = false; }
+    async function capture() { invalidateLive(); if (!["xy", "offset"].includes(section)) return; if (section === "xy" && paired() || !matchingObjective() || !captureReady()) return; followCapture = true; if (!await command("capture", { kind: kind() })) followCapture = false; }
     function recordPoint() {
       if (!matchingObjective() || state?.observation?.objective !== xyObjective() || !stageIdle() || state?.stage_ready === false || !validPixel(pixel(), state?.observation)) { error = t("noPoint"); render(); return; }
       if (paired()) return;
@@ -832,13 +789,14 @@
       id: "sample-search", i18n: {},
       mount(node, shellApi) { host = node; api = shellApi;
         matching = environment.SampleSearchMatching?.create({ api, environment, canCapture: () => writable() && captureReady(), captureCurrent: () => { invalidateLive(); if (captureReady()) return command("capture", {}); } });
-        scan = environment.SampleSearchScan?.create({ api, environment, canStart: writable, onChange: render });
+        scan = environment.SampleSearchScan?.create({ api, environment, canStart: writable, onChange: render, onSelectProfile: id => command("profile/select", { kind: "xy", objective: "5x", id: id || null }, false) });
+        windowEditor = environment.SampleSearchWindow?.create({ api, environment, canRecord: () => writable() && stageIdle() && state?.stage_ready !== false, isBusy: busy });
         jog = environment.SampleSearchJog?.create({ api, getStage: () => stage, onChange: () => { invalidateLive(); render(); }, onError: message => { error = message; render(); } });
         api.onState?.(() => { if (!ownsDevices()) { invalidateLive(); jog?.update(); render(); } });
         environment.document?.addEventListener?.("visibilitychange", () => { if (environment.document.hidden) { invalidateLive(); jog?.setVisible(false); } else jog?.setVisible(visible && calibrationTab()); });
         build(); api.onLanguage?.(() => { jog?.stop(); invalidateLive(); build(); }); },
-      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); await Promise.all([refresh(), refreshStage(), scan?.show()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
-      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); scan?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
+      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); if (section === "window") windowEditor?.show(); await Promise.all([refresh(), refreshStage(), scan?.show()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
+      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); scan?.hide(); windowEditor?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
       _test: { apply, refresh, refreshStage, liveClick, state: () => state, shown },
     };
   }

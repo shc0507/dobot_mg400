@@ -1,4 +1,4 @@
-"""Read-only acquisition coordinates use pinned profiles and per-lens evidence."""
+"""Raw captures retain pinned profiles and per-lens calibration evidence."""
 
 import copy
 
@@ -34,8 +34,8 @@ def phase1(tmp_path):
         manager.stores["xy"].select(profiles[lens]["id"], lens)
     yield manager, adapter, profiles
     manager.close()
-    assert not adapter.moves, "Coordinate preview must not dispatch stage movement"
-    assert not adapter.commands, "Coordinate preview must not dispatch microscope commands"
+    assert not adapter.moves, "Evidence checks must not dispatch stage movement"
+    assert not adapter.commands, "Evidence checks must not dispatch microscope commands"
 
 
 def capture_at(manager, adapter, lens="5x"):
@@ -44,32 +44,6 @@ def capture_at(manager, adapter, lens="5x"):
     state = run(manager, "capture")
     assert state["operation"]["status"] == "completed", state["operation"]
     return state["observation"]
-
-
-def preview(manager, observation, **extra):
-    return manager.mutate(
-        "page",
-        "coordinates/preview",
-        {"observation_id": observation["id"], "point": [343, 256], **extra},
-    )
-
-
-def test_coordinate_preview_uses_captured_xy_after_later_manual_motion_without_lease(phase1):
-    manager, adapter, _ = phase1
-    observation = capture_at(manager, adapter)
-    captured = copy.deepcopy(observation["position_rotations"])
-    adapter.position.update(x=2.4, y=3.1)
-    adapter.control = False
-    state = preview(manager, observation)
-    result = state["coordinate_preview"]
-    assert result["delta_rotations"] == pytest.approx({"x": 0.2, "y": -0.1})
-    assert result["target_rotations"] == pytest.approx(
-        {"x": captured["x"] + 0.2, "y": captured["y"] - 0.1, "insert": captured["insert"]}
-    )
-    assert result["captured_position_rotations"] == captured
-    assert state["position"] == adapter.position
-    assert result["read_only"] is True
-    assert not adapter.stops
 
 
 def test_cached_compatibility_remains_per_lens_when_another_objective_is_captured(phase1):
@@ -98,10 +72,12 @@ def test_an_uncaptured_objective_does_not_borrow_another_lens_evidence(phase1):
 @pytest.mark.parametrize(
     "change", ["reference", "stage_instance", "microscope", "camera", "turret"]
 )
-def test_live_identity_change_invalidates_cached_state_and_coordinate_preview(phase1, change):
+def test_live_identity_change_invalidates_cached_calibration_evidence(phase1, change):
     manager, adapter, _ = phase1
-    observed = capture_at(manager, adapter)
-    assert preview(manager, observed)["coordinate_preview"]
+    capture_at(manager, adapter)
+    assert manager.state("page")["calibration"]["xy"]["compatibility_by_objective"]["5x"][
+        "compatible"
+    ]
     if change == "reference":
         adapter.revision += 1
     elif change == "microscope":
@@ -122,25 +98,18 @@ def test_live_identity_change_invalidates_cached_state_and_coordinate_preview(ph
 
         adapter.microscope = microscope
     state = manager.state("page")
-    assert state["coordinate_preview"] is None
+    assert "coordinate_preview" not in state
     assert not state["calibration"]["xy"]["compatibility_by_objective"]["5x"]["compatible"]
-    with pytest.raises(ValueError, match="incompatible"):
-        preview(manager, observed)
 
 
-def test_current_insert_change_preserves_historical_preview_and_calibration_readiness(phase1):
+def test_current_insert_change_preserves_historical_capture_and_calibration_readiness(phase1):
     manager, adapter, profiles = phase1
     observed = capture_at(manager, adapter)
     recorded_pose = copy.deepcopy(observed["position_rotations"])
-    previous = preview(manager, observed)["coordinate_preview"]
     adapter.position["insert"] = 8
     state = manager.state("page")
-    assert state["coordinate_preview"] == previous
     assert state["calibration"]["xy"]["compatibility_by_objective"]["5x"]["compatible"]
-    repeated = preview(manager, observed)["coordinate_preview"]
-    assert repeated == previous
-    assert repeated["captured_position_rotations"] == recorded_pose
-    assert repeated["target_rotations"]["insert"] == recorded_pose["insert"]
+    assert state["observation"]["position_rotations"] == recorded_pose
     assert state["position"]["insert"] == 8
     assert manager.stores["xy"].selected("5x") == profiles["5x"]
     assert not adapter.moves and not adapter.commands and not adapter.stops
@@ -187,46 +156,20 @@ def test_capture_keeps_exact_selection_when_store_changes_during_capture(phase1)
     assert observed["selection"]["xy"]["5x"] == expected
     assert observed["selection_ids"] == selection_ids(observed["selection"])
     assert observed["selection_ids"]["xy"]["5x"]["revision"] == expected["revision"]
-    with pytest.raises(ValueError, match="changing selected calibration"):
-        preview(manager, observed)
     observed["selection"]["xy"]["5x"]["name"] = "Caller mutation"
     retained = manager.state("page")["observation"]
     assert retained["selection"]["xy"]["5x"] == expected
 
 
-@pytest.mark.parametrize("change", ["clear", "replace", "edit", "delete"])
-def test_selected_profile_change_clears_existing_preview_and_requires_new_capture(phase1, change):
-    manager, adapter, profiles = phase1
-    observed = capture_at(manager, adapter)
-    assert preview(manager, observed)["coordinate_preview"]
-    store, profile = manager.stores["xy"], profiles["5x"]
-    if change == "clear":
-        store.select(None, "5x")
-    elif change == "replace":
-        replacement = store.save(profile, as_new=True)
-        store.select(replacement["id"], "5x")
-    elif change == "edit":
-        profile["name"] = "Edited revision"
-        store.save(profile, expected_revision=profile["revision"])
-    else:
-        store.delete(profile["id"])
-    assert manager.state("page")["coordinate_preview"] is None
-    with pytest.raises(ValueError, match="changing selected calibration"):
-        preview(manager, observed)
-
-
-def test_latest_capture_and_stop_clear_coordinate_preview_and_stop_clears_evidence(phase1):
+def test_latest_capture_replaces_image_and_stop_clears_calibration_evidence(phase1):
     manager, adapter, _ = phase1
     first = capture_at(manager, adapter)
-    assert preview(manager, first)["coordinate_preview"]
     second = capture_at(manager, adapter)
-    assert manager.state("page")["coordinate_preview"] is None
-    with pytest.raises(ValueError, match="Capture an image"):
-        preview(manager, first)
-    assert preview(manager, second)["coordinate_preview"]
+    assert first["id"] != second["id"]
+    assert manager.state("page")["observation"]["id"] == second["id"]
     manager.cancel("page")
     state = manager.state("page")
-    assert state["coordinate_preview"] is None
+    assert "coordinate_preview" not in state
     assert state["observation"] is None
     assert all(
         not item["compatible"]
@@ -400,3 +343,10 @@ def test_capture_calibration_status_separates_binding_match_from_incomplete_prof
     assert status["compatible"] is False
     assert status["mismatches"] == ["calibration_incomplete"]
     assert result["selection"]["offset"] == profile
+
+
+def test_retired_coordinate_preview_cannot_dispatch_commands(phase1):
+    manager, adapter, _ = phase1
+    with pytest.raises(ValueError, match="Unknown Sample Search action"):
+        manager.mutate("page", "coordinates/preview", {"point": [1, 2]})
+    assert not adapter.moves and not adapter.commands

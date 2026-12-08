@@ -33,17 +33,18 @@ function el(tag,props={},...children) {
 }
 const walk=node=>[node,...node.children.flatMap(walk)];
 const parent=()=>({has_control:true,objective:"5x",stage_ready:true,calibration:{xy:{selected_ids:{"5x":"xy5"},profiles:[{id:"xy5",name:"XY 5x",complete:true}]}}});
+const windows=()=>({selected_id:"window1",profiles:[{id:"window1",revision:"window-rev1",name:"Search rectangle",complete:true,bounds:{x:[1,3],y:[2,4]}}]});
 const ready=()=>({busy:false,has_control:true,run:null,history:[],defaults:scan.logic.DEFAULTS});
 const faults=()=>({total:4,recovered:2,failed:1,by_axis:{top:1,bottom:3,insert:0},by_code:{direction:3,tracking:1},last:{motor:"bottom",code:"direction",outcome:"recovered",message:"Ready to retry the saved target.",at:1796666400},reset_at:null});
 const refs=()=>({sets:[{id:"ref5",revision:"revision1",name:"Chip reference",lenses:{"5x":{}}},{id:"ref20",revision:"revision2",name:"20x only",lenses:{"20x":{}}}]});
 const survey=()=>({id:"survey",workflow:"survey_then_best_v1",status:"running",settings:{confidence_threshold:60},artifact_base:"/scan/images/",coverage:{survey_complete:false},top_candidates:Array.from({length:6},(_,i)=>({id:"area"+i,observation_id:"o"+i,artifact:String(i).repeat(32)+".png",thumbnail_url:"/scan/thumb/"+i,width:100,height:80,captured_at:"2026-12-04T12:00:00Z",capture_position_rotations:{x:1+i,y:2,insert:3},position_rotations:{x:1.1+i,y:2.2,insert:3},confidence_score:90-i*10,accepted:i<4,eligible:true,match:{anchor:[50,40],polygon:[[20,10],[80,10],[80,70],[20,70]]},observations:2})),observations:[{observation_id:"o0",artifact:"0".repeat(32)+".png",captured_at:"2026-12-04T12:00:00Z",position_rotations:{x:1,y:2,insert:3},purpose:"scan",usable:true,match_status:"no_match",confidence_score:null}]});
 function setup(handler,options={}) {
-  let response=ready(),reference=refs(),language="en",interval,canStart=true;
+  let response=ready(),reference=refs(),windowState=windows(),language="en",interval,canStart=true;
   const calls=[],environment={document:{hidden:false,createElementNS:(_,tag)=>new Element(tag)},setInterval:fn=>{interval=fn;return 1;},clearInterval:()=>{interval=null;}};
-  const api={el,lang:()=>language,request:async(path,...rest)=>{calls.push([path,...rest]);return handler?handler(path,...rest):path==="references"?reference:response;}};
+  const api={el,lang:()=>language,request:async(path,...rest)=>{calls.push([path,...rest]);if(path==="windows/state")return windowState;return handler?handler(path,...rest):path==="references"?reference:response;}};
   if(options.localStorage) environment.localStorage=options.localStorage;
   const ui=scan.create({api,environment,canStart:()=>canStart,...options}),root=el("section");ui.mount(root);ui.update(parent());
-  return {ui,root,calls,role:name=>walk(root).find(n=>n.getAttribute("data-role")==="sss-"+name),response:value=>{response=value;},refs:value=>{reference=value;},lang:value=>{language=value;ui.rebuild();},tick:()=>interval?.(),allow:value=>{canStart=value;ui.update(parent());}};
+  return {ui,root,calls,role:name=>walk(root).find(n=>n.getAttribute("data-role")==="sss-"+name),response:value=>{response=value;},refs:value=>{reference=value;},windows:value=>{windowState=value;},lang:value=>{language=value;ui.rebuild();},tick:()=>interval?.(),allow:value=>{canStart=value;ui.update(parent());}};
 }
 
 test("survey keeps server-ranked top five, measured and target coordinates, and original image links",async()=>{
@@ -58,7 +59,7 @@ test("survey keeps server-ranked top five, measured and target coordinates, and 
 
 test("capture log distinguishes absent score from zero and never loads per-view images",async()=>{
   const p=setup();await p.ui.show();const run=survey();run.observations.push({...run.observations[0],confidence_score:0,match_status:"low_confidence",purpose:"best_position",artifact:"../bad.png"});p.ui._test.apply({...ready(),run});
-  assert.match(p.role("observations").textContent,/1\.0000 \/ 2\.00003\.0000—No geometric candidateExploration/);assert.match(p.role("observations").textContent,/0\.0 \/ 100Below thresholdCandidate positioning/);
+  assert.match(p.role("observations").textContent,/1\.0000 \/ 2\.00003\.0000—No geometric candidateGrid capture/);assert.match(p.role("observations").textContent,/0\.0 \/ 100Below thresholdBest-view positioning/);
   assert.equal(walk(p.role("observations")).filter(n=>n.tagName==="img").length,0);assert.equal(walk(p.role("observations")).filter(n=>n.tagName==="a").length,1);
   run.top_candidates[0].thumbnail_url="https://evil.test/x";run.top_candidates[0].image_url="//evil.test/x";run.top_candidates[0].artifact="../bad.png";p.ui._test.apply({...ready(),run});const first=p.role("ranking-cards").children[0];assert.equal(walk(first).find(n=>n.tagName==="img").getAttribute("src"),null);assert.equal(walk(first).filter(n=>n.tagName==="a").length,0);
   p.ui.hide();
@@ -66,25 +67,25 @@ test("capture log distinguishes absent score from zero and never loads per-view 
 
 test("partial survey with all four edges retains ranking without claiming a selected destination",async()=>{
   const p=setup();await p.ui.show();const run=survey();run.status="incomplete";run.coverage={survey_complete:false,boundary_sides:Object.fromEntries(["left","right","top","bottom"].map(s=>[s,{status:"inferred"}]))};p.ui._test.apply({...ready(),run});
-  assert.match(p.role("ranking-status").textContent,/Partial results.*No final destination/);assert.equal(p.role("selection-status"),undefined);assert.match(p.role("result").textContent,/incomplete or unverified/);
+  assert.match(p.role("ranking-status").textContent,/Partial results.*No final destination/);assert.equal(p.role("selection-status"),undefined);assert.match(p.role("result").textContent,/rectangle is not complete/);
   p.ui._test.apply({...ready(),run:{...run,status:"completed",coverage:{survey_complete:true,coverage_complete:false},selection:{candidate_id:"area1",status:"positioned_unconfirmed",actual_rotations:{x:2.09,y:2.19},verification:{status:"unconfirmed",confidence_score:null,error_px:null}},result:{status:"survey_best_unconfirmed"}}});
-  assert.match(p.role("result").textContent,/Best candidate return.*unconfirmed/);assert.match(p.role("result").textContent,/Last measured X \/ Y \(rot\): 2\.0900 \/ 2\.1900/);assert.match(p.role("final-verification").textContent,/Unconfirmed.*—/);assert.match(p.role("ranking-status").textContent,/not proof/);assert.doesNotMatch(p.role("result").textContent,/reached|Final measured/);
+  assert.match(p.role("result").textContent,/survey_best_unconfirmed/);assert.match(p.role("result").textContent,/Last measured X \/ Y \(rot\): 2\.0900 \/ 2\.1900/);assert.match(p.role("final-verification").textContent,/Unconfirmed.*—/);assert.match(p.role("ranking-status").textContent,/does not prove/);assert.doesNotMatch(p.role("result").textContent,/reached|Final measured/);
   assert.equal(walk(p.role("ranking-cards")).filter(n=>n.className?.includes("sss-candidate-selected")).length,1);p.ui.hide();
 });
 
 test("old reports have no inferred ranking; rebuilt language and clear discard only current evidence",async()=>{
   const p=setup();await p.ui.show();p.ui._test.apply({...ready(),run:{...survey(),workflow:undefined}});assert.match(p.role("ranking-status").textContent,/older search/);assert.equal(walk(p.role("ranking-cards")).filter(n=>n.getAttribute("data-role")==="sss-ranked-candidate").length,0);
-  p.ui._test.apply({...ready(),run:survey()});p.lang("zh");assert.match(p.role("ranking").textContent,/前 5 个候选区域/);p.ui._test.apply(ready());assert.equal(p.role("ranking").hidden,true);assert.equal(p.role("capture-log").hidden,true);p.ui.hide();
+  p.ui._test.apply({...ready(),run:survey()});p.lang("zh");assert.match(p.role("ranking").textContent,/前 5 个采图视图/);p.ui._test.apply(ready());assert.equal(p.role("ranking").hidden,true);assert.equal(p.role("capture-log").hidden,true);p.ui.hide();
 });
 
 test("opening search and changing settings issue only reads; Start pins saved reference and machine units",async()=>{
   const p=setup(); await p.ui.show();
-  assert.deepEqual(p.calls.map(c=>c[0]).sort(),["references","scan/state"]);
+  assert.deepEqual(p.calls.map(c=>c[0]).sort(),["references","scan/state","windows/state"]);
   assert.equal(p.role("start").disabled,false); assert.equal(p.role("stop").disabled,false);
   assert.doesNotMatch(p.role("reference").textContent,/20x only/);
-  p.role("step_px").type("150");p.role("minutes").type("2.5");p.role("max_tiles").type("12");p.role("centering_tolerance_px").type("8");
+  p.role("step_px").type("6");p.role("minutes").type("2.5");
   await p.role("start").click();
-  assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",step_px:150,max_tiles:12,max_seconds:150,centering_tolerance_px:8,initial_autofocus:true,confidence_threshold:60}]);
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:6,max_seconds:150,initial_autofocus:true,confidence_threshold:60}]);
   p.ui.hide();
 });
 
@@ -108,7 +109,7 @@ test("confidence preferences stay separate from pinned search evidence and retai
 });
 
 test("initial autofocus defaults on, sends false when disabled, and survives polling and translation",async()=>{
-  const p=setup();p.response({...ready(),defaults:{step_px:200,max_tiles:100,max_seconds:1800,centering_tolerance_px:10}});await p.ui.show();
+  const p=setup();p.response({...ready(),defaults:{step_px:200,max_seconds:1800,centering_tolerance_px:10}});await p.ui.show();
   assert.equal(p.role("initial-autofocus").checked,true);
   p.role("initial-autofocus").check(false);await p.tick();p.lang("zh");assert.equal(p.role("initial-autofocus").checked,false);
   await p.role("start").click();assert.equal(p.calls.at(-1)[1].initial_autofocus,false);
@@ -122,19 +123,19 @@ test("map uncertainty remains separate from unusable images and manual focus is 
   const observation={id:"new",width:100,height:80,image_url:"/scan/new.png",focus:{status:"operator_assumed",verified:false}};
   const run={id:"r",status:"running",tiles:[{index:0,footprint,usable:true,visibility:{classification:"uncertain"}},{index:1,footprint,usable:false,visibility:{classification:"uncertain"}}],latest_observation:observation};
   p.ui._test.apply({...ready(),run});
-  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-uncertain"));
+  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-usable"));
   assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-unusable"));
-  assert.match(p.root.textContent,/Usable · window uncertain/);assert.match(p.role("image-focus").textContent,/Operator assumed/);
+  assert.match(p.root.textContent,/Usable image/);assert.match(p.role("image-focus").textContent,/Operator assumed/);
   p.ui._test.apply({...ready(),run:{...run,latest_observation:{...observation,focus:{verified:true}}}});assert.match(p.role("image-focus").textContent,/Autofocus verified/);
   p.ui._test.apply({...ready(),run:{...run,latest_observation:{...observation,focus:{status:"height_retained",verified:false}}}});assert.match(p.role("image-focus").textContent,/height retained.*not rechecked/);
   p.ui._test.apply({...ready(),run:{...run,latest_observation:{...observation,focus:{verified:false}}}});assert.match(p.role("image-focus").textContent,/Unverified/);p.ui.hide();
 });
 
-test("pixel-step settings preserve old reports while new requests use bounded integer distances",async()=>{
-  const p=setup();p.response({...ready(),defaults:{overlap:.25,max_tiles:100,max_seconds:1800,centering_tolerance_px:10},run:{id:"old",status:"paused",settings:{overlap:.25},can_resume:false,resume_blocked_reason:"Initial focus was not established. Start a new search.",report_url:"/scan/old/report.json",tiles:[{},{}]}});await p.ui.show();
+test("constant scan spacing preserves old reports and validates integer pixel gaps",async()=>{
+  const p=setup();p.response({...ready(),defaults:{overlap:.25,max_seconds:1800,centering_tolerance_px:10},run:{id:"old",status:"paused",settings:{overlap:.25},can_resume:false,resume_blocked_reason:"Initial focus was not established. Start a new search.",report_url:"/scan/old/report.json",tiles:[{},{}]}});await p.ui.show();
   assert.equal(p.role("step_px").value,"200");assert.equal(p.role("overlap"),undefined);assert.equal(p.role("resume").disabled,true);assert.match(p.role("resume-reason").textContent,/Initial focus was not established/);
   assert.ok(walk(p.role("result")).some(n=>n.getAttribute("href")==="/scan/old/report.json"));
-  for(const value of ["0","2001","1.5","NaN"]) {p.role("step_px").type(value);assert.equal(p.role("start").disabled,true);}
+  for(const value of ["", "0","2001","1.5","NaN"]) {p.role("step_px").type(value);assert.equal(p.role("start").disabled,true);}
   p.role("step_px").type("1");await p.role("start").click();assert.equal(p.calls.at(-1)[1].step_px,1);assert.equal("overlap" in p.calls.at(-1)[1],false);p.ui.hide();
 });
 
@@ -143,6 +144,18 @@ test("processed-view budget and requested target are distinct from recorded tile
   assert.match(p.role("metrics").textContent,/Processed views7/);assert.match(p.role("planned-step").textContent,/Last requested step.*200\.0000.*-20\.0000.*2\.3400.*3\.4500/);
   assert.doesNotMatch(p.role("planned-step").textContent,/arrived|reached|measured/);
   p.ui._test.apply({...ready(),run:{id:"old",status:"completed",tiles:[{},{}]}});assert.match(p.role("metrics").textContent,/Processed views2/);assert.equal(p.role("planned-step").hidden,true);p.ui.hide();
+});
+
+test("direct positioning labels distinguish first point and best image from scan gaps",async()=>{
+  const p=setup();await p.ui.show();
+  const step={pixel_delta:[3000,-2000],target_rotations:{x:2,y:3},motion_mode:"direct",step_px:null};
+  for(const [purpose,label] of [["initial_positioning",/Positioning at the first grid point/],["best_view_return",/Returning to the best image/]]) {
+    p.ui._test.apply({...ready(),run:{id:"r",status:"running",planned_step:{...step,purpose}}});
+    assert.match(p.role("planned-step").textContent,label);assert.match(p.role("planned-step").textContent,/Y then X/);
+    assert.doesNotMatch(p.role("planned-step").textContent,/arrived|reached|measured/);
+  }
+  p.ui._test.apply({...ready(),run:{id:"r",status:"running",planned_step:{...step,purpose:"initial_positioning",motion_mode:"segmented",step_px:200}}});
+  assert.match(p.role("planned-step").textContent,/Last requested step/);p.ui.hide();
 });
 
 test("native readiness and selected profile gate Start; high residual alone does not",async()=>{
@@ -155,10 +168,10 @@ test("native readiness and selected profile gate Start; high residual alone does
 
 test("invalid settings stay visible across polls and use backend limits",async()=>{
   const p=setup();await p.ui.show();
-  p.role("step_px").type("200.");p.role("minutes").type("0.5");await p.tick();
-  assert.equal(p.role("step_px").value,"200.");assert.equal(p.role("start").disabled,false);
-  p.role("step_px").type("200.5");assert.equal(p.role("start").disabled,true);assert.match(p.role("readiness").textContent,/1–2000/);
-  p.lang("zh");assert.equal(p.role("step_px").value,"200.5");assert.match(p.role("readiness").textContent,/1–2000/);p.ui.hide();
+  p.role("step_px").type("5.");p.role("minutes").type("0.5");await p.tick();
+  assert.equal(p.role("step_px").value,"5.");assert.equal(p.role("start").disabled,false);
+  p.role("step_px").type("5.5");assert.equal(p.role("start").disabled,true);assert.match(p.role("readiness").textContent,/1.*2000/);
+  p.lang("zh");assert.equal(p.role("step_px").value,"5.5");assert.match(p.role("readiness").textContent,/1.*2000/);p.ui.hide();
 });
 
 test("Stop stays available with no control and after a state read fails",async()=>{
@@ -196,17 +209,19 @@ test("Clear search retains settings and saved reports, then Start explicitly beg
   const history=[{id:"old",status:"cancelled",message:"Cleared from panel",report_url:"/scan/old/report.json"}];
   let response={...ready(),has_control:false,run,history};
   const p=setup(path=>path==="references"?refs():path==="scan/clear"?(response={...ready(),has_control:false,history}):response);
-  await p.ui.show();p.role("confidence_threshold").type("65.5");p.role("step_px").type("150");p.role("initial-autofocus").check(false);
+  await p.ui.show();p.role("confidence_threshold").type("65.5");p.role("step_px").type("6");p.role("initial-autofocus").check(false);
   p.ui._test.apply({...response,stop:{stage:{outcome:"confirmed"},microscope:{outcome:"unknown"}}});p.calls.length=0;
   assert.equal(p.role("clear-search").disabled,false);await p.role("clear-search").click();
   assert.deepEqual(p.calls.map(call=>call.slice(0,2)),[["scan/clear",{id:"old"}]]);
   assert.equal(p.ui._test.state().run,null);assert.equal(p.role("resume").disabled,true);assert.equal(p.role("clear-search").disabled,true);
-  assert.match(p.role("map").textContent,/map appears after/);assert.match(p.role("log-items").textContent,/No warnings or errors/);
+  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-window-outline"));
+  assert.equal(walk(p.role("map")).filter(n=>String(n.getAttribute("class")).includes("sss-map-tile")).length,0);
+  assert.match(p.role("log-items").textContent,/No warnings or errors/);
   assert.equal(p.role("stop-results").hidden,true);assert.equal(p.role("result").hidden,true);assert.equal(p.role("message").textContent,"");
   assert.match(p.role("history").textContent,/Cleared from panel/);assert.ok(walk(p.role("history")).some(n=>n.getAttribute("href")==="/scan/old/report.json"));
-  assert.equal(p.role("reference").value,"ref5");assert.equal(p.role("confidence_threshold").value,"65.5");assert.equal(p.role("step_px").value,"150");assert.equal(p.role("initial-autofocus").checked,false);
+  assert.equal(p.role("reference").value,"ref5");assert.equal(p.role("confidence_threshold").value,"65.5");assert.equal(p.role("step_px").value,"6");assert.equal(p.role("initial-autofocus").checked,false);
   p.ui._test.apply({...response,has_control:true});await p.role("start").click();
-  assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",step_px:150,max_tiles:100,max_seconds:1800,centering_tolerance_px:10,initial_autofocus:false,confidence_threshold:65.5}]);p.ui.hide();
+  assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:6,max_seconds:1800,initial_autofocus:false,confidence_threshold:65.5}]);p.ui.hide();
 });
 
 test("Clear search is unavailable without a run, while active, or while another request is pending",async()=>{
@@ -235,10 +250,10 @@ test("map displays measured footprints, uncertainty and candidate evidence with 
   const p=setup();await p.ui.show();
   const footprint=[{x:1,y:2},{x:3,y:3},{x:4,y:1},{x:2,y:0}];
   p.ui._test.apply({...ready(),run:{id:"run1",status:"completed",phase:"completed",tiles:[{index:0,footprint,usable:true,visibility:{classification:"uncertain"},position_rotations:{x:2,y:2},image_url:"/scan/a.png"}],candidates:[{position_rotations:{x:2,y:2},status:"matched"}],latest_observation:{width:100,height:80,image_url:"/scan/a.png"},latest_match:{candidates:[{polygon:[[1,2],[10,2],[10,20],[1,20]],anchor:[5,10]}]},result:{status:"candidate_centered_5x",position_rotations:{x:2,y:2},error_px:3},report_url:"/scan/report.json",coverage:{coverage_complete:false,pending:2},stop_results:[{device:"stage",status:"stopped"},{device:"microscope",status:"unknown"}]}});
-  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-uncertain"));
+  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-usable"));
   assert.ok(walk(p.role("map")).some(n=>n.getAttribute("transform")?.startsWith("matrix(")));
   assert.ok(walk(p.root).some(n=>n.getAttribute("class")==="sss-match-anchor"));
-  assert.match(p.role("result").textContent,/candidate centered and checked/);assert.match(p.role("result").textContent,/coverage is incomplete/);
+  assert.match(p.role("result").textContent,/candidate_centered_5x/);assert.match(p.role("result").textContent,/rectangle is not complete/);
   assert.match(p.role("stop-results").textContent,/Stage: stopped.*Microscope: unknown/);p.ui.hide();
 });
 
@@ -341,81 +356,6 @@ test("active native move feedback recovery takes precedence over general readine
   assert(p.calls.every(call=>call.length===1));p.ui.hide();
 });
 
-test("edge turnback stays running and distinguishes inferred edges from unusable images",async()=>{
-  const p=setup();await p.ui.show();const footprint=[{x:1,y:2},{x:2,y:2},{x:2,y:1},{x:1,y:1}];
-  const edge={detected:true,normal_px:[1,0],dark_fraction:.6,evidence:"inferred_exterior"};
-  const run={id:"r",status:"running",phase:"edge_backtracking",message:"Turning back along the observed route.",tiles:[{index:0,observation_id:"edge",footprint,usable:false,visibility:{classification:"uncertain",edge}},{index:1,footprint,usable:false,visibility:{classification:"uncertain"}}],edge_events:[{observation_id:"edge",edge,position_rotations:{x:2.4,y:2}}],latest_observation:{id:"edge",image_url:"/scan/edge.png",width:100,height:80},coverage:{coverage_complete:false}};
-  p.ui._test.apply({...ready(),busy:true,run});
-  assert.equal(p.role("phase").textContent,"Turning back from edge");assert.equal(p.role("run-status").textContent,"5× · Searching");
-  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-edge"));
-  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-tile sss-tile-unusable"));
-  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-map-edge"));
-  assert.equal(p.role("image-edge").hidden,false);assert.match(p.role("image-edge").textContent,/Dark edge detected.*Image unusable.*not a confirmed window boundary/);
-  assert.match(p.role("result").textContent,/coverage is incomplete or unverified/);assert.equal(p.role("stop").disabled,false);
-  p.ui._test.apply({...ready(),busy:true,run:{...run,phase:"routing_inside",latest_observation:{id:"new",image_url:"/scan/new.png",width:100,height:80}}});
-  assert.equal(p.role("image-edge").hidden,true);assert.equal(p.role("phase").textContent,"Following the observed route");
-  assert(p.calls.every(call=>call.length===1));p.ui.hide();
-});
-
-test("transit edge evidence needs no grid tile and extends the measured map bounds",async()=>{
-  const p=setup();await p.ui.show();const edge={detected:true};
-  const event={observation_id:"transit",edge,position_rotations:{x:2.3,y:3.4}};
-  const run={id:"r",status:"running",phase:"edge_detected",edge_events:[event],motion_views:[{observation_id:"transit",visibility:{edge},usable:true}],latest_observation:{id:"transit",image_url:"/scan/transit.png",width:100,height:80}};
-  p.ui._test.apply({...ready(),busy:true,run});
-  assert.equal(walk(p.role("map")).filter(n=>n.getAttribute("class")==="sss-map-edge").length,1);
-  assert.match(p.role("image-edge").textContent,/Dark edge detected.*Usable image/);
-  const map=scan.logic.mapGeometry([],[],[event,{...event,position_rotations:{x:NaN,y:3}},{...event,edge:{detected:false}}]);
-  assert.equal(map.edges.length,1);assert(map.bounds.x0<2.3&&map.bounds.x1>2.3);
-  p.lang("zh");assert.equal(p.role("phase").textContent,"检测到暗边缘");assert.match(p.role("image-edge").textContent,/不是已确认的窗口边界/);p.ui.hide();
-});
-
-test("coverage counts distinguish compared grid views, pending routes and deferred boundary work",async()=>{
-  const p=setup();await p.ui.show();
-  p.ui._test.apply({...ready(),run:{id:"r",status:"incomplete",phase:"incomplete",reason:"deferred_frontier",message:"No observed approach remains for 5 deferred grid views.",views_used:18,coverage:{searched:7,ready:0,deferred:5,boundary_excluded:3,coverage_complete:false}}});
-  assert.equal(p.role("count-searched").textContent,"Searched fields7");assert.equal(p.role("count-readyViews").textContent,"Ready0");
-  assert.equal(p.role("count-deferredViews").textContent,"Deferred5");assert.equal(p.role("count-boundaryExcluded").textContent,"Edge-limited fields3");
-  assert.match(p.role("metrics").textContent,/Processed views18/);assert.match(p.role("progress").textContent,/Edge-limited fields are included in Deferred/);
-  assert.match(p.role("reason").textContent,/Deferred areas remain.*no observed approach route.*deferred_frontier/);
-  assert.match(p.role("message").textContent,/5 deferred grid views/);assert.equal(p.role("stop").disabled,false);
-  p.lang("zh");assert.equal(p.role("count-boundaryExcluded").textContent,"边缘受限视图3");assert.match(p.role("reason").textContent,/没有已观测到的可用接近路线/);
-  assert(p.calls.every(call=>call.length===1));p.ui.hide();
-});
-
-test("old saved coverage does not equate captured views with compared views",async()=>{
-  const p=setup();await p.ui.show();p.ui._test.apply({...ready(),run:{id:"old",status:"incomplete",reason:"time_budget",coverage:{visited:4,pending:2,deferred:1}}});
-  assert.equal(p.role("count-searched").textContent,"Searched fields—");assert.equal(p.role("count-readyViews").textContent,"Ready2");
-  assert.equal(p.role("count-boundaryExcluded").textContent,"Edge-limited fields—");assert.match(p.role("reason").textContent,/Time budget reached/);
-  p.ui._test.apply({...ready(),run:{id:"old",coverage:{searched:-1,ready:"8",deferred:NaN,boundary_excluded:1.5}}});
-  for(const key of ["searched","readyViews","deferredViews","boundaryExcluded"])assert.match(p.role("count-"+key).textContent,/—$/);
-  p.ui.hide();
-});
-
-test("directional edge evidence preserves unknowns and does not claim coverage",async()=>{
-  const p=setup();await p.ui.show();assert.equal(p.role("boundary").hidden,true);
-  const boundary_sides={left:{status:"inferred",observations:2},right:{status:"not_observed",observations:0},top:{status:"inferred",observations:1},bottom:{status:"not_observed",observations:0}};
-  const run={id:"r",status:"incomplete",reason:"view_budget",coverage:{boundary_sides,missing_boundary_sides:["right","bottom"],four_sides_observed:false}};
-  p.ui._test.apply({...ready(),run});
-  assert.equal(p.role("boundary").hidden,false);assert.equal(p.role("boundary-left").textContent,"LeftEdge observed");
-  assert.equal(p.role("boundary-right").textContent,"RightNot yet observed");assert.equal(p.role("boundary-remaining").textContent,"Still to observe: Right / Bottom");
-  assert.match(p.role("boundary").textContent,/raw camera image.*oval.*do not prove complete coverage/);
-  for(const side of ["left","right","top","bottom"])boundary_sides[side]={status:"inferred",observations:1};
-  p.ui._test.apply({...ready(),run:{...run,coverage:{boundary_sides,four_sides_observed:true}}});
-  assert.match(p.role("boundary-remaining").textContent,/All four directions.*Coverage remains unverified/);assert.equal(p.role("run-status").textContent,"5× · Search incomplete");
-  p.ui._test.apply({...ready(),run:{id:"old",status:"incomplete",coverage:{four_sides_observed:true}}});
-  assert.equal(p.role("boundary-left").textContent,"LeftUnavailable");assert.match(p.role("boundary-remaining").textContent,/no recorded evidence/);
-  p.ui._test.apply({...ready(),run:{...run,coverage:{boundary_sides:{left:{status:"<img src=x>"}}}}});
-  assert.equal(p.role("boundary-left").textContent,"LeftUnavailable");assert.equal(walk(p.role("boundary")).some(n=>n.tagName==="img"),false);
-  p.lang("zh");assert.match(p.role("boundary").textContent,/方向按相机原始图像定义/);assert(p.calls.every(call=>call.length===1));p.ui.hide();
-});
-
-test("anchor recovery reuses activity and saved logs without sending another move",async()=>{
-  const p=setup();await p.ui.show();
-  p.ui._test.apply({...ready(),busy:true,run:{id:"r",status:"running",phase:"checking_anchor",message:"Checking a fresh view at the measured stage position.",log:[{severity:"warning",code:"route_anchor_historical_difference",message:"Current readings agree with the accepted image, but differ from the old route node."}]}});
-  assert.equal(p.role("phase").textContent,"Checking a fresh view at the measured position");assert.equal(p.role("run-status").textContent,"5× · Searching");
-  assert.match(p.role("log-items").textContent,/route_anchor_historical_difference/);assert.equal(p.role("stop").disabled,false);
-  p.lang("zh");assert.equal(p.role("phase").textContent,"在实测位置检查新视图");assert(p.calls.every(call=>call.length===1));p.ui.hide();
-});
-
 test("fault statistics are separate from search results and preserve missing counts",async()=>{
   const p=setup();await p.ui.show();assert.equal(p.role("faultTotal").textContent,"Faults recorded—");assert.equal(p.role("resetFaultStatistics").disabled,true);
   p.ui._test.apply({...ready(),fault_statistics:faults()});
@@ -453,4 +393,64 @@ test("a failed counter reset preserves statistics and search controls",async()=>
   const p=setup(async path=>{if(path==="references")return refs();if(path==="scan/state")return initial;throw new Error("Counter storage unavailable");});
   await p.ui.show();await p.role("resetFaultStatistics").click();
   assert.equal(p.role("faultTotal").textContent,"Faults recorded4");assert.match(p.role("error").textContent,/Counter storage unavailable/);assert.equal(p.role("resetFaultStatistics").disabled,false);assert.equal(p.role("start").disabled,false);assert.equal(p.role("stop").disabled,false);p.ui.hide();
+});
+
+test("saved window selection is required, revision is pinned, and incomplete profiles cannot start",async()=>{
+  const p=setup();p.windows({selected_id:null,profiles:[{id:"draft",complete:false,name:"Unfinished"}]});await p.ui.show();
+  assert.equal(p.role("start").disabled,true);assert.match(p.role("readiness").textContent,/Create and save a rectangle/);assert.doesNotMatch(p.role("window").textContent,/Unfinished/);
+  p.windows(windows());await p.ui._test.refreshWindows();assert.equal(p.role("start").disabled,false);
+  assert.match(p.role("window-bounds").textContent,/X 1\.0000.*3\.0000.*Y 2\.0000.*4\.0000/);
+  await p.role("start").click();assert.equal(p.calls.at(-1)[1].window_profile_revision,"window-rev1");
+  assert.equal("max_tiles" in p.calls.at(-1)[1],false);assert.equal("centering_tolerance_px" in p.calls.at(-1)[1],false);
+  p.windows({selected_id:null,profiles:[]});await p.ui._test.refreshWindows();assert.equal(p.role("start").disabled,true);p.ui.hide();
+});
+
+test("grid preview is read-only and shows the saved rectangle and bounded grid points",async()=>{
+  const grid={total:4,rows:2,columns:2,completed:0,remaining:4,points:[{x:1,y:2},{x:3,y:2},{x:3,y:4},{x:1,y:4}]};
+  const p=setup(path=>path==="references"?refs():path==="scan/plan"?{grid}:ready());await p.ui.show();p.calls.length=0;
+  await p.role("gridPreview").click();assert.deepEqual(p.calls.map(c=>c.slice(0,2)),[["scan/plan",{window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:200}]]);
+  assert.match(p.role("preview-message").textContent,/4.*2 × 2/);
+  assert.equal(walk(p.role("map")).filter(n=>n.getAttribute("class")==="sss-grid-point").length,4);
+  assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-window-outline"));
+  assert.equal(p.role("max_tiles"),undefined);assert.equal(p.role("centering_tolerance_px"),undefined);
+  p.role("step_px").type("8");assert.match(p.role("preview-message").textContent,/without moving/);p.ui.hide();
+});
+
+test("fixed grid progress replaces edge controls and retains below-threshold ranked captured views",async()=>{
+  const p=setup();await p.ui.show();const run={...survey(),workflow:"fixed_window_v1",grid:{total:12,completed:5,remaining:7,rows:3,columns:4,points:[{x:1,y:2}]},window_profile:windows().profiles[0]};
+  run.top_candidates.forEach(row=>{row.confidence_score=40;row.accepted=false;});p.ui._test.apply({...ready(),run});
+  assert.equal(p.role("count-searched").textContent,"Completed grid positions5");assert.equal(p.role("count-readyViews").textContent,"Remaining7");assert.equal(p.role("count-gridTotal").textContent,"Planned positions12");assert.equal(p.role("count-gridShape").textContent,"Rows × columns3 × 4");
+  assert.equal(p.role("boundary"),undefined);assert.equal(p.role("image-edge"),undefined);assert.equal(p.role("count-deferredViews"),undefined);
+  const cards=walk(p.role("ranking-cards")).filter(n=>n.getAttribute("data-role")==="sss-ranked-candidate");assert.equal(cards.length,5);assert.match(cards[0].textContent,/40\.0 \/ 100Below threshold/);assert.doesNotMatch(cards[0].textContent,/Estimated target/);assert.match(p.role("ranking").textContent,/even below threshold/);
+  p.ui._test.apply({...ready(),run:{...run,status:"completed",grid:{...run.grid,completed:12,remaining:0},result:{status:"best_view_positioned"},selection:{status:"positioned",candidate_id:"area0",actual_rotations:{x:1,y:2}},winning_view:{observation_id:"o0",position:{x:1,y:2,insert:3},confidence_score:40,footprint_rotations:[[0,1],[2,1],[2,3],[0,3]]}}});
+  assert.match(p.role("winning-view").textContent,/1\.0000 \/ 2\.0000.*40\.0.*later 20×/);assert.match(p.role("result").textContent,/Returned to best captured view/);assert.match(p.role("ranking-status").textContent,/planned grid is complete/);assert(p.calls.every(c=>c.length===1));p.ui.hide();
+});
+
+test("historical adaptive reports remain readable but cannot resume",async()=>{
+  const p=setup();await p.ui.show();
+  assert.equal(p.role("scan_pace"),undefined);assert.equal(p.role("step_px").value,"200");
+  assert.equal(p.role("step_px").getAttribute("min"),"1");assert.equal(p.role("step_px").getAttribute("max"),"2000");
+  const grid={adaptive:true,total:null,remaining:null,total_min:12,total_max:48,rows:3,rows_completed:1,completed:6,current_gap_px:160,points:[{x:1,y:2}]};
+  const run={...survey(),status:"paused",can_resume:true,workflow:"adaptive_fixed_window_v1",grid};
+  p.ui._test.apply({...ready(),run});assert.match(p.role("spacing").textContent,/Saved adaptive gap: 160 px/);
+  assert.equal(p.role("resume").disabled,true);assert.match(p.role("resume-reason").textContent,/Start a new constant-spacing search/);
+  assert.equal(p.role("count-rowsDone").textContent,"Rows complete1 / 3");assert.equal(p.role("count-viewRange").textContent,"Possible view count12–48");
+  assert.equal(p.role("count-gridTotal"),undefined);assert.equal(p.role("count-readyViews"),undefined);
+  const cards=walk(p.role("ranking-cards")).filter(n=>n.getAttribute("data-role")==="sss-ranked-candidate");assert.equal(cards.length,5);assert.doesNotMatch(cards[0].textContent,/Estimated target/);
+  p.ui.hide();
+});
+
+test("calibrated image geometry limits spacing before Start or Preview",async()=>{
+  const p=setup();await p.ui.show();const current=parent();current.calibration.xy.profiles[0].bindings={width:2592,height:1944};p.ui.update(current);
+  assert.equal(p.role("step_px").getAttribute("max"),"972");
+  p.role("step_px").type("973");assert.equal(p.role("start").disabled,true);assert.equal(p.role("gridPreview").disabled,true);assert.match(p.role("readiness").textContent,/972 pixels/);
+  p.role("step_px").type("800");assert.equal(p.role("start").disabled,false);await p.role("start").click();assert.equal(p.calls.at(-1)[1].step_px,800);assert.equal("scan_pace" in p.calls.at(-1)[1],false);
+  p.ui.hide();
+});
+
+test("automatic search selects only a ready 5x profile without device commands",async()=>{
+  const selections=[],p=setup(undefined,{onSelectProfile:id=>selections.push(id)});await p.ui.show();p.calls.length=0;
+  const current=parent();current.calibration.xy.profiles.push({id:"draft",name:"Draft 5x",objective:"5x",complete:false},{id:"xy20",name:"XY 20x",objective:"20x",complete:true});p.ui.update(current);
+  assert.doesNotMatch(p.role("profile").textContent,/20x/);assert.equal(p.role("profile").children.find(n=>n.value==="draft"||n.getAttribute("value")==="draft").disabled,true);
+  await p.role("profile").change("xy5");assert.deepEqual(selections,["xy5"]);assert.equal(p.calls.length,0);p.ui.hide();
 });

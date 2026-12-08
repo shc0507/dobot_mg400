@@ -6,9 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 from test_sample_search_scan import scan as scan
-from test_sample_search_scan import start, wait
+from test_sample_search_scan import scored, start, wait
 from test_sample_search_settlement import Clock
-from test_sample_search_survey_workflow import scored
 
 from orchestrator.sample_search.acquisition import LiveAcquisition
 from orchestrator.sample_search.scan_readiness import ScanReadiness
@@ -134,10 +133,10 @@ def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_s
     manager, _, adapter, _ = case.scan
     case.console.behaviors = [first_result, "ok"]
     epoch = adapter.epoch
-    run = wait(manager, start(case.scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
 
-    assert run["status"] == "incomplete", run
-    assert run["reason"] == "view_budget"
+    assert run["status"] == "paused", run
+    assert run["reason"] == "operator_pause"
     assert run["views_used"] == 2
     assert len(adapter.moves) == 1
     assert len(case.console.commands) >= 2
@@ -146,7 +145,7 @@ def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_s
     assert adapter.epoch == epoch and not case.console.stops
     assert not adapter.commands  # No repeated or implicit autofocus.
     assert run["top_candidates"][0]["confidence_score"] == 85
-    assert not run.get("selection") and not run["coverage"]["survey_complete"]
+    assert not run.get("selection") and run["grid"]["remaining"] > 0
     assert {entry["code"] for entry in run["log"]} >= {
         "stage_move_retry",
         "stage_move_recovered",
@@ -158,9 +157,11 @@ def test_retry_of_top_axis_does_not_repeat_completed_bottom_move(live_scan):
     case = live_scan
     manager, _, adapter, _ = case.scan
     case.console.behaviors = ["ok", "miss", "ok"]
-    run = wait(manager, start(case.scan, max_tiles=2, initial_autofocus=False))
+    adapter.position["x"] -= 0.1
+    adapter.position["y"] -= 0.1
+    run = wait(manager, start(case.scan, pause_after=1, initial_autofocus=False))
 
-    assert run["status"] == "incomplete", run["message"]
+    assert run["status"] == "paused", run["message"]
     assert [command["motor"] for command in case.console.commands] == ["bottom", "top", "top"]
     assert case.console.commands[1] == case.console.commands[2]
     assert run["observations"][-1]["position_rotations"] == adapter.position
@@ -195,7 +196,7 @@ def test_exhaustion_preserves_native_cause_after_cleanup_cancels_search(live_sca
 
     monkeypatch.setattr(case.transfer, "operation_state", after_cleanup)
     token = owner._token("page")
-    run = wait(manager, start(case.scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
 
     assert len(case.console.commands) == 11
     assert all(params == case.console.commands[0] for params in case.console.commands)
@@ -217,7 +218,7 @@ def test_search_does_not_retry_stop_fault_or_unknown_command(live_scan, outcome)
     case = live_scan
     manager, _, adapter, _ = case.scan
     case.console.behaviors = [outcome]
-    run = wait(manager, start(case.scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
 
     assert len(case.console.commands) == 1
     assert len(adapter.moves) == 1 and run["views_used"] == 1
@@ -253,14 +254,14 @@ def test_search_context_change_prevents_retry_and_keeps_its_original_reason(live
     case.console.before_completion = change_context
     run = wait(
         manager,
-        start(case.scan, max_tiles=2, max_seconds=30, initial_autofocus=False),
+        start(case.scan, max_seconds=30, initial_autofocus=False),
     )
 
-    assert len(case.console.commands) == 1
+    assert len(case.console.commands) == (2 if change == "time_budget" else 1)
     assert run["views_used"] == 1 and not run.get("selection")
     if change == "time_budget":
-        assert run["status"] == "incomplete" and run["reason"] == "time_budget", run["message"]
-        assert "search time limit" in run["message"]
+        assert run["status"] == "paused" and run["reason"] == "time_budget", run["message"]
+        assert "time allowance" in run["message"]
     else:
         assert "selected 5x XY calibration changed" in run["message"], run["message"]
     assert "cancelled" not in run["message"].lower()

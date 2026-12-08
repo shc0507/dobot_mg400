@@ -16,7 +16,6 @@ PROFILE_ROOT = Path("/var/lib/mg400/calibration/sample-search")
 EVIDENCE_ROOT = Path("/var/lib/mg400/runs/sample-search")
 FIELDS = {
     "capture": {"kind"},
-    "coordinates/preview": {"point", "destination", "observation_id"},
     "autofocus": {"focus_roi"},
     "objective": {"objective"},
     "calibration/point": {"observation_id", "pixel"},
@@ -118,6 +117,10 @@ def register(blueprint, service):
     from .sample_search_scan import register as register_scan
 
     register_scan(blueprint, lambda: get_sample_search(service), page)
+
+    from .sample_search_windows import register as register_windows
+
+    register_windows(blueprint, lambda: get_sample_search(service), page)
 
     @blueprint.get("/state")
     def state():

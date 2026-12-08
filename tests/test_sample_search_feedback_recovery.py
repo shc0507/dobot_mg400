@@ -94,7 +94,7 @@ def test_scan_waits_for_other_axis_feedback_before_resuming_or_retrying(
     case = live_scan
     manager, _, adapter, _ = case.scan
     gap = FeedbackGap(case, monkeypatch)
-    job = start(case.scan, max_tiles=2, initial_autofocus=False)
+    job = start(case.scan, pause_after=2, initial_autofocus=False)
     waiting = gap.waiting()
     assert manager.current["views_used"] == 1
     assert waiting["position_retry"]["retries_used"] == 0
@@ -103,8 +103,8 @@ def test_scan_waits_for_other_axis_feedback_before_resuming_or_retrying(
     gap.complete(outcome)
     run = wait(manager, job)
 
-    assert run["status"] == "incomplete", run["message"]
-    assert run["reason"] == "view_budget" and run["views_used"] == 2
+    assert run["status"] == "paused", run["message"]
+    assert run["reason"] == "operator_pause" and run["views_used"] == 2
     assert not case.console.stops and not run.get("selection")
     assert not adapter.commands
     same_axis = [row for row in case.console.commands if row["motor"] == gap.target["motor"]]
@@ -131,7 +131,7 @@ def test_stop_and_fault_interrupt_feedback_wait_without_another_command(
     gap = FeedbackGap(case, monkeypatch)
     store = owner.stores["xy"]
     replacement = store.save(store.selected("5x"), as_new=True)
-    job = start(case.scan, max_tiles=2, initial_autofocus=False)
+    job = start(case.scan, pause_after=2, initial_autofocus=False)
     gap.waiting()
     if event == "stop":
         owner.cancel()
@@ -168,8 +168,12 @@ def test_scan_feedback_timeout_keeps_diagnostics_through_cleanup(live_scan, monk
     monkeypatch.setattr(transfer_feedback, "FEEDBACK_TIMEOUT", 0.2)
     case = live_scan
     manager, _, _, _ = case.scan
+    # CompletionFeedback uses a wall clock. Use the same clock domain here;
+    # the fixture's instantaneous fake sleep can otherwise exhaust readiness's
+    # simulated 10 seconds before 0.2 real seconds have elapsed.
+    manager.clock, manager.readiness_sleep = time.monotonic, time.sleep
     gap = FeedbackGap(case, monkeypatch)
-    job = start(case.scan, max_tiles=2, initial_autofocus=False)
+    job = start(case.scan, pause_after=2, initial_autofocus=False)
     gap.waiting()
     run = wait(manager, job)
 
@@ -195,8 +199,10 @@ def test_scan_feedback_timeout_keeps_diagnostics_through_cleanup(live_scan, monk
 def test_already_at_target_native_result_does_not_log_a_failed_attempt(live_scan):
     case = live_scan
     manager, _, adapter, _ = case.scan
-    run = wait(manager, start(case.scan, max_tiles=1, initial_autofocus=False))
+    case.console.behaviors = ["ok"]
+    run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
     target = {axis: adapter.position[axis] for axis in ("x", "y")}
+    case.console.commands.clear()
     case.transfer.start_coordinates("page", target, stop_epoch=adapter.epoch, position_retries=10)
     assert case.transfer.operation["done"].wait(2)
     operation = case.transfer.operation_state("page")

@@ -1,13 +1,10 @@
 """Only healthy, completed XY arrival differences become retained scan warnings."""
 
-import copy
 import json
 
 import pytest
-from test_sample_search_scan import no_match, start, start_legacy, wait
+from test_sample_search_scan import no_match, start, wait
 from test_sample_search_scan import scan as scan
-from test_sample_search_scan_recovery import self_match
-from test_sample_search_scan_steps import target_match
 from test_sample_search_settlement import Clock
 
 from orchestrator.sample_search.scan_diagnostics import MAX_LOG_ENTRIES, append_log
@@ -34,15 +31,14 @@ def test_completed_mismatch_records_actual_image_and_footprint_without_retry(sca
         return no_match()
 
     manager.matcher = match
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
-    assert run["status"] == "incomplete", run["message"]
-    assert len(adapter.moves) == 2 and adapter.moves[0] != adapter.moves[1]
-    assert len(run["motion_views"]) == 2 and not adapter.stops
+    run = wait(manager, start(scan, initial_autofocus=False))
+    assert run["status"] == "completed", run["message"]
+    assert len(adapter.moves) == 3 and adapter.moves[0] != adapter.moves[1]
+    assert len(run["tiles"]) == 4 and not adapter.stops
     saved = manager.records.load(run["id"])
     warnings = [item for item in run["log"] if item["code"] == "stage_target_mismatch"]
-    assert len(warnings) == 2 and saved["log"] == run["log"]
+    assert len(warnings) == 3 and saved["log"] == run["log"]
     assert json.loads(manager.artifact(run["id"], "report.json").read_text())["log"] == run["log"]
-    assert run["log"][-1]["severity"] == "warning"
     for index, entry in enumerate(warnings):
         assert entry["timestamp"] and entry["severity"] == "warning"
         details = entry["details"]
@@ -51,18 +47,15 @@ def test_completed_mismatch_records_actual_image_and_footprint_without_retry(sca
         assert details["tolerance_rotations"] == {"x": 0.001, "y": 0.001}
         assert not details["axes"]["x"]["within_tolerance"]
         assert details["axes"]["x"]["error_counts"] > details["axes"]["x"]["tolerance_counts"]
-        actual = run["motion_views"][index]["position_rotations"]
+        actual = run["tiles"][index + 1]["position_rotations"]
         assert actual == matched_positions[index + 1]
         assert actual["x"] == pytest.approx(adapter.moves[index]["x"] + 0.03)
         tile = run["tiles"][index + 1]
         assert tile["position_rotations"] == actual
-        assert tile["footprint"] == footprint(saved["plan"], actual)
-        assert tile["footprint"] == saved["plan"]["tiles"][tile["tile_id"]]["footprint"]
+        assert tile["footprint"] == footprint(saved["grid"], actual)
         assert tile["movement_warning"] == entry
     assert saved["context"]["position"] == adapter.position
     assert run["planned_step"]["arrival_status"] == "warning"
-    assert sum(gap["reason"] == "stage_target_mismatch" for gap in run["coverage"]["gaps"]) == 2
-    assert not run["coverage"]["coverage_complete"]
 
 
 @pytest.mark.parametrize(
@@ -132,7 +125,7 @@ def test_arrival_problem_remains_failure_before_warning_or_capture(scan, problem
             adapter.position["x"] = 101
 
     adapter.stage, adapter.move = state, moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed", run["message"]
     assert len(adapter.moves) == 1 and adapter.serial == serial[0]
     assert not run.get("motion_views")
@@ -152,7 +145,7 @@ def test_native_error_is_not_an_arrival_warning(scan, message):
         raise ValueError(message)
 
     adapter.move = failed
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed" and not run["can_resume"]
     assert run["message"] == message
     assert not run.get("motion_views")
@@ -172,9 +165,12 @@ def test_capture_error_retains_earlier_arrival_warning_and_error(scan):
         adapter.capture_error = ValueError("Camera unavailable")
 
     adapter.move = moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed" and run["message"] == "Camera unavailable"
-    assert [item["code"] for item in run["log"]] == ["stage_target_mismatch", "operation_failed"]
+    assert [item["code"] for item in run["log"]][-2:] == [
+        "stage_target_mismatch",
+        "operation_failed",
+    ]
     assert manager.records.load(run["id"])["log"] == run["log"]
     assert len(adapter.moves) == 1
 
@@ -192,39 +188,11 @@ def test_warning_checkpoint_failure_blocks_capture_and_next_motion(scan, monkeyp
         return save(run)
 
     monkeypatch.setattr(manager.records, "save", fail)
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed" and run["reason"] == "storage_error"
     assert len(adapter.moves) == 1 and adapter.serial == serial[0]
     assert not run.get("motion_views")
     assert adapter.stops == ["stage", "microscope"]
-
-
-def test_legacy_centering_does_not_repeat_warned_target_and_search_continues(scan):
-    manager, _, adapter, _ = scan
-    desired = {"x": adapter.position["x"] + 1, "y": adapter.position["y"] + 0.5}
-    matched = target_match(adapter, desired)
-    move = adapter.move
-
-    def accepted_without_progress(page, target, check):
-        if not adapter.moves:
-            check()
-            adapter.moves.append(copy.deepcopy(target))
-        else:
-            move(page, target, check)
-
-    def match(*args, **kwargs):
-        # The initial candidate remains visible after the failed arrival. Later
-        # frontier views have no target and must continue under the view budget.
-        return matched() if len(adapter.moves) <= 1 else no_match()
-
-    adapter.move, manager.matcher = accepted_without_progress, match
-    run = wait(manager, start_legacy(scan, max_tiles=4, step_px=30, initial_autofocus=False))
-    assert run["status"] == "incomplete", run["message"]
-    assert len(adapter.moves) == 3 and adapter.moves[1] != adapter.moves[0]
-    assert run["views_used"] == 4 and not adapter.stops
-    assert run["centering_outcomes"][0]["status"] == "uncentered"
-    assert any(item["code"] == "centering_target_not_retried" for item in run["log"])
-    assert manager.records.load(run["id"])["continuation"] is None
 
 
 def test_diagnostics_support_old_records_and_bound_retained_entries():
@@ -233,50 +201,3 @@ def test_diagnostics_support_old_records_and_bound_retained_entries():
         append_log(run, "warning", "example", str(index))
     assert len(run["log"]) == MAX_LOG_ENTRIES and run["log_dropped"] == 3
     assert run["log"][0]["message"] == "3" and run["log"][-1]["phase"] == "matching"
-
-
-def test_legacy_resume_uses_latest_uncentered_view_without_restarting_from_old_image(
-    scan, monkeypatch
-):
-    from orchestrator.sample_search import scan_runtime
-
-    manager, _, adapter, _ = scan
-    desired = {"x": adapter.position["x"] + 1, "y": adapter.position["y"] + 0.5}
-    matched = target_match(adapter, desired)
-    move, center = adapter.move, scan_runtime.center_candidate
-    centering_inputs, returned = [], []
-
-    def moved(page, target, check):
-        if len(adapter.moves) == 1:
-            check()
-            adapter.moves.append(copy.deepcopy(target))
-        else:
-            move(page, target, check)
-            if len(adapter.moves) == 1:
-                manager.pause(page, manager.current["id"])
-
-    def match(reference, image, lens, *args, **kwargs):
-        if reference.name != "reference.png":
-            return self_match(manager, adapter, lens)
-        return matched() if len(adapter.moves) <= 2 else no_match()
-
-    def centered(runtime, observation, visible, result):
-        centering_inputs.append(observation["id"])
-        value = center(runtime, observation, visible, result)
-        if value is not None:
-            returned.append(value[0]["id"])
-        return value
-
-    adapter.move, manager.matcher = moved, match
-    monkeypatch.setattr(scan_runtime, "center_candidate", centered)
-    run = wait(manager, start_legacy(scan, max_tiles=6, step_px=30, initial_autofocus=False))
-    assert run["status"] == "paused" and run["can_resume"]
-    assert manager.records.load(run["id"])["continuation"]
-    manager.resume("page", run["id"])
-    resumed = wait(manager, manager.active)
-    assert resumed["status"] == "incomplete", resumed["message"]
-    assert len(centering_inputs) == 2 and len(returned) == 1
-    assert returned[0] != centering_inputs[-1]
-    assert resumed["centering_skipped_observation"] == returned[0]
-    assert len(adapter.moves) >= 3 and adapter.moves[2] != adapter.moves[1]
-    assert not adapter.stops

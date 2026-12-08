@@ -1,10 +1,15 @@
-"""Pure pixel-bounded absolute XY targets; no device dispatch or timed jogs."""
+"""Pure absolute XY targets; no device dispatch or timed jogs."""
 
 import numpy as np
 
 from stage_controller.protocol import ENCODER_COUNTS_PER_ROTATION, POSITION_LIMIT, target_counts
 
 from .registration import _matrix, vector
+
+
+def motion_step(run):
+    """Use the pinned pixel spacing for travel between scan fields and retries."""
+    return run["settings"].get("step_px", 200)
 
 
 def pixel_step(value):
@@ -27,13 +32,36 @@ def validate_step(step_px, dimensions):
     return step_px
 
 
+def positioning_leg(current_rotations, target_rotations, matrix_px_per_rotation):
+    """Return a native-quantized absolute XY target without a scan-spacing cap.
+
+    Only the runtime's first-field and best-view positioning paths use this
+    helper. Native bounds and all command-admission checks still apply there.
+    """
+    matrix = _matrix(matrix_px_per_rotation)
+    current = np.array(vector([current_rotations[a] for a in ("x", "y")]))
+    target = np.array(vector([target_rotations[a] for a in ("x", "y")]))
+    if any(abs(value) > POSITION_LIMIT for value in (*current, *target)):
+        raise ValueError("The requested coordinates exceed the native encoder range.")
+    position = np.array([target_counts(float(value)) for value in target]) / (
+        ENCODER_COUNTS_PER_ROTATION
+    )
+    return {
+        "target_rotations": {axis: float(value) for axis, value in zip(("x", "y"), position)},
+        "reaches_target": True,
+        "fraction": 1.0,
+        "path_px": float(np.linalg.norm(matrix, axis=0) @ np.abs(position - current)),
+        "remaining_px": 0.0,
+    }
+
+
 def next_leg(current_rotations, target_rotations, matrix_px_per_rotation, *, step_px=200):
     """Return one absolute XY target bounded along the native Y-then-X path.
 
     The sum of each axis's calibrated pixel travel bounds every point along the
     sequential move, including cross-axis image coupling. The caller must wait
-    for measured arrival, capture again, and use that new pose for the next leg.
-    This limit is a calibrated estimate, not a guarantee about an unseen rim.
+    for settled encoder arrival and use the measured pose for the next leg.
+    Capture at planned grid fields; transit legs do not require images.
     """
     step = pixel_step(step_px)
     matrix = _matrix(matrix_px_per_rotation)

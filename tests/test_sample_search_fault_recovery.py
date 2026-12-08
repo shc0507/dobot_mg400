@@ -77,7 +77,7 @@ def install(scan, monkeypatch):
 def recovery(scan, monkeypatch):
     h = install(scan, monkeypatch)
 
-    def launch(page, run, *, resume):
+    def launch(page, run, *, resume, token):
         h.manager.current = run
         h.job = {
             "page": page,
@@ -345,13 +345,47 @@ def test_full_scan_recovers_fault_at_capture_then_continues(scan, monkeypatch):
             h.faults["bottom"] = "direction"
 
     h.adapter.capture_hook = inject
-    run = wait(h.manager, start(scan, initial_autofocus=False, max_tiles=3))
-    assert run["status"] == "incomplete", run
-    assert run["reason"] == "view_budget"
+    run = wait(h.manager, start(scan, initial_autofocus=False))
+    assert run["status"] == "completed", run
+    assert run["reason"] == "no_scored_view"
     assert len(run["tiles"]) >= 1
     assert len(h.clears) == 1
     assert h.manager.fault_statistics.snapshot()["recovered"] == 1
     assert len(h.adapter.moves) >= 1
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_fault_after_known_move_completion_recovers_during_settlement(scan, monkeypatch, delayed):
+    h = install(scan, monkeypatch)
+    move = h.adapter.move
+    fired = False
+    reads = 0
+
+    def moved(*args):
+        nonlocal fired
+        move(*args)
+        if not fired and not delayed:
+            fired = True
+            h.faults["bottom"] = "direction"
+
+    def reading(value):
+        nonlocal fired, reads
+        if delayed and (h.manager.active or {}).get("settling"):
+            reads += 1
+            if reads >= 3 and not fired:
+                fired = True
+                h.faults["bottom"] = "direction"
+                next(axis for axis in value["motors"] if axis["id"] == "bottom")["fault"] = (
+                    "direction"
+                )
+
+    monkeypatch.setattr(h.adapter, "move", moved)
+    h.read_hook = reading
+    run = wait(h.manager, start(scan, initial_autofocus=False))
+    assert run["status"] == "completed", run["message"]
+    assert len(h.clears) == 1
+    assert h.manager.fault_statistics.snapshot()["recovered"] == 1
+    assert run["grid"]["completed"] == run["grid"]["total"]
 
 
 def test_repeated_reports_cannot_confirm_stopped_stage(recovery):

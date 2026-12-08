@@ -27,6 +27,8 @@ def test_bottom_global_cooldown_delays_top_dispatch_without_repeating_bottom(
     manager, _, adapter, _ = case.scan
     clock = clocked(case.scan)
     case.console.behaviors = ["ok"]
+    adapter.position["x"] -= 0.1
+    adapter.position["y"] -= 0.1
     guard = ScanReadiness.stage_retry_guard
     stage, command = adapter.stage, case.console.command
     deadline = None
@@ -56,9 +58,9 @@ def test_bottom_global_cooldown_delays_top_dispatch_without_repeating_bottom(
     monkeypatch.setattr(ScanReadiness, "stage_retry_guard", before_axis)
     monkeypatch.setattr(adapter, "stage", read)
     monkeypatch.setattr(case.console, "command", dispatch)
-    run = wait(manager, start(case.scan, max_tiles=2, initial_autofocus=False))
+    run = wait(manager, start(case.scan, pause_after=1, initial_autofocus=False))
 
-    assert run["reason"] == "view_budget", run["message"]
+    assert run["reason"] == "operator_pause", run["message"]
     assert [motor for motor, _ in sent] == ["bottom", "top"]
     assert sent[1][1] - sent[0][1] >= 1
     assert not case.console.stops and not adapter.commands
@@ -91,7 +93,7 @@ def test_positioning_not_ready_uses_one_ten_second_deadline(scan, flicker):
         armed, captured = True, adapter.serial
 
     adapter.stage, adapter.move = read, moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
 
     assert run["reason"] == "readiness_timeout", run["message"]
     assert clock() == pytest.approx(10)
@@ -125,7 +127,7 @@ def test_native_stop_and_fault_interrupt_cooldown_wait_immediately(scan, blocker
         armed = True
 
     adapter.stage, adapter.move = read, moved
-    run = wait(manager, start(scan, max_tiles=3, initial_autofocus=False))
+    run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
 
     assert run["status"] in {"failed", "cancelled"}
     assert run["reason"] != "readiness_timeout" and clock() < 1
@@ -153,7 +155,7 @@ def test_accepted_running_move_does_not_require_positioning_ready_or_replay(live
         return value
 
     monkeypatch.setattr(adapter, "stage", read)
-    job = start(case.scan, max_tiles=2, initial_autofocus=False)
+    job = start(case.scan, pause_after=2, initial_autofocus=False)
     assert gap.started.wait(2)
     assert observed.wait(2)
     assert len(case.console.commands) == 1
@@ -161,8 +163,8 @@ def test_accepted_running_move_does_not_require_positioning_ready_or_replay(live
     gap.complete()
     run = wait(manager, job)
 
-    assert run["reason"] == "view_budget", run["message"]
-    assert [row["motor"] for row in case.console.commands] == ["bottom", "top"]
+    assert run["reason"] == "operator_pause", run["message"]
+    assert [row["motor"] for row in case.console.commands] == ["top"]
     assert not case.console.stops
 
 

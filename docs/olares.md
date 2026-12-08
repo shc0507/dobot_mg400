@@ -288,7 +288,7 @@ change 事件把新规则应用到已连接的 USB、TTY 和视频设备节点�
 Angetube Live Camera（`camera1`）和腕部摄像头（`camera5`）支持 `3840x2160@30` MJPEG。
 
 坩埚摄像头（Arducam B0497）只输出 YUYV，不输出 MJPEG。软件按 by-id 名称识别它，名称以 `usb-Arducam_Arducam_B0497_` 开头。
-对这台摄像头，go2rtc 启动 ffmpeg。ffmpeg 读取摄像头的 YUYV，把 MJPEG（`-q:v 3`）写入管道。管道没有 RTP 宽度限制，因此帧宽可以超过 2040 像素。只有观看者或单帧读取该流时，ffmpeg 才运行。
+对这台摄像头，go2rtc 启动 ffmpeg。ffmpeg 读取摄像头的 YUYV，把 MJPEG（`-q:v 3`）写入管道。管道没有 RTP 宽度限制，因此帧宽可以超过 2040 像素。
 软件对这台摄像头只接受以下 YUYV 模式：
 
 ```text
@@ -316,6 +316,11 @@ MG400_MICROSCOPE_SIDE_STREAM=camera3
 
 只有宽度不超过 1280 且高度不超过 720 的流会预加载。腕部摄像头和坩埚摄像头的流在任何模式下都预加载。
 停止视频流可能使坩埚摄像头的 USB 固件卡死，须重新插拔才能恢复，因此它的流不停止。
+go2rtc 停止该流时，向 ffmpeg 发送 SIGTERM（`#killsignal=15`），不用默认的 SIGKILL。ffmpeg 收到后先读完当前帧，再关闭摄像头。使固件卡死的是落在帧末尾附近的停止。SIGTERM 后 5 s ffmpeg 仍在运行时，go2rtc 发送 SIGKILL（`#killtimeout=5`）。
+以下情况仍可能在帧内任意时刻停止该流：
+
+- `systemctl stop` 或 `restart` `mg400-camera-capture`，以及主机关机或重启。此时 ffmpeg 先收到 systemd 的 SIGTERM，go2rtc 的线程每退出 1 个、把它交给下一个线程时，内核再发 1 次。第 4 个信号到达时，ffmpeg 立即退出。要重新加载 go2rtc 配置，改为发送 `POST http://127.0.0.1:1984/api/restart`：此时 ffmpeg 只收到 1 或 2 个信号。
+- ffmpeg 崩溃、超过 5 s 后的 SIGKILL、USB 断开。
 浏览器关闭后，预加载的流继续采集。
 更大的流在视频流、显微镜或单帧读取请求时启动。
 显微镜服务在 `select_objective`、其他相机引导操作和校准采集期间读取侧视流。

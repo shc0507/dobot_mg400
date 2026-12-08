@@ -459,8 +459,8 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 目标为 `/var/lib/mg400/twin/twin.glb`，权限为 `0640`。该资源属于 `orch`。
 安装不必包含它。没有它时，实时台面工作区显示无法加载模型。
 
-`twin-collision` 对应本仓库 `twin-collision-v2` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
-大小为 3,164,921 字节，SHA-256 为 `5ce043aadb397e2da3237a026c540963a9082fe7f9f524c2034209e651dcc6ef`。
+`twin-collision` 对应本仓库 `twin-collision-v3` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
+大小为 4,398,751 字节，SHA-256 为 `012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8`。
 目标为 `/var/lib/mg400/twin/collision.json`，权限为 `0640`。该资源属于 `orch`。
 没有它时，`labctl robot move` 拒绝每个不带 `--no-collision-check` 的移动。见[碰撞检查](agent-cli.md#碰撞检查)。
 

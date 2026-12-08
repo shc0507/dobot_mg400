@@ -134,14 +134,16 @@ class CameraConfig:
 
     @property
     def held(self):
-        """Streams that go2rtc holds open: each preloaded stream and the wrist camera.
+        """Streams that go2rtc holds open: each preloaded stream, the wrist camera and the
+        crucible camera.
 
-        The wrist camera can refuse an open after a stream stop, so its stream does not stop.
+        The wrist camera can refuse an open after a stream stop. A stream stop can hang the
+        firmware of the crucible camera until a replug. So their streams do not stop.
         """
         return tuple(
             stream
             for stream, device in zip(self.streams, self.devices)
-            if stream in self.preloaded or device in self.wrist
+            if stream in self.preloaded or device in self.wrist or yuyv(device)
         )
 
     def large(self, side=""):

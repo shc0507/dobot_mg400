@@ -298,7 +298,7 @@ The software accepts only these YUYV modes for this camera:
 1280x720@90, 1280x720@60, 1280x720@30, 1280x720@15, 1280x720@10
 ```
 
-The MJPEG encode of a `3840x2160` stream uses about 1 CPU core. A stream of `1920x1080` or more is not preloaded.
+The MJPEG encode of a `3840x2160` stream uses about 1 CPU core. A stream of `1920x1080` or more is not preloaded, except the streams of the wrist camera and the crucible camera.
 
 With an empty list, ordinary streams use `1280x720@30`, the crucible camera uses `1920x1080@30`, and `MG400_MICROSCOPE_SIDE_STREAM` uses `3840x2160@30`.
 An explicit list overrides these defaults, including the side stream. Remove an old `MG400_CAMERA_CAPTURE_SIZES` entry: when it is set together with `MG400_CAMERA_MODES`, the installer, `labctl`, and the preview service refuse to run.
@@ -315,7 +315,8 @@ MG400_CAMERA_MODES=3840x2160@30,1280x720@30,1280x720@30,1920x1080@30,3840x2160@3
 MG400_MICROSCOPE_SIDE_STREAM=camera3
 ```
 
-Only streams with width at most 1280 and height at most 720 are preloaded. The stream of the wrist camera is preloaded at each mode.
+Only streams with width at most 1280 and height at most 720 are preloaded. The streams of the wrist camera and the crucible camera are preloaded at each mode.
+A stream stop can hang the crucible camera's USB firmware until a replug, so its stream does not stop.
 Preloaded capture continues when the browser is closed.
 Larger streams start when a video stream, microscope, or still consumer requests them.
 The microscope service reads its side stream during `select_objective`, other camera-guided operations, and calibration captures.
@@ -416,7 +417,7 @@ If the host recognizes neither the hub nor the cameras, a preview service restar
 
 If the host recognizes the cameras but the stream frame rate is very low, run
 `curl -s http://127.0.0.1:1984/api/preload` on the Olares host.
-Check that the output includes each configured stream whose width is at most 1280 and height is at most 720.
+Check that the output includes each configured stream whose width is at most 1280 and height is at most 720, the wrist camera and the crucible camera.
 If an expected preload is missing, run `labctl restart camera`, wait 2 seconds, and query again.
 Preloading might not start if a device is missing when the capture service starts.
 The console video streams reconnect automatically. The configured `camera<N>.jpg` single-frame endpoints can be slow when a stream starts on demand.

@@ -455,13 +455,13 @@ Its size is 23,492,765 bytes. Its SHA-256 is `6edc5c963bd8c9cc3a3e8734d68dd4ae8d
 The destination is `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`, with permissions `0640`. The asset belongs to `vision`.
 Installation does not require it. Without it, the vision service uses `vision-weights` for the wrist camera. See [Settings](vision.en.md#settings).
 
-The `twin-model` entry specifies `twin.glb` in the `twin-model-v3` release of the private asset repository. It is the 3D bench model of the AI Chemistry Console Twin workspace.
-Its size is 3,730,804 bytes. Its SHA-256 is `11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a`.
+The `twin-model` entry specifies `twin.glb` in the `twin-model-v4` release of the private asset repository. It is the 3D bench model of the AI Chemistry Console Twin workspace.
+Its size is 3,952,092 bytes. Its SHA-256 is `88f96121a98f11209e32cd01048d85793e37689c5e1e2755072e1ccf7c2a7296`.
 The destination is `/var/lib/mg400/twin/twin.glb`, with permissions `0640`. The asset belongs to `orch`.
 Installation does not require it. Without it, the Twin workspace shows that it cannot load the model.
 
-The `twin-collision` entry specifies `collision.json` in the `twin-collision-v3` release of the private asset repository. It is the collision world of the bench twin: convex hulls and the joint tree of the arm and the bench.
-Its size is 4,398,751 bytes. Its SHA-256 is `012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8`.
+The `twin-collision` entry specifies `collision.json` in the `twin-collision-v4` release of the private asset repository. It is the collision world of the bench twin: convex hulls and the joint tree of the arm and the bench.
+Its size is 4,385,047 bytes. Its SHA-256 is `a2649aff9666ade01c40646e174d66c0c674df627d4da8093fa691849e3f8b80`.
 The destination is `/var/lib/mg400/twin/collision.json`, with permissions `0640`. The asset belongs to `orch`.
 Without it, `labctl robot move` refuses each move that does not have `--no-collision-check`. See [Collision check](agent-cli.en.md#collision-check).
 

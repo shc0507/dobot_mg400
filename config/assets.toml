@@ -1,5 +1,5 @@
 # Assets with auth = "github-token" are release assets of the private repository
-# shc0507/dobot_mg400-assets (tags vision-wrist-model-v2, twin-model-v3, twin-collision-v3).
+# shc0507/dobot_mg400-assets (tags vision-wrist-model-v2, twin-model-v4, twin-collision-v4).
 
 [vision-weights]
 url = "https://github.com/shc0507/dobot_mg400/releases/download/vision-model-v1/chip-arm-yolo26s-seg-v1.pt"
@@ -23,21 +23,21 @@ source = "chip-wrist-yolo26s-seg-v1.pt, trained further on tray frames, on frame
 license = "AGPL-3.0"
 
 [twin-model]
-url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/852527530"
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/853168379"
 auth = "github-token"
-sha256 = "11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a"
-bytes = 3730804
+sha256 = "88f96121a98f11209e32cd01048d85793e37689c5e1e2755072e1ccf7c2a7296"
+bytes = 3952092
 install = "/var/lib/mg400/twin/twin.glb"
 mode = "0640"
 service = "orch"
-source = "Bench twin authoring folder, build.py --console (Draco GLB)"
+source = "Bench twin authoring folder, build.py --console (Draco GLB), with bench-measured corrections"
 license = "Project internal; MG400 links cut from Dobot's MG400 STEP model"
 
 [twin-collision]
-url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/852526930"
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/853168250"
 auth = "github-token"
-sha256 = "012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8"
-bytes = 4398751
+sha256 = "a2649aff9666ade01c40646e174d66c0c674df627d4da8093fa691849e3f8b80"
+bytes = 4385047
 install = "/var/lib/mg400/twin/collision.json"
 mode = "0640"
 service = "orch"

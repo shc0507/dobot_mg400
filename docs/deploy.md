@@ -455,13 +455,13 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 目标为 `/var/lib/mg400/models/chip-wrist-yolo26s-seg-v2.pt`，权限为 `0640`。该资源属于 `vision`。
 安装不必包含它。没有它时，视觉服务对腕部相机使用 `vision-weights`。见[配置](vision.md#配置)。
 
-`twin-model` 对应私有资源仓库 `twin-model-v3` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
-大小为 3,730,804 字节，SHA-256 为 `11615b8b6d9031c668f47982d249fb96d183cdde72ee2928f566fc2fa36bdf8a`。
+`twin-model` 对应私有资源仓库 `twin-model-v4` 发布中的 `twin.glb`。它是控制台实时台面工作区的 3D 台面模型。
+大小为 3,952,092 字节，SHA-256 为 `88f96121a98f11209e32cd01048d85793e37689c5e1e2755072e1ccf7c2a7296`。
 目标为 `/var/lib/mg400/twin/twin.glb`，权限为 `0640`。该资源属于 `orch`。
 安装不必包含它。没有它时，实时台面工作区显示无法加载模型。
 
-`twin-collision` 对应私有资源仓库 `twin-collision-v3` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
-大小为 4,398,751 字节，SHA-256 为 `012686646e7b8b37193b0fb81c4660683b9c5a540c10f273e95ef3aaba353ea8`。
+`twin-collision` 对应私有资源仓库 `twin-collision-v4` 发布中的 `collision.json`。它是台面孪生的碰撞模型：机械臂和台面的凸包与关节树。
+大小为 4,385,047 字节，SHA-256 为 `a2649aff9666ade01c40646e174d66c0c674df627d4da8093fa691849e3f8b80`。
 目标为 `/var/lib/mg400/twin/collision.json`，权限为 `0640`。该资源属于 `orch`。
 没有它时，`labctl robot move` 拒绝每个不带 `--no-collision-check` 的移动。见[碰撞检查](agent-cli.md#碰撞检查)。
 

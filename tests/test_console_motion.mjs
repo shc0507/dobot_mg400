@@ -775,6 +775,10 @@ test("the wrist view shows the twin overlay, marks retained poses and turns arm 
   assert.equal(page.calls.some(call => String(call[1]).includes("wrist")), false);
   const grid = { step_mm: 50, lines: [{ axis: "x", mm: 250, segments: [[0.1, 0.1, 0.2, 0.2]] }] };
   page.ws._test.data.wrist = { available: true, aspect: 0.5625, grid, cup: { x: 0.5, y: 0.3, height_mm: 12.5 }, up_deg: 106.3, render: "data:image/png;base64,AA==" };
+  page.ws._test.update();
+  // Without an overlay on a camera tile the page shows no cup height either.
+  assert.equal(refs.wristCup.hidden, true);
+  assert.equal(refs.wristTwin.hidden, true);
   let view = page.ws._test.wrist();
   assert.equal(view.up, 0);
   assert.equal(view.stale, false);

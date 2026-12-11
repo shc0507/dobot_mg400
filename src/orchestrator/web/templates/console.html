@@ -66,7 +66,8 @@
   <script src="{{ base_path }}/console-static/shell.js" defer></script>
   {% for item in workspaces %}{% if item.script %}
   {% if item.id == 'process' %}<script src="{{ base_path }}/console-static/turret.js" defer></script>{% endif %}
-  {% if item.id == 'motion' %}<script src="{{ base_path }}/console-static/stage-map.js" defer></script>
+  {% if item.id == 'motion' %}<script src="{{ base_path }}/console-static/ruler.js" defer></script>
+  <script src="{{ base_path }}/console-static/stage-map.js" defer></script>
   <script src="{{ base_path }}/console-static/arm-view.js" defer></script>{% endif %}
   <script src="{{ base_path }}/console-static/{{ item.id }}.js" defer></script>
   {% endif %}{% endfor %}

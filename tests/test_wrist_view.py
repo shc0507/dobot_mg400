@@ -61,6 +61,21 @@ def test_grid_lines_follow_arm_x_and_y_on_the_floor(floor):
     # change across the picture and every X line has its own place.
     xs = [line for line in lines if line["axis"] == "x"]
     assert len(xs) >= 3
+    # The block top at z -60 is a flat surface too, but the grid keeps to the floor.
+    rulers = {ruler["axis"]: ruler for ruler in view["grid"]["rulers"]}
+    assert set(rulers) == {"x", "y"} and rulers["x"]["edge"] != rulers["y"]["edge"]
+    for ruler in rulers.values():
+        assert all(tick["mm"] % step == 0 for tick in ruler["ticks"])
+        side = {
+            "top": ("y", 0.0),
+            "bottom": ("y", view["aspect"]),
+            "left": ("x", 0.0),
+            "right": ("x", 1.0),
+        }
+        key, value = side[ruler["edge"]]
+        assert all(abs(tick[key] - value) < 1e-6 for tick in ruler["ticks"])
+    # A tick lies on its grid line: the lines of 1 axis end near their ruler ticks.
+    assert {tick["mm"] for tick in rulers["x"]["ticks"]} & {line["mm"] for line in xs}
 
 
 def test_up_turn_follows_j1_and_the_cache_rounds_the_pose(floor):

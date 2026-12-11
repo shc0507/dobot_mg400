@@ -15,23 +15,3 @@ test("a turned picture shrinks to stay inside its box", () => {
   assert.ok(320 * k * Math.abs(Math.sin(a)) + 180 * k * Math.abs(Math.cos(a)) <= 180 + 1e-9);
   assert.equal(logic.fitScale({ width: 0, height: 0 }, 0.5625, 30), 1);
 });
-
-test("each grid line gets 1 label at its end nearest the image border", () => {
-  const lines = [
-    { axis: "x", mm: 300, segments: [[0.4, 0.3, 0.45, 0.2], [0.45, 0.2, 0.5, 0.02]] },
-    { axis: "y", mm: -100, segments: [[0.9, 0.3, 0.98, 0.31]] },
-    { axis: "x", mm: 350, segments: [] },
-  ];
-  assert.deepEqual(logic.labelPlaces(lines, 0.5625), [
-    { axis: "x", mm: 300, x: 0.5, y: 0.02 },
-    { axis: "y", mm: -100, x: 0.98, y: 0.31 },
-  ]);
-  assert.deepEqual(logic.labelPlaces(null, 0.5625), []);
-  // Near labels: the line at a second step keeps its label.
-  const near = [
-    { axis: "x", mm: 50, segments: [[0.5, 0.01, 0.5, 0.2]] },
-    { axis: "x", mm: 100, segments: [[0.52, 0.01, 0.52, 0.2]] },
-    { axis: "x", mm: 150, segments: [[0.7, 0.01, 0.7, 0.2]] },
-  ];
-  assert.deepEqual(logic.labelPlaces(near, 0.5625, 0.05, 50).map(place => place.mm), [100, 150]);
-});

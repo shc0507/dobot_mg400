@@ -184,3 +184,63 @@ def test_stop_while_sucking_sends_no_output_command(make_sim_rig):
     rig.wait(lambda s: not s["busy"] and s["last_command"]["action"] == "disable")
     assert not any(t.startswith("DO") for t in rig.controller.sent(mark))
     assert rig.snapshot()["vacuum"]["suck"] is True
+
+
+@pytest.mark.parametrize(("seconds", "pulse"), [(None, 0.3), (0.05, 0.05), (0.001, 0.02), (5, 0.3)])
+def test_blow_seconds_defaults_and_clamps(seconds, pulse):
+    assert suction.blow_seconds(seconds) == pytest.approx(pulse)
+
+
+@pytest.mark.parametrize("seconds", ["0.1", True, float("nan")])
+def test_blow_seconds_rejects_non_numbers(seconds):
+    with pytest.raises(ValueError):
+        suction.blow_seconds(seconds)
+
+
+def test_release_with_seconds_sends_the_same_outputs_for_a_short_pulse(make_sim_rig, monkeypatch):
+    import mg400.joint_control as joint_control
+
+    held = []
+    plain = joint_control.JointControl._hold_outputs
+
+    def record(self, seconds, modes):
+        held.append(seconds)
+        return plain(self, seconds, modes)
+
+    monkeypatch.setattr(joint_control.JointControl, "_hold_outputs", record)
+    rig = make_sim_rig()
+    rig.connect()
+    mark = rig.controller.mark()
+    rig.state.command({"action": "vacuum", "operation": "release", "seconds": 0.03}, CLIENT)
+    rig.wait(lambda s: not s["busy"] and s["last_command"]["action"] == "vacuum")
+    assert rig.snapshot()["last_command"]["result"] == "ok", rig.describe()
+    assert [t for t in rig.controller.sent(mark) if t.startswith("DO")] == [
+        "DOExecute(2,0)",
+        "DOExecute(1,1)",
+        "DOExecute(1,0)",
+    ]
+    assert held == [pytest.approx(0.03)]
+    assert rig.snapshot()["vacuum"]["blow"] is False
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"action": "vacuum", "operation": "suck", "seconds": 0.05},
+        {"action": "vacuum", "operation": "off", "seconds": 0.05},
+        {"action": "vacuum", "operation": "release", "seconds": "0.05"},
+    ],
+)
+def test_seconds_only_for_a_numeric_release(make_sim_rig, payload):
+    rig = make_sim_rig()
+    rig.connect()
+    mark = rig.controller.mark()
+    with pytest.raises(ValueError):
+        rig.state.command(payload, CLIENT)
+    assert rig.controller.sent(mark) == []
+
+
+def test_describe_lists_the_release_seconds_range(make_sim_rig):
+    rig = make_sim_rig()
+    seconds = rig.state.describe()["commands"]["vacuum"]["params"]["properties"]["seconds"]
+    assert (seconds["minimum"], seconds["maximum"]) == suction.BLOW_SECONDS_RANGE

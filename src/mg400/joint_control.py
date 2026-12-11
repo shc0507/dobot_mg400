@@ -19,7 +19,7 @@ from .controller_alarms import parse_alarm_ids
 from .controller_protocol import ControllerCommandError, parse_controller_response
 from .feedback import Feedback
 from .joint_limits import validate_joint_segment, validate_joints, validate_measured_joints
-from .suction import PRESSURE_DO, bit, command_text
+from .suction import PRESSURE_DO, bit, blow_seconds, command_text
 from .suction import STEPS as VACUUM_STEPS
 
 # Arrival needs fresh, unchanged feedback for this long.
@@ -914,19 +914,27 @@ class JointControl:
         finally:
             self.finish_operation()
 
-    def vacuum(self, action) -> Feedback:
+    def vacuum(self, action, seconds=None) -> Feedback:
         """Run one suction action (suck, release or off) with the arm at rest.
 
         Send each DOExecute() once on the dashboard, then wait for its measured DO bit.
+        `seconds` sets the release pulse length (suction.blow_seconds clamps it).
+        Only release takes it.
         A failure does not stop the arm: this sends no motion command.
         """
         if action not in VACUUM_STEPS:
             raise ValueError("Vacuum action must be suck, release or off")
+        if seconds is not None and action != "release":
+            raise ValueError("Only vacuum release takes seconds")
+        steps = VACUUM_STEPS[action]
+        if seconds is not None:
+            pulse = blow_seconds(seconds)
+            steps = tuple(("wait", pulse) if step[0] == "wait" else step for step in steps)
         self.read_state()
         self._begin()
         try:
             mode, joints = self._preflight({4, 5})
-            for step in VACUUM_STEPS[action]:
+            for step in steps:
                 if step[0] == "wait":
                     self._hold_outputs(step[1], {mode})
                     continue

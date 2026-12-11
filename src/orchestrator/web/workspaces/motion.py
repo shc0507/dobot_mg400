@@ -4,7 +4,10 @@ The page sends every device command through the console relay. This module
 adds these routes under ``<base>/api/console/ws/motion``:
 
 - ``GET state`` reads the cached robot and stage state and keeps only the
-  fields the page shows. It never acquires, renews or releases a lease.
+  fields the page shows. It never acquires, renews or releases a lease. Its
+  ``microscope`` row gives the current objective and, for a calibrated objective,
+  the image scale of the stage (``orchestrator.stage_image``) for the grid on the
+  microscope view.
 - ``POST jog`` and ``POST move`` send one robot ``execute`` target once through
   ``service.console.command``. The robot service applies its speed cap and refuses
   a move while the controller reports an alarm. A jog adds one step on one axis
@@ -12,6 +15,11 @@ adds these routes under ``<base>/api/console/ws/motion``:
 - ``POST keys`` ``{"seq", "held"}`` forwards one held-key set of keyboard jog
   once on the robot session of the page that holds robot control. The page arms
   and disarms the keyboard with the described ``keyboard`` command.
+
+``GET wrist`` gives the wrist camera overlay of the arm card from the cached robot
+pose, the stage joints and the bench twin (``orchestrator.wrist_view``). ``?render=1``
+adds a grey render of the twin for a camera without a frame. Without a pose, a twin
+world or a wrist calibration it returns ``{"available": false, "reason"}``.
 
 ``GET stage/reference/<motor>`` checks the camera reference marker of one axis
 and returns the marked frame and the pixel offset. Stage ``connect`` and
@@ -31,14 +39,18 @@ session. The console, not the page, sends the stage commands:
 
 import math
 import re
+import threading
+import time
 
 from flask import jsonify, request
 
 from labkit.errors import ServiceError
 from labkit.lease import validate_client
 
+from ...stage_image import OBJECTIVE_NAMES, STAGE_MM_PER_ROTATION, image_scale
+from ...wrist_view import Unavailable, WristView
 from ..sample_transfer import get_sample_transfer
-from . import Workspace
+from . import Workspace, twin
 
 JOG_STEPS = (0.5, 2, 10)
 AXES = ("x", "y", "z", "r")
@@ -127,6 +139,8 @@ STAGE_FIELDS = (
     "positive_direction",
     "sampled_at",
     "stop_epoch",
+    "instance",
+    "reference_revision",
 )
 MOTOR_FIELDS = (
     "id",
@@ -221,7 +235,20 @@ def _stage(state):
     return result
 
 
-READERS = {"robot": _robot, "stage": _stage}
+def _microscope(state):
+    objective = state.get("objective_id")
+    objective = objective if type(objective) is int else None
+    return {
+        "connected": state.get("connected") is True,
+        "busy": state.get("busy") is True,
+        "objective_id": objective,
+        "objective": OBJECTIVE_NAMES.get(objective),
+        "image_scale": image_scale(objective),
+        "mm_per_rotation": STAGE_MM_PER_ROTATION,
+    }
+
+
+READERS = {"robot": _robot, "stage": _stage, "microscope": _microscope}
 
 
 def read(service, device, page, *, fresh=False):
@@ -289,7 +316,48 @@ def _hold_id(value):
     return value
 
 
+WRIST_RETRY_S = 60.0
+_wrist = {"view": None, "reason": None, "at": None}
+_wrist_lock = threading.Lock()
+
+
+def wrist_view():
+    """The shared WristView, or None with a reason. A failed load is tried again after 60 s."""
+    with _wrist_lock:
+        if _wrist["view"] is None and (
+            _wrist["at"] is None or time.monotonic() - _wrist["at"] > WRIST_RETRY_S
+        ):
+            _wrist["at"] = time.monotonic()
+            try:
+                _wrist["view"], _wrist["reason"] = WristView(), None
+            except Unavailable as error:
+                _wrist["reason"] = str(error)
+        return _wrist["view"], _wrist["reason"]
+
+
+def _wrist_pose(robot):
+    pose = robot.get("actual") if robot.get("available") else None
+    if not isinstance(pose, list) or len(pose) < 4:
+        return None
+    pose = pose[:4]
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in pose):
+        return None
+    return [float(v) for v in pose]
+
+
 def register(blueprint, service):
+    @blueprint.get("/wrist")
+    def wrist():
+        pose = _wrist_pose(twin.read(service, "robot", None))
+        if pose is None:
+            return jsonify(available=False, reason="no pose")
+        view, reason = wrist_view()
+        if view is None:
+            return jsonify(available=False, reason="no twin", detail=reason)
+        stage = twin.stage_joints(twin.read(service, "stage", None))
+        result = view.view(pose, stage, render=request.args.get("render") == "1")
+        return jsonify(available=True, **result)
+
     @blueprint.get("/stage/reference/<motor>")
     def stage_reference(motor):
         view = service.console.read("stage", f"api/motors/{_motor(motor)}/reference")
@@ -346,6 +414,7 @@ def register(blueprint, service):
         page = request.headers.get("X-MG400-Client")
         page = validate_client(page) if page else None
         result = {device: read(service, device, page) for device in DEVICES}
+        result["microscope"] = read(service, "microscope", page)
         position = position_snapshot(service)
         if position is not None:
             result["stage_position"] = position

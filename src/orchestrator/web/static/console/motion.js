@@ -46,13 +46,6 @@
     return values.length === 4 && values.every(value => typeof value === "number" && Number.isFinite(value)) ? values : null;
   }
 
-  // Equal X/Y scales, centred on the origin. This is a plot scale, not a motion limit.
-  function armXY(pose) {
-    if (!Array.isArray(pose) || !pose.slice(0, 2).every(value => typeof value === "number" && Number.isFinite(value)) || pose.length < 2) return null;
-    const extent = Math.max(500, Math.ceil(Math.max(Math.abs(pose[0]), Math.abs(pose[1])) / 100) * 100);
-    return { extent, x: (pose[0] / extent + 1) / 2, y: (pose[1] / extent + 1) / 2 };
-  }
-
   /** Fresh encoder rotations only. No position is inferred from motor commands. */
   function encoderPosition(stage) {
     const result = { available: Boolean(stage?.connected && stage.closed_loop), values_rotations: {}, limits_rotations: {} };
@@ -288,7 +281,8 @@
     en: {
       "axis.encoderDetails": "Raw angle {raw} · I²C channel {channel} · magnet status {magnet} · remaining {remaining} rot · tolerance {tolerance} rot",
       "arm.title": "Robot arm", "stage.title": "Stage",
-      "position.title": "Stage position",
+      "position.title": "Search map", "map.clear": "Clear map", "map.hint": "Double-click to move the stage here.",
+      "scope.hint": "Double-click to centre this point.", "scope.stale": "Position stale", "scope.noGrid": "{lens} · no grid",
       "position.xy": "X/Y travel", "position.insert": "Insert travel", "position.out": "Fully out", "position.in": "Fully in",
      
       "target.hint": "Double-click a chart to select a target.", "target.confirm": "Confirm move",
@@ -319,6 +313,7 @@
       "pair.reach": "Out / In", "pair.j1": "J1 + / −", "pair.z": "Z up / down", "pair.j4": "J4 + / −", "pair.suction": "Suck / Drop",
       "pose.actual": "Actual pose", "pose.joints": "Joint angles", "fold.jog": "Jog buttons",
       "pose.xy": "X/Y position", "pose.current": "Current", "pose.last": "Last known", "pose.unknown": "No position",
+      "wrist.view": "Wrist camera", "wrist.up": "Arm +X up", "wrist.cup": "Cup {mm} mm above", "wrist.twin": "Twin",
       "vac.title": "Suction", "vac.suck": "Suck", "vac.release": "Drop",
       "vac.state.suck": "Sucking", "vac.state.blow": "Blowing", "vac.state.off": "Off",
       "vac.held": "Held", "vac.notHeld": "Not held", "vac.label": "Suction: {action}", "vac.pressure": "Line pressure",
@@ -413,7 +408,8 @@
     },
     zh: {
       "axis.encoderDetails": "原始角度 {raw} · I²C 通道 {channel} · 磁铁状态 {magnet} · 剩余 {remaining} 圈 · 容差 {tolerance} 圈",
-      "position.title": "位移台位置",
+      "position.title": "搜索图", "map.clear": "清除搜索图", "map.hint": "双击把位移台移到此处。",
+      "scope.hint": "双击把此点移到中心。", "scope.stale": "位置过期", "scope.noGrid": "{lens} · 无网格",
       "position.xy": "X/Y 行程", "position.insert": "Insert 行程", "position.out": "完全退出", "position.in": "完全插入",
      
       "target.hint": "双击图表选择目标。", "target.confirm": "确认移动",
@@ -445,6 +441,7 @@
       "pair.reach": "伸出 / 收回", "pair.j1": "J1 + / −", "pair.z": "Z 上 / 下", "pair.j4": "J4 + / −", "pair.suction": "吸取 / 放下",
       "pose.actual": "实际位姿", "pose.joints": "关节角度", "fold.jog": "点动按钮",
       "pose.xy": "X/Y 位置", "pose.current": "当前位置", "pose.last": "最后位置", "pose.unknown": "无位置",
+      "wrist.view": "腕部相机", "wrist.up": "机械臂 +X 朝上", "wrist.cup": "吸盘离表面 {mm} mm", "wrist.twin": "数字孪生",
       "vac.title": "吸盘", "vac.suck": "吸取", "vac.release": "放下",
       "vac.state.suck": "吸取中", "vac.state.blow": "吹气中", "vac.state.off": "已关闭",
       "vac.held": "已吸住", "vac.notHeld": "未吸住", "vac.label": "吸盘：{action}", "vac.pressure": "管路压力",
@@ -657,10 +654,12 @@
         data.stage = body.stage ? { ...body.stage, _receivedAt: Date.now() } : null;
         data.stagePosition = body.stage_position || null;
         data.stageOperation = body.stage_operation || null;
+        data.microscope = body.microscope || null;
       } catch {
         data.robot = data.stage = { available: false, reason: "unreachable" };
         data.stagePosition = null;
         data.stageOperation = null;
+        data.microscope = null;
       }
       refreshing = false;
       data.loaded = true;
@@ -765,12 +764,12 @@
 
       // Readout: pose, joints and suction.
       refs.pose = AXES.map(() => el("b", { class: "mo-num" }));
-      refs.armXYDot = el("span", { class: "mo-xy-point", hidden: true });
       refs.armXYState = el("span", { class: "mo-xy-state" });
-      refs.armXYScale = el("span", { class: "mo-xy-scale" });
-      refs.armXYMap = el("div", { class: "mo-xy-map", role: "img", "aria-label": t("pose.xy") },
-        refs.armXYDot, el("span", { class: "mo-xy-zero", text: "0" }),
-        el("span", { class: "mo-xy-x", text: "X →" }), el("span", { class: "mo-xy-y", text: "Y ↑" }));
+      // Wrist camera with the arm X/Y grid from the twin, in place of an X/Y plot.
+      refs.wristSlot = el("div", { class: "mo-wrist", role: "img", "aria-label": t("wrist.view") });
+      refs.wristUp = el("button", { type: "button", role: "switch", class: "mo-switch mo-small", "aria-checked": "false",
+        onclick: () => { model.armUp = !model.armUp; drawWrist(); } },
+        el("span", { class: "mo-knob", "aria-hidden": "true" }), el("span", { text: t("wrist.up") }));
       const poseReading = (axis, i) => el("div", { class: "mo-reading" }, el("span", { text: axis.toUpperCase() }),
         el("span", { class: "mo-pose-value" }, refs.pose[i], el("span", { class: "mo-unit", text: axis === "r" ? "°" : "mm" })));
       refs.joints = [0, 1, 2, 3].map(() => el("b", { class: "mo-num-small mo-deg" }));
@@ -785,7 +784,7 @@
         el("div", { class: "mo-arm-position", role: "group", "aria-label": t("pose.actual") },
           el("div", { class: "mo-xy-heading" }, el("span", { text: t("pose.xy") }), refs.armXYState),
           el("div", { class: "mo-pose" }, ...AXES.slice(0, 2).map(poseReading)),
-          refs.armXYMap, refs.armXYScale,
+          refs.wristSlot, refs.wristUp,
           el("div", { class: "mo-pose mo-zr-readings" }, poseReading("z", 2), poseReading("r", 3))),
         el("div", { class: "mo-joints", role: "group", "aria-label": t("pose.joints") },
           ...refs.joints.map((node, i) => el("div", { class: "mo-reading" }, el("span", { text: "J" + (i + 1) }), node))),
@@ -1101,6 +1100,12 @@
       const node = viewTile(model.views[station]);
       refs.tiles[station] = node;
       slot.replaceChildren(node);
+      if (station === "stage") {
+        const maps = root.LabStageMap;
+        refs.scope = model.views.stage === "microscope" && maps?.overlay && node.labCameras?.stage
+          ? maps.overlay(node.labCameras.stage, { t, onPick: target => chooseTarget(target, ["x", "y"]) }) : null;
+        drawStageView();
+      }
       for (const [view, button] of refs.viewTabs[station] || []) {
         const on = view === model.views[station];
         button.setAttribute("aria-pressed", on ? "true" : "false");
@@ -1111,6 +1116,53 @@
     function renderCameras() {
       renderView("arm");
       renderView("stage");
+      renderWrist();
+    }
+
+    // Wrist camera --------------------------------------------------------------------
+
+    function renderWrist() {
+      if (!refs.wristSlot) return;
+      dropTile("wrist");
+      const node = viewTile("camera5");
+      refs.tiles.wrist = node;
+      refs.wristSlot.replaceChildren(node);
+      refs.wrist = root.LabArmView?.overlay && node.labCameras?.stage ? root.LabArmView.overlay(node.labCameras.stage, { t }) : null;
+      drawWrist();
+    }
+
+    /** Ask for the twin overlay when the pose changes, at most 1 request at a time. */
+    async function fetchWrist(pose) {
+      if (!refs.wrist || model.wristBusy || !pose) return;
+      const live = Boolean(refs.tiles?.wrist?.labCameras?.frame?.());
+      const key = pose.slice(0, 4).map(value => Math.round(value * 2) / 2).join(",") + (live ? "" : ",render");
+      if (key === model.wristKey && Date.now() - (model.wristAt || 0) < 10000) return;
+      model.wristBusy = true;
+      try {
+        data.wrist = await api.request("wrist" + (live ? "" : "?render=1"));
+        model.wristKey = key;
+      } catch { data.wrist = null; model.wristKey = null; }
+      finally { model.wristBusy = false; model.wristAt = Date.now(); }
+      drawWrist();
+    }
+
+    function wristView() {
+      const wrist = data.wrist?.available ? data.wrist : null;
+      if (!wrist) return null;
+      const live = Boolean(refs.tiles?.wrist?.labCameras?.frame?.());
+      return {
+        aspect: wrist.aspect, grid: wrist.grid, cup: wrist.cup, stale: !model.wristCurrent,
+        up: model.armUp && typeof wrist.up_deg === "number" ? wrist.up_deg : 0,
+        render: live ? null : wrist.render || null,
+      };
+    }
+
+    function drawWrist() {
+      if (refs.wristUp) {
+        refs.wristUp.setAttribute("aria-checked", model.armUp ? "true" : "false");
+        refs.wristUp.className = "mo-switch mo-small" + (model.armUp ? " mo-on" : "");
+      }
+      refs.wrist?.update(wristView());
     }
 
     function pickView(station, view) {
@@ -1299,12 +1351,22 @@
     }
 
     function selectStageTarget(kind, event) {
-      const axes = targetAxes(), names = kind === "xy" ? ["x", "y"] : ["insert"];
-      if (!canSelectTarget(names, axes) || ["sending", "moving"].includes(model.stageTarget?.status)) return;
-      const surface = refs.stagePosition[kind === "xy" ? "xyMap" : "insertMap"];
-      const target = stageTargetAt(axes, kind, plotContentBox(surface), event.clientX, event.clientY);
+      const axes = targetAxes();
+      const target = stageTargetAt(axes, kind, plotContentBox(refs.stagePosition.insertMap), event.clientX, event.clientY);
       if (!target) return;
       event.preventDefault?.();
+      chooseTarget(target, ["insert"], axes);
+    }
+
+    /** A pending target from the insert bar, the microscope view or the search map. X and Y keep to their limits. */
+    function chooseTarget(picked, names, axes = targetAxes()) {
+      if (!canSelectTarget(names, axes) || ["sending", "moving"].includes(model.stageTarget?.status)) return;
+      const target = {};
+      for (const name of names) {
+        const { min, max } = axes[name].range, value = picked?.[name];
+        if (!Number.isFinite(value)) return;
+        target[name] = Math.max(min, Math.min(max, value));
+      }
       const item = { target, status: "pending", bounds: targetBounds(axes, names), stopEpoch: data.stage?.stop_epoch,
         previousOperationId: data.stageOperation?.id, expiresAt: Date.now() + TARGET_MS };
       model.stageTarget = item;
@@ -1387,47 +1449,30 @@
       } else if (item?.operationId && operation?.id === item.operationId) applyTargetOperation(item, operation);
       item = model.stageTarget;
       const active = ["pending", "sending", "moving", "unknown"].includes(item?.status);
-      const xy = item && "x" in item.target;
-      position.xyTarget.hidden = !xy;
-      position.insertTarget.hidden = !item || xy;
-      for (const [node, names] of [[position.xyTarget, ["x", "y"]], [position.insertTarget, ["insert"]]]) {
-        node.setAttribute("data-active", String(active));
-        if (node.hidden) { node.removeAttribute("style"); continue; }
-        const ratios = names.map(name => {
-          const range = axes[name].range;
-          return range ? (item.target[name] - range.min) / (range.max - range.min) : null;
-        });
-        if (ratios.some(value => value === null || value < 0 || value > 1)) { node.hidden = true; continue; }
-        node.setAttribute("style", `left:${ratios[0] * 100}%` + (names.length === 2 ? `;bottom:${ratios[1] * 100}%` : ""));
-      }
-      for (const [node, names] of [[position.xyMap, ["x", "y"]], [position.insertMap, ["insert"]]]) {
-        const ready = canSelectTarget(names, axes) && !["sending", "moving"].includes(item?.status);
-        node.setAttribute("data-selectable", String(ready));
-        node.setAttribute("aria-disabled", String(!ready));
-        node.setAttribute("title", ready ? t("target.hint") : "");
-      }
+      const node = position.insertTarget, insert = Boolean(item && "insert" in item.target);
+      node.hidden = !insert;
+      node.setAttribute("data-active", String(active));
+      const range = axes.insert.range, ratio = insert && range ? (item.target.insert - range.min) / (range.max - range.min) : null;
+      if (ratio === null || ratio < 0 || ratio > 1) { node.hidden = true; node.removeAttribute("style"); }
+      else node.setAttribute("style", `left:${ratio * 100}%`);
+      const ready = canSelectTarget(["insert"], axes) && !["sending", "moving"].includes(item?.status);
+      position.insertMap.setAttribute("data-selectable", String(ready));
+      position.insertMap.setAttribute("aria-disabled", String(!ready));
+      position.insertMap.setAttribute("title", ready ? t("target.hint") : "");
       position.targetPanel.hidden = !item;
       position.targetReadout.textContent = item ? t("target.readout", { coordinates: Object.entries(item.target).map(([name, value]) => `${name === "insert" ? t("axis.insert") : name.toUpperCase()} ${fixed(value, 3)} rot`).join(" · ") }) : "";
       position.targetStatus.textContent = !item ? "" : item.status === "failed" && item.message ? t("target.error", { message: item.message }) : t("target." + item.status);
       position.targetStatus.className = "mo-target-status" + (item?.status === "failed" ? " mo-tone-bad" : "");
       position.targetConfirm.hidden = position.targetCancel.hidden = item?.status !== "pending";
       position.targetConfirm.disabled = item?.status !== "pending";
+      drawStageView();
     }
 
     function buildStagePosition() {
-      const position = refs.stagePosition = { values: {} };
+      const position = refs.stagePosition = {};
       position.state = el("p", { class: "mo-position-state mo-tone-warn", role: "status", text: t("position.waiting") });
-      const values = el("div", { class: "mo-position-readings" }, ["x", "y", "insert"].map(axis => {
-        position.values[axis] = el("strong", { text: "—" });
-        return el("div", {}, el("span", { class: "mo-position-label", text: axis === "insert" ? t("axis.insert") : axis.toUpperCase() }),
-          el("div", {}, position.values[axis], el("span", { class: "mo-unit", text: "rot" })));
-      }));
-      position.xyDot = el("span", { class: "mo-position-point", hidden: true });
-      position.xyTarget = el("span", { class: "mo-position-target", hidden: true, "aria-hidden": "true" });
-      position.xyMap = el("div", { class: "mo-position-xy", role: "img", "aria-label": t("position.xy"), ondblclick: event => selectStageTarget("xy", event) },
-        position.xyDot, position.xyTarget, el("span", { class: "mo-position-x", text: "X →" }), el("span", { class: "mo-position-y", text: "Y ↑" }));
-      const xyPlot = el("div", { class: "mo-position-plot" }, position.xyMap);
-      position.xyRange = el("span", { class: "mo-position-range" });
+      position.mapHost = el("div", { class: "mo-map" });
+      position.clear = el("button", { type: "button", class: "mo-btn mo-map-clear", text: t("map.clear"), onclick: () => position.map?.clear() });
       position.insertDot = el("span", { class: "mo-position-point", hidden: true });
       position.insertTarget = el("span", { class: "mo-position-target", hidden: true, "aria-hidden": "true" });
       position.insertMap = el("div", { class: "mo-position-insert", role: "img", "aria-label": t("position.insert"), ondblclick: event => selectStageTarget("insert", event) }, position.insertDot, position.insertTarget);
@@ -1438,32 +1483,85 @@
       position.targetCancel = el("button", { type: "button", class: "mo-btn mo-target-cancel", text: t("cancel"), onclick: clearStageTarget });
       position.targetPanel = el("div", { class: "mo-target-panel", hidden: true, onkeydown: event => { if (event.key === "Escape" && model.stageTarget?.status === "pending") clearStageTarget(); } },
         position.targetReadout, position.targetStatus, el("div", { class: "mo-row" }, position.targetConfirm, position.targetCancel));
+      const maps = root.LabStageMap;
+      position.map = maps?.searchMap && root.document?.createElement ? maps.searchMap(position.mapHost, { t, onPick: target => chooseTarget(target, ["x", "y"]) }) : null;
       return el("section", { class: "mo-station mo-position", "aria-labelledby": "mo-position-title" },
-        el("h2", { id: "mo-position-title", text: t("position.title") }), position.state, values,
-        el("div", { class: "mo-position-heading" }, el("h3", { text: t("position.xy") }), position.xyRange), xyPlot,
+        el("div", { class: "mo-position-heading" }, el("h2", { id: "mo-position-title", text: t("position.title") }), position.clear),
+        position.state, position.mapHost,
         el("div", { class: "mo-position-heading" }, el("h3", { text: t("position.insert") }), position.insertRange),
         el("div", { class: "mo-position-heading mo-position-ends" }, el("span", { text: t("position.out") }), el("span", { text: t("position.in") })), position.insertMap,
         position.targetPanel);
     }
 
     function updateStagePosition() {
-      const position = refs.stagePosition, axes = stagePosition(data.stagePosition || encoderPosition(data.stage));
-      const known = Object.values(axes).some(axis => axis.value !== null);
-      position.state.hidden = known;
-      for (const [axis, reading] of Object.entries(axes)) position.values[axis].textContent = reading.value === null ? "—" : fixed(reading.value, 3);
-      const xy = axes.x.fraction !== null && axes.y.fraction !== null;
-      position.xyDot.hidden = !xy;
-      if (xy) position.xyDot.setAttribute("style", `left:${axes.x.fraction * 100}%;bottom:${axes.y.fraction * 100}%`);
-      else position.xyDot.removeAttribute("style");
+      const position = refs.stagePosition, axes = targetAxes();
+      position.state.hidden = Object.values(axes).some(axis => axis.value !== null);
       position.insertDot.hidden = axes.insert.fraction === null;
       if (axes.insert.fraction !== null) position.insertDot.setAttribute("style", `left:${axes.insert.fraction * 100}%`);
       else position.insertDot.removeAttribute("style");
-      const range = axis => axis.range ? `${fixed(axis.range.min, 1)}–${fixed(axis.range.max, 1)} rot` : "—";
-      position.xyRange.textContent = axes.x.range && axes.y.range ? `X ${range(axes.x)} · Y ${range(axes.y)}` : "";
-      position.insertRange.textContent = axes.insert.range ? range(axes.insert) : "";
-      position.xyMap.setAttribute("aria-label", t("position.xy") + (xy ? `: X ${fixed(axes.x.value, 3)} rot; Y ${fixed(axes.y.value, 3)} rot` : ": " + t("pose.unknown")));
+      position.insertRange.textContent = axes.insert.range ? `${fixed(axes.insert.range.min, 1)}–${fixed(axes.insert.range.max, 1)} rot` : "";
       position.insertMap.setAttribute("aria-label", t("position.insert") + (axes.insert.fraction !== null ? `: ${fixed(axes.insert.value, 3)} rot` : ": " + t("pose.unknown")));
       renderStageTarget();
+    }
+
+    // Stage view: grid on the microscope, search map -------------------------------------
+
+    /** The aspect (height / width) of the stage tile's frames; 3:4 until a frame decodes. */
+    function scopeAspect() {
+      const size = /^(\d+)×(\d+)$/.exec(refs.tiles?.stage?.labCameras?.decodedMode?.() || "");
+      return size ? Number(size[2]) / Number(size[1]) : 0.75;
+    }
+
+    function scopeView() {
+      const scope = data.microscope?.available ? data.microscope : null;
+      const scale = scope && scope.connected && !scope.busy && root.LabStageMap?.logic.validScale(scope.image_scale) ? scope.image_scale : null;
+      const axes = targetAxes();
+      const pos = axes.x.value !== null && axes.y.value !== null ? { x: axes.x.value, y: axes.y.value } : null;
+      const mm = scope?.mm_per_rotation || 5;
+      const item = model.stageTarget;
+      const target = item && "x" in item.target && ["pending", "sending", "moving", "unknown"].includes(item.status) ? item.target : null;
+      const stageOn = Boolean(data.stage?.available && data.stage.connected);
+      return {
+        aspect: scopeAspect(), mmPerRot: mm, scale: pos ? scale : null, pos, target,
+        readout: !stageOn ? "" : pos ? `X ${fixed(pos.x * mm, 3)} · Y ${fixed(pos.y * mm, 3)} mm` : t("scope.stale"),
+        stale: stageOn && !pos,
+        lens: scope?.objective ? (scope.image_scale ? scope.objective : t("scope.noGrid", { lens: scope.objective })) : "",
+        warn: Boolean(scope?.objective && !scope.image_scale),
+        pickable: Boolean(pos && scale && canSelectTarget(["x", "y"], axes) && !["sending", "moving"].includes(item?.status)),
+      };
+    }
+
+    /** Add the current frame to the map once the stage has rested 0.7 s at a fresh position. */
+    function captureTile(view) {
+      const stage = data.stage, map = refs.stagePosition?.map;
+      const key = stage?.instance && Number.isInteger(stage.reference_revision) ? stage.instance + ":" + stage.reference_revision : null;
+      if (map && key && refs.mapKey && key !== refs.mapKey) map.clear();
+      if (key) refs.mapKey = key;
+      const frame = refs.tiles?.stage?.labCameras?.frame?.();
+      const idle = stage?.available && !stage.busy && !sh.active && data.stageOperation?.status !== "moving"
+        && (stage.motors || []).every(motor => motor.mode === "idle");
+      if (!map || !frame || !view.scale || !view.pos || !idle) { refs.rest = null; return; }
+      const rest = refs.rest;
+      const same = rest && Math.abs(rest.pos.x - view.pos.x) < 0.0005 && Math.abs(rest.pos.y - view.pos.y) < 0.0005 && rest.scale === JSON.stringify(view.scale);
+      if (!same) { refs.rest = { pos: view.pos, scale: JSON.stringify(view.scale), since: Date.now(), taken: false }; return; }
+      if (rest.taken || Date.now() - rest.since < 700) return;
+      rest.taken = map.addTile(frame, view.pos, view.scale, view.aspect);
+    }
+
+    function drawStageView() {
+      if (!refs.stagePosition) return;
+      const view = scopeView();
+      refs.scope?.update(refs.tiles?.stage?.labCameras ? view : null);
+      captureTile(view);
+      const map = refs.stagePosition.map;
+      if (map) {
+        map.draw(view);
+        refs.stagePosition.mapHost.hidden = !map.count() && !view.scale;
+        refs.stagePosition.clear.hidden = !map.count();
+      } else {
+        refs.stagePosition.mapHost.hidden = true;
+        refs.stagePosition.clear.hidden = true;
+      }
     }
 
     function build() {
@@ -1569,15 +1667,13 @@
         // Old feedback stays visible in grey, so it never reads as the current pose.
         refs.pose[i].className = "mo-num" + (pose && fresh ? "" : " mo-stale");
       });
-      const point = armXY(shownPose), current = Boolean(pose && fresh);
-      const positionState = t(!point ? "pose.unknown" : current ? "pose.current" : "pose.last");
-      refs.armXYDot.hidden = !point;
-      refs.armXYDot.setAttribute("data-stale", String(!current));
-      if (point) refs.armXYDot.setAttribute("style", `left:${point.x * 100}%;bottom:${point.y * 100}%`);
+      const current = Boolean(pose && fresh);
+      const positionState = t(!shownPose ? "pose.unknown" : current ? "pose.current" : "pose.last");
       refs.armXYState.textContent = positionState;
       refs.armXYState.setAttribute("data-stale", String(!current));
-      refs.armXYScale.textContent = `−${point?.extent || 500} … ${point?.extent || 500} mm`;
-      refs.armXYMap.setAttribute("aria-label", t("pose.xy") + ": " + positionState + (point ? `; X ${fixed(shownPose[0], 2)} mm; Y ${fixed(shownPose[1], 2)} mm` : ""));
+      model.wristCurrent = current;
+      fetchWrist(pose);
+      drawWrist();
       const canMove = ready && robot.enabled === true && !robot.busy && Boolean(pose) && !model.inflight.has("robot:move");
       for (const node of Object.values(refs.jog)) node.disabled = !canMove;
       refs.steps.forEach((node, i) => {
@@ -1748,7 +1844,7 @@
         root.document?.removeEventListener?.("click", onGlobalStop, true);
         rootNode = null;
       },
-      _test: { data, model, kb, sh, refs: () => refs, refresh, update, send },
+      _test: { data, model, kb, sh, refs: () => refs, refresh, update, send, pick: chooseTarget, view: scopeView, wrist: wristView },
     };
   }
 

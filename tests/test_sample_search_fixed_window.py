@@ -42,7 +42,7 @@ def test_grid_rejects_excessive_size_before_allocating_or_using_devices(scan):
     assert not adapter.moves and not adapter.commands
 
 
-def test_entire_rectangle_matched_then_best_captured_view_below_threshold_is_restored(scan):
+def test_entire_rectangle_matched_then_best_target_below_threshold_is_centered(scan):
     manager, _, adapter, _ = scan
     poses = []
     scores = [12, 33, 22, 15]
@@ -50,8 +50,8 @@ def test_entire_rectangle_matched_then_best_captured_view_below_threshold_is_res
     def match(*args, **kwargs):
         poses.append(copy.deepcopy(adapter.position))
         assert manager.current.get("selection") is None
-        # The image feature is off center: returning must use the captured pose.
-        return scored(anchor=(100, 50), score=scores[len(poses) - 1])
+        # A nearby off-center feature uses the winning capture's measured pose.
+        return scored(anchor=(310, 230), score=scores[len(poses) - 1])
 
     manager.matcher = match
     run = wait(manager, start(scan, initial_autofocus=False, confidence_threshold=90))
@@ -59,7 +59,11 @@ def test_entire_rectangle_matched_then_best_captured_view_below_threshold_is_res
     assert run["grid"]["completed"] == run["grid"]["total"] == len(poses) == 4
     assert run["grid"]["remaining"] == 0
     assert run["winning_view"]["capture_position_rotations"] == poses[1]
-    assert adapter.position == pytest.approx(poses[1], abs=1 / 4096)
+    target = np.array([poses[1][axis] for axis in ("x", "y")]) + np.asarray(
+        run["grid"]["inverse_mapping"]
+    ) @ [10, 10]
+    assert [adapter.position[axis] for axis in ("x", "y")] == pytest.approx(target, abs=1 / 4096)
+    assert run["result"]["status"] == "target_centered"
     assert run["winning_view"]["confidence_score"] == 33
     assert not run["winning_view"]["accepted"]
     assert run["selection"]["status"] == "positioned"
@@ -95,7 +99,7 @@ def test_window_revision_change_blocks_future_grid_motion(scan):
     manager.matcher = match
     run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed" and "window profile changed" in run["message"]
-    assert not adapter.moves
+    assert len(adapter.moves) == 1  # Initial native request; no move after the change.
 
 
 @pytest.mark.parametrize("workflow", ["survey_then_best_v1", "adaptive_fixed_window_v1"])
@@ -289,8 +293,7 @@ def test_evidence_limits_preserve_readable_partial_report_without_return(scan, m
     assert not saved["selection"] and not adapter.stops
 
 
-@pytest.mark.parametrize("action", ["move", "command"])
-def test_storage_exhaustion_with_pending_physical_command_requests_owned_stops(scan, action):
+def test_storage_exhaustion_with_pending_physical_command_requests_owned_stops(scan):
     from orchestrator.sample_search.scan_records import StorageLimitError
 
     manager, _, adapter, _ = scan
@@ -298,10 +301,10 @@ def test_storage_exhaustion_with_pending_physical_command_requests_owned_stops(s
     def pending(*args, **kwargs):
         raise StorageLimitError("The search report reached its storage limit.")
 
-    setattr(adapter, action, pending)
-    run = wait(manager, start(scan, initial_autofocus=action == "command"))
+    adapter.move = pending
+    run = wait(manager, start(scan))
     assert run["reason"] == "storage_budget" and not run["can_resume"]
     assert adapter.stops == ["stage", "microscope"]
     saved = manager.records.load(run["id"])
-    assert saved["pending"]["kind"] == ("moving" if action == "move" else "focusing")
+    assert saved["pending"]["kind"] == "moving"
     assert saved["stop_results"]

@@ -20,12 +20,12 @@
       savedSelected: "Calibration profile saved and selected.", savedNotSelected: "Profile saved, but not selected: {message}", notSelected: "The profile was not selected.",
       progress: "{count} of 4 turret positions recorded", objective: "{name} · marker {id}", step: "{name} · marker {id}",
       manual: "Turn the turret by hand to seat {name}. Select Record to save its marker X for turret alignment. This does not record a focus height for this lens.",
-      startHelp: "Start releases both motors. Record the 4 turret positions by hand, then record one focused 5× starting point. Calibration does not power the motors.",
+      startHelp: "Start releases both motors. Record the 4 turret positions by hand. Calibration does not power the motors.",
       editStartHelp: "Start releases both motors. Adjust by hand and retake only the points you want to change. Calibration does not power the motors.",
       editHelp: "Retake only the points you want to change. Other captures stay unchanged. The saved profile changes only when you save.",
       setup: "Objective markers 0–3 are about 8 mm. Keep the current objective marker in focus and fully visible.",
-      limitation: "Keep Camera3 fixed. After moving it or changing camera focus or zoom, retake all 4 turret positions and the 5× starting point.",
-      record: "Record {name} X", retake: "Retake {name} X", recorded: "Recorded", pending: "Not recorded", review: "All 4 turret positions and the 5× starting point are recorded. Finish calibration, then save the profile.",
+      limitation: "Keep Camera3 fixed. After moving it or changing camera focus or zoom, retake all 4 turret positions.",
+      record: "Record {name} X", retake: "Retake {name} X", recorded: "Recorded", pending: "Not recorded", review: "All 4 turret positions are recorded. Finish calibration, then save the profile.",
       control: "Take microscope control to start calibration.", other: "Another client has an active calibration session.",
       ended: "Session ended. Save the draft to keep these captures.", offline: "Camera3 image is unavailable.",
       noCapture: "No image recorded for this objective.", file: "Profile JSON file", fileSize: "The JSON file must be 2 MiB or smaller.",
@@ -33,10 +33,8 @@
       incomplete: "Partial", complete: "Complete", clear: "Clear message", working: "Working…", savedNotice: "Calibration profile saved.",
       dirty: "Unsaved name", requiredName: "Enter a profile name.", next: "Next: {name}",
       focusSummary: "X {x} px · 3840 px reference width", noCoordinates: "Record this view to save its marker X.",
-      initialTitle: "5× starting focus", initialHelp: "Seat 5× and focus on the sample by hand. Record this point for rough positioning only; autofocus will find the precise focus.",
-      initialRecord: "Record 5× starting point", initialRetake: "Retake 5× starting point", initialMissing: "Starting point not recorded", initialSaved: "Starting point recorded · Y {y} px", initialAlt: "Recorded 5× starting point",
-      sampleView: "Sample focus · live microscope", markerView: "Objective marker · Camera3", sampleOffline: "Microscope image is unavailable.",
-      legacy: "Needs 5× starting point", legacyDraft: "Load this older profile to keep its turret X records, then record a new 5× starting point.", heightReady: "Ready", human: "Manual calibration", safeReference: "Turret X + one 5× starting point",
+      markerView: "Objective marker · Camera3",
+      ready: "Ready", human: "Manual calibration", alignment: "Turret X alignment",
     },
     zh: {
       title: "转盘校准", camera: "Camera3", live: "实时", captured: "已记录 {name}",
@@ -47,12 +45,12 @@
       savedSelected: "校准配置已保存并选中。", savedNotSelected: "配置已保存，但未选中：{message}", notSelected: "未选中配置。",
       progress: "已记录 {count} / 4 个转盘位置", objective: "{name} · 标记 {id}", step: "{name} · 标记 {id}",
       manual: "用手把 {name} 转入定位点。选择记录，保存用于转盘对齐的标记 X。此操作不记录该物镜的焦点高度。",
-      startHelp: "开始时释放两个电机。用手记录 4 个转盘位置，再记录 1 个已对焦的 5× 起点。校准不驱动电机。",
+      startHelp: "开始时释放两个电机。用手记录 4 个转盘位置。校准不驱动电机。",
       editStartHelp: "开始时释放两个电机。用手调整，只重拍要修改的点。校准不驱动电机。",
       editHelp: "只重拍要修改的点。其余图像保持不变。保存后才会更新已存配置。",
       setup: "物镜标记 0–3 约为 8 mm。当前物镜标记必须清晰且完整可见。",
-      limitation: "保持 Camera3 固定。移动它或改变摄像头对焦、变焦后，重新记录全部 4 个转盘位置和 5× 起点。",
-      record: "记录 {name} X", retake: "重拍 {name} X", recorded: "已记录", pending: "未记录", review: "已记录 4 个转盘位置和 5× 起点。完成校准后保存配置。",
+      limitation: "保持 Camera3 固定。移动它或改变摄像头对焦、变焦后，重新记录全部 4 个转盘位置。",
+      record: "记录 {name} X", retake: "重拍 {name} X", recorded: "已记录", pending: "未记录", review: "已记录 4 个转盘位置。完成校准后保存配置。",
       control: "先获取显微镜控制权，再开始校准。", other: "其他客户端正在校准。",
       ended: "会话已结束。保存草稿以保留图像。", offline: "Camera3 图像不可用。",
       noCapture: "尚未记录此物镜图像。", file: "配置 JSON 文件", fileSize: "JSON 文件不得超过 2 MiB。",
@@ -60,16 +58,14 @@
       incomplete: "未完成", complete: "已完成", clear: "清除消息", working: "处理中…", savedNotice: "校准配置已保存。",
       dirty: "名称未保存", requiredName: "请填写配置名称。", next: "下一步：{name}",
       focusSummary: "X {x} px · 参考宽度 3840 px", noCoordinates: "记录此图像以保存标记 X。",
-      initialTitle: "5× 起始焦点", initialHelp: "用手把 5× 转入定位点，并对焦样品。记录此点仅用于粗定位；自动对焦负责精确对焦。",
-      initialRecord: "记录 5× 起点", initialRetake: "重拍 5× 起点", initialMissing: "尚未记录起点", initialSaved: "已记录起点 · Y {y} px", initialAlt: "已记录的 5× 起点",
-      sampleView: "样品焦点 · 显微镜实时图像", markerView: "物镜标记 · Camera3", sampleOffline: "显微镜图像不可用。",
-      legacy: "需要 5× 起点", legacyDraft: "加载此旧配置以保留转盘 X 记录，再记录新的 5× 起点。", heightReady: "可用", human: "人工校准", safeReference: "转盘 X + 1 个 5× 起点",
+      markerView: "物镜标记 · Camera3",
+      ready: "可用", human: "人工校准", alignment: "转盘 X 对齐",
     },
   };
 
   function capture(profile, id) { return profile?.captures?.[String(id)] || null; }
   function count(profile) { return OBJECTIVES.filter((_, id) => capture(profile, id)).length; }
-  function complete(profile) { return profile?.schema_version === 5 && count(profile) === 4 && Boolean(profile.initial_5x_capture); }
+  function complete(profile) { return count(profile) === 4; }
   function coordinates(record) {
     const points = record?.objective_corners;
     if (!Array.isArray(points) || points.length !== 4 || !points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) return null;
@@ -102,7 +98,7 @@
     let state = null, active = false, calibrationVisible = true, timer = null, epoch = 0, busy = false, polling = false, microscopeBusy = false;
     let name = "", nameDirty = false, newDraft = false, dirty = false, current = 0, imageMode = "live", error = "", selectionFailure = "";
     let dismissedError = "", dismissedSelection = "", pollError = false, imageUnavailable = false, imageDismissed = false;
-    let nodes = {}, cameraTile = null, sampleTile = null, demoImage = null, lastKey = "";
+    let nodes = {}, cameraTile = null, demoImage = null, lastKey = "";
     const draft = () => newDraft ? null : state?.draft;
     const mine = () => state?.session?.active === true && state?.session?.mine === true;
     const setError = (value, fromPoll = false) => {
@@ -133,17 +129,10 @@
       return cameraTile || h("p", { class: "tr-empty", text: t("offline") });
     }
 
-    function sampleCamera() {
-      if (!sampleTile) {
-        try { sampleTile = global.LabCameras?.tile("microscope", { api, large: true }) || null; } catch { sampleTile = null; }
-      }
-      return sampleTile || h("p", { class: "tr-empty", text: t("sampleOffline") });
-    }
-
     function build() {
       const record = capture(draft(), current);
       const n = nodes = {};
-      const completeProfiles = (state?.profiles || []).filter(item => item.ready === true || item.complete && item.needs_height_calibration === false);
+      const completeProfiles = (state?.profiles || []).filter(item => item.ready === true || item.ready === undefined && item.complete === true);
       const selected = state?.selected_profile || "";
       const available = completeProfiles.some(item => profileId(item) === selected);
       n.profileSelect = h("select", { class: "pr-input", "aria-label": t("lensCalibration"), ...role("profile-select"),
@@ -195,17 +184,13 @@
       n.sessionNote = h("p", { class: "tr-note", ...role("session-note") });
       n.editHelp = h("p", { class: "tr-note", text: t("editHelp"), ...role("edit-help") });
       n.focusSummary = h("p", { class: "tr-note", ...role("focus-summary") });
-      n.initialRecord = button(draft()?.initial_5x_capture ? "initialRetake" : "initialRecord", () => mutate("record_initial", {}), { class: "lc-button tr-primary", ...role("initial-record") });
-      n.initialState = h("p", { class: "tr-note", ...role("initial-state") });
-      n.initialImage = h("img", { class: "tr-initial-image", alt: t("initialAlt"), ...role("initial-image") });
-      n.switchWarning = h("p", { class: "tr-note", role: "status", ...role("switch-warning") });
       n.selectionError = h("span", { role: "alert", hidden: true, ...role("selection-error") });
       n.selectionMessage = h("div", { class: "tr-error", hidden: true }, n.selectionError, dismissButton("selection-error", dismissSelection));
       n.guidance = h("p", { class: "tr-instruction", text: t("manual", { name: OBJECTIVES[current] }) });
       n.actions = [];
       const rows = (state?.profiles || []).map(item => {
         const id = profileId(item), selected = id === state?.selected_profile;
-        const ready = item.ready === true || item.complete && item.needs_height_calibration === false;
+        const ready = item.ready === true || item.ready === undefined && item.complete === true;
         const choose = ready ? button(selected ? "selected" : "select", () => mutate("select", { id }), { ...role("select-" + id), disabled: selected }) : null;
         const load = button("load", () => mutate("load", { id }), role("load-" + id));
         const download = button("download", () => downloadProfile(id), role("download-" + id));
@@ -213,29 +198,25 @@
         n.actions.push({ choose, load, download, remove, selected });
         return h("li", { class: "tr-profile" + (selected ? " tr-profile-selected" : ""), "aria-current": selected ? "true" : null },
           h("div", { class: "tr-profile-label" }, h("span", { class: "tr-profile-name", text: item.name }),
-            h("small", { text: t(ready ? "heightReady" : item.needs_height_calibration ? "legacy" : "incomplete") })),
+            h("small", { text: t(ready ? "ready" : "incomplete") })),
           h("div", { class: "tr-row" }, choose, load, download, remove));
       });
       element.replaceChildren(
         h("div", { class: "lc-card-head tr-heading" }, h("div", { class: "tr-title" }, h("h2", { id: "tr-title", text: t("title") }), n.state),
           h("div", { class: "tr-row" }, n.new, n.upload)), n.file, n.message,
-        h("div", { class: "tr-calibration-banner" }, h("span", { text: t("human") }), h("strong", { text: t("safeReference") })),
+        h("div", { class: "tr-calibration-banner" }, h("span", { text: t("human") }), h("strong", { text: t("alignment") })),
         h("div", { class: "tr-name-row" }, h("label", { class: "pr-field" }, t("name"), n.name), n.save, n.progress),
         n.editHelp,
         h("div", { class: "tr-session" }, n.sessionNote, h("div", { class: "tr-row" }, n.start, n.finish, n.cancel)),
-        n.switchWarning, n.startHelp = h("p", { class: "tr-note", ...role("start-help") }),
+        n.startHelp = h("p", { class: "tr-note", ...role("start-help") }),
         h("ol", { class: "tr-steps", "aria-label": t("title") }, ...n.steps.map(node => h("li", {}, node))),
         h("div", { class: "tr-guide" }, h("h3", { text: t("step", { id: current, name: OBJECTIVES[current] }) }), n.guidance,
           h("div", { class: "tr-row" }, n.record, n.next), n.focusSummary),
         h("div", { class: "tr-body" },
-          h("div", { class: "tr-camera-panel" }, h("h3", { text: t("sampleView") }),
-            n.samplePane = h("div", { class: "tr-preview tr-live-sample", ...role("sample-preview") }, sampleCamera())),
           h("div", { class: "tr-camera-panel" }, h("h3", { text: t("markerView") }),
             h("div", { class: "tr-preview", ...role("preview") }, n.livePane, n.capturedPane, n.imageError,
               h("div", { class: "tr-view-switch" }, n.live, n.captured)))),
         h("p", { class: "tr-note", text: t("setup") }),
-        h("section", { class: "tr-initial", ...role("initial") },
-          h("div", { class: "tr-guide" }, h("h3", { text: t("initialTitle") }), h("p", { class: "tr-note", text: t("initialHelp") }), n.initialRecord, n.initialState), n.initialImage),
         n.selectionMessage,
         h("p", { class: "tr-limitation", text: t("limitation") }),
         h("div", { class: "tr-profiles" }, h("h3", { text: t("profiles") }), rows.length
@@ -254,14 +235,6 @@
       n.progress.textContent = t("progress", { count: captured });
       const position = coordinates(capture(draft(), current));
       n.focusSummary.textContent = position ? t("focusSummary", { x: position.x.toFixed(1), y: position.y.toFixed(1) }) : t("noCoordinates");
-      n.switchWarning.hidden = !draft() || draft().schema_version === 5;
-      n.switchWarning.textContent = t("legacyDraft");
-      const initial = draft()?.initial_5x_capture, initialPosition = coordinates(initial), initialImage = previewSource(initial);
-      n.initialState.textContent = initialPosition ? t("initialSaved", { y: initialPosition.y.toFixed(1) }) : t("initialMissing");
-      n.initialImage.hidden = !initialImage;
-      if (initialImage) n.initialImage.setAttribute("src", initialImage); else n.initialImage.removeAttribute("src");
-      n.initialRecord.hidden = !own;
-      n.initialRecord.disabled = busy || !own;
       n.startHelp.hidden = own;
       n.startHelp.textContent = t(saved ? "editStartHelp" : "startHelp");
       const selection = selectionSignature();
@@ -314,8 +287,6 @@
       nodes.noCapture.hidden = Boolean(source);
       if (source) nodes.still.setAttribute("src", source); else nodes.still.removeAttribute("src");
       if (!live || !visible) cameraTile?.labCameras?.stop?.();
-      nodes.samplePane.hidden = !visible;
-      if (!visible) sampleTile?.labCameras?.stop?.();
       if (demoImage) {
         if (live && visible && state?.camera?.frame_url) {
           if (refresh || !demoImage.getAttribute("src")) {
@@ -363,7 +334,7 @@
     }
 
     async function requestAction(action, data) {
-      const result = await api.request("turret/" + action, data, { timeout: ["begin", "record", "record_initial"].includes(action) ? 20000 : 10000 });
+      const result = await api.request("turret/" + action, data, { timeout: ["begin", "record"].includes(action) ? 20000 : 10000 });
       if (result?.error) throw new Error(result.error);
       if (action === "select" && (result?.selected_profile !== data.id || result?.selection_error)) throw new Error(result?.selection_error || t("notSelected"));
       applyState(result, action);

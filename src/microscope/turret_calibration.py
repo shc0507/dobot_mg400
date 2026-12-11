@@ -3,6 +3,7 @@
 Capture and use must share the camera position and camera settings.
 Version 3 adds camera-height references and a measured focus response.
 Version 4 stores one manually taught focused/switch-safe capture per lens.
+Version 6 uses only the seated marker X positions. Older height evidence is retained.
 Offsets use pixels at an image width of 3840, independent of capture resolution.
 """
 
@@ -154,7 +155,7 @@ def validate_profile(profile):
     if not isinstance(profile, dict):
         raise ValueError("Invalid profile fields")
     version = profile.get("schema_version")
-    if type(version) is not int or version not in (1, 2, 3, 4, 5):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5, 6):
         raise ValueError("Unsupported turret profile version")
     keys = _PROFILE_KEYS - {"dictionary"} | {"reference"} if version == 1 else _PROFILE_KEYS
     if version == 3:
@@ -210,9 +211,6 @@ def validate_profile(profile):
             _corners(record["reference_corners"], shape)
         _corners(record["objective_corners"], shape)
         _preview(record["preview_jpeg"])
-    if version == 3 and "0" in captures and "0" in clearance:
-        if max(abs(capture_center(captures["0"]) - capture_center(clearance["0"]))) > 3:
-            raise ValueError("The focused 5x image must match its safe switching height")
     normalized = copy.deepcopy(profile)
     if version == 1:
         normalized["schema_version"] = 2
@@ -251,34 +249,19 @@ def new_single_capture_profile(name, camera):
     return validate_profile(profile)
 
 
-def new_focus_profile(name, camera):
+def new_alignment_profile(name, camera):
     profile = new_profile(name, camera)
-    profile.update(schema_version=5, initial_5x_capture=None)
+    profile["schema_version"] = 6
     return validate_profile(profile)
 
 
-def upgrade_focus_profile(profile):
-    """Copy legacy X captures into a new draft without changing the saved profile."""
-    original = validate_profile(profile)
-    if original["schema_version"] == 5:
-        return original
-    draft = new_focus_profile(original["name"], original["camera"])
-    draft["captures"] = copy.deepcopy(original["captures"])
-    return validate_profile(draft)
-
-
 def is_complete(profile):
-    complete = set(profile["captures"]) == {str(i) for i in COLORS}
-    if profile["schema_version"] == 3:
-        complete = complete and set(profile["clearance_captures"]) == {str(i) for i in COLORS}
-        complete = complete and profile["focus_response"] is not None
-    if profile["schema_version"] == 5:
-        complete = complete and profile["initial_5x_capture"] is not None
-    return complete
+    """Operational readiness uses X alignment only, including legacy profiles."""
+    return set(profile["captures"]) == {str(i) for i in COLORS}
 
 
 def visual_ready(profile):
-    return bool(profile and profile.get("schema_version") == 5 and is_complete(profile))
+    return bool(profile and is_complete(profile))
 
 
 def single_capture_ready(profile):
@@ -493,8 +476,8 @@ class TurretProfileStore:
                         "complete": is_complete(profile),
                         "schema_version": profile["schema_version"],
                         "ready": visual_ready(profile),
-                        "needs_height_calibration": not visual_ready(profile),
-                        "needs_initial_focus": not visual_ready(profile),
+                        "needs_height_calibration": False,
+                        "needs_initial_focus": False,
                         "objective_ids": sorted(int(key) for key in profile["captures"]),
                         "updated_at": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
                     }

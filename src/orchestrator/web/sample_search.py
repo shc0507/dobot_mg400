@@ -23,6 +23,10 @@ FIELDS = {
     "calibration/point-delete": {"objective", "id"},
     "calibration/fit": {"objective"},
     "offset/center": {"observation_id", "pixel"},
+    "offset/record": {"objective"},
+    "offset/position-delete": {"objective"},
+    "offset/position-edit": {"objective", "position_rotations"},
+    "offset/value-edit": {"objective", "reference_objective", "offset_rotations"},
     "offset/pair-delete": {"objective", "index"},
     "profile/objective": {"kind", "objective"},
     "profile/new": {"kind", "name", "objective"},
@@ -106,13 +110,19 @@ def register(blueprint, service):
 
         request.max_content_length = (
             UPLOAD_LIMIT
-            if request.path.endswith(("/references/update", "/matching/upload"))
+            if request.path.endswith(
+                ("/references/update", "/matching/upload", "/search-profiles/update")
+            )
             else 6 * MAX_PROFILE_BYTES + 1024
         )
 
     from .sample_search_matching import register as register_matching
 
     register_matching(blueprint, lambda: get_sample_search(service), page)
+
+    from .sample_search_profiles import register as register_search_profiles
+
+    register_search_profiles(blueprint, lambda: get_sample_search(service), page)
 
     from .sample_search_scan import register as register_scan
 
@@ -162,7 +172,7 @@ def register(blueprint, service):
                     "stop": {row["device"]: row for row in outcomes},
                 }
             )
-        if name in {"capture", "autofocus", "objective"}:
+        if name in {"capture", "autofocus", "objective", "offset/center"}:
             manager.start(client, name, data)
             return jsonify(decorate(manager.state(client))), 202
         return jsonify(decorate(manager.mutate(client, name, data)))

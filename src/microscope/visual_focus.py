@@ -1,8 +1,4 @@
-"""Rough 5x positioning and sharpness-verified focus operations.
-
-Marker Y is used only to approach the initial 5x search region. It is never a
-fine-focus target or a focus reference for another objective.
-"""
+"""Sharpness-verified focus operations from the operator-prepared height."""
 
 import copy
 import hashlib
@@ -23,10 +19,8 @@ VISUAL_ACTIONS = (
     "focus_move",
     "objective_nudge",
     "autofocus",
-    "rough_focus_5x",
     "autofocus_sequence",
 )
-ROUGH_TOLERANCE = 15.0
 
 
 def profile_digest(profile):
@@ -43,8 +37,8 @@ class VisualFocusMixin:
                 "id": None,
                 "ready": False,
                 "error": str(error),
-                "needs_initial_focus": True,
-                "needs_height_calibration": True,
+                "needs_initial_focus": False,
+                "needs_height_calibration": False,
             }
         ready = bool(profile and self._turret_compatible(profile))
         return {
@@ -53,8 +47,8 @@ class VisualFocusMixin:
             "camera": profile["camera"] if profile else None,
             "digest": profile_digest(profile) if profile else None,
             "ready": ready,
-            "needs_initial_focus": not ready,
-            "needs_height_calibration": not ready,
+            "needs_initial_focus": False,
+            "needs_height_calibration": False,
         }
 
     def _visual_update(self, **values):
@@ -184,15 +178,11 @@ class VisualFocusMixin:
             raise ValueError(f"Side camera is unavailable: {error}") from error
         job.visual_open = True
         objective, _ = self._visual_measure(job, job.turret_profile)
-        if job.action in {"rough_focus_5x", "autofocus_sequence"} and objective != 0:
+        if job.action == "autofocus_sequence" and objective != 0:
             raise ValueError("Seat the 5x lens before starting this operation")
         if job.action == "autofocus":
             scan = job.autofocus_half_ranges[objective]
-            job.focus_travel_limit = 16 * scan + (
-                job.manual_focus_limit
-                if objective == 0 and not job.args.get("current_height", False)
-                else 0
-            )
+            job.focus_travel_limit = 16 * scan
         self._visual_update(
             phase="observing",
             target_y_px=None,
@@ -241,56 +231,6 @@ class VisualFocusMixin:
                 self._objective_offset = None
             self._objective_id = objective
             self._focus_verified = None
-
-    def _rough_position_5x(self, job):
-        from .service import _GuardedMotor
-
-        if self._objective_id != 0:
-            raise ValueError("Rough initial positioning is available only for the 5x lens")
-        target = float(capture_center(job.turret_profile["initial_5x_capture"])[1])
-        _, y = self._visual_measure(job, job.turret_profile, 0)
-        self._autofocus_update(phase="rough_positioning", objective_id=0)
-        self._visual_update(phase="rough_positioning", target_y_px=target, error_px=y - target)
-        if abs(y - target) <= ROUGH_TOLERANCE:
-            return {"rough_position": "already_near", "error_px": y - target}
-        used_at_start = job.focus_travel_used
-        start_y, probe, gain, stagnant = y, 0, None, 0
-        for _ in range(20):
-            error = y - target
-            self._visual_update(error_px=error)
-            if abs(error) <= ROUGH_TOLERANCE:
-                return {"rough_position": "near", "error_px": error}
-            remaining = job.manual_focus_limit - (job.focus_travel_used - used_at_start)
-            if remaining <= 0:
-                break
-            step = (
-                min(64 if probe == 0 else 128, remaining)
-                if gain is None
-                else round(-error / gain * 0.7)
-            )
-            if gain is not None:
-                step = (1 if step >= 0 else -1) * max(1, min(200, abs(step), remaining))
-            self._motor.focus_speed(min(200, self.config.focus_speed), cancel_event=job.cancel)
-            _GuardedMotor(self, job).focus_move(step)
-            if not self.demo and job.cancel.wait(0.15):
-                self._check_job(job)
-            _, next_y = self._visual_measure(job, job.turret_profile, 0)
-            if gain is None:
-                probe += step
-                # Rough placement needs only a resolvable direction, not a 10-pixel fine gain.
-                if abs(next_y - start_y) >= 3:
-                    gain = (next_y - start_y) / probe
-                elif probe >= min(512, job.manual_focus_limit):
-                    break
-            elif abs(next_y - y) >= 3 and (next_y - y) * step * gain <= 0:
-                raise ValueError("5x rough focus moved in the wrong camera direction")
-            stagnant = stagnant + 1 if abs(next_y - target) >= abs(error) - 0.5 else 0
-            if gain is not None and stagnant >= 4:
-                break
-            y = next_y
-        raise ValueError(
-            "5x initial height was not reached; position it manually near the saved image"
-        )
 
     def _remember_autofocus(self, job, result):
         measurement = result["measurement"]
@@ -384,5 +324,5 @@ class VisualFocusMixin:
         except ValueError as error:
             raise ServiceError(409, str(error)) from error
         if not self._turret_compatible(profile):
-            raise ServiceError(409, "Select a complete X profile with a separate 5x initial image")
+            raise ServiceError(409, "Select a complete turret X alignment profile")
         return copy.deepcopy(profile)

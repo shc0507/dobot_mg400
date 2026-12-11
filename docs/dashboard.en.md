@@ -188,13 +188,13 @@ Every device command goes through the console relay. Use **Take control** for th
 - When a fault locks the furnace, **Acknowledge fault…** shows. It needs furnace control and a confirmation in the page. Before you acknowledge, make sure that the controller shows STOP.
 - The microscope card shows 1 large preview. The **Microscope** and **Side camera** switch in the preview selects the Toupcam view or the camera3 side view. Only the shown view streams. The preview uses `window.LabCameras.tile` from the Cameras workspace when it exists. Otherwise it shows OFFLINE.
 - Each objective button shows the objective name that the service describes, for example 10x. Without a name, it shows the objective ID.
-- **Operate** contains objective selection, focus controls, recordings, and operating settings. **Calibration** contains the human-only profile editor.
+- **Operation** contains objective selection, focus controls, recordings, and operating settings. **Calibration** contains the human-only profile editor.
 - Select any objective at the current focus height with a complete calibration profile. Selection does not require focus zero or prior autofocus. The operator must establish physical clearance.
-- Use **−** and **+** for focus jogs and **Autofocus** for the selected lens. Seat 5x before using **Rough position 5×** or **Focus 5×→50×**. The optional sequence advances only after verified autofocus at each lens.
+- Use **−** and **+** for focus jogs and **Autofocus** for the selected lens. Autofocus starts at the current height. Seat 5x before using **Focus 5×→50×**. The optional sequence advances only after verified autofocus at each lens.
 - **Lens calibration** is beside the objective buttons. Use it to choose a saved complete profile. The 5x, 10x, 20x and 50x buttons use that profile. The selection persists after a service restart.
 - **Turret**, **Recording** and **Sequence** are closed groups. Open a group to use its controls.
 - The **−10**, **−1**, **+1** and **+10** buttons in **Turret** turn the turret in full steps at the current focus height. The text shows the offset and its limit. A button is unavailable when the offset is unknown or the target exceeds the limit.
-- Each lens has an editable search half-range. The manual/rough travel limit is separate from autofocus's cumulative movement budget. These pulse bounds are not physical end stops. The autofocus status shows progress, success, or failure. See [focus operation](microscope.en.md#ai-chemistry-console-operation) for settings and units.
+- Each lens has an editable search half-range. The manual travel limit is separate from autofocus's cumulative movement budget. These pulse bounds are not physical end stops. The autofocus status shows progress, success, or failure. See [focus operation](microscope.en.md#ai-chemistry-console-operation) for settings and units.
 - **Save snapshot** in **Recording** saves 1 PNG. Leave **Snapshot path** empty for the service default, or enter a relative path without `.` or `..` parts.
 - **Start recording** and **Record next furnace sequence** send the recording commands with **Run name**, **Mode**, **Interval s** and **Output fps**. **Live** uses no interval. A failed recording shows its error.
 - **Turn stabilization on** and **Turn stabilization off** switch the stabilization.
@@ -206,16 +206,15 @@ Use **Turret calibration** to record each objective after manual positioning. On
 1. Take microscope control. Open **Calibration**, click **New profile**, and enter a name.
 2. Click **Start calibration**. It releases both motors. Calibration does not power or move them.
 3. Seat each objective in its detent by hand. Check Camera3, then record its marker X. Use **Next** for all 4 objectives and **Retake** to replace a capture.
-4. Seat 5x and focus on the sample by hand. Record the separate focused 5x starting point. This image provides rough camera Y guidance, not verified focus or clearance.
-5. Check all captures. Click **Finish calibration**, then **Save & use**. To save an incomplete draft, click **End session**, then **Save profile**.
+4. Check all captures. Click **Finish calibration**, then **Save & use**. To save an incomplete draft, click **End session**, then **Save profile**.
 
 **Live** shows the live image. **Captured** shows the current objective capture. Calibration polling and preview stop when you leave the workspace. A failed capture or upload shows an error and preserves the previous captures.
 
 The saved profile list offers **Select**, **Download** and **Delete**. Both **Select** and **Lens calibration** select a complete profile. Use **Load draft** for an incomplete profile. Click **Start calibration** again to continue capture. The camera and focus position must match the draft. **Upload JSON** accepts profile files of at most 2 MiB.
 
-Alignment uses recorded image coordinates. Keep Camera3 fixed. After moving or rotating Camera3, or changing its focus or zoom, retake all 4 objectives and the 5x starting point.
+Alignment uses recorded image coordinates. Keep Camera3 fixed. After moving or rotating Camera3, or changing its focus or zoom, retake all 4 objectives.
 
-A complete profile contains all 4 marker X captures and the separate 5x initial capture. Older profiles need that initial capture before selection. Fine autofocus uses microscope-image sharpness. Camera Y is only a rough positioning reference.
+A complete profile contains all 4 marker X captures. Compatible older profiles remain selectable without an initial-height record. Autofocus starts at the current height and uses microscope-image sharpness.
 
 The interface reports incomplete or invalid profiles. Agents can select saved profiles and edit supported operating settings, but cannot create, record, edit, upload, or delete calibration profiles.
 

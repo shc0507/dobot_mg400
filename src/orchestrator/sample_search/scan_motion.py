@@ -59,8 +59,9 @@ def next_leg(current_rotations, target_rotations, matrix_px_per_rotation, *, ste
     """Return one absolute XY target bounded along the native Y-then-X path.
 
     The sum of each axis's calibrated pixel travel bounds every point along the
-    sequential move, including cross-axis image coupling. The caller must wait
-    for settled encoder arrival and use the measured pose for the next leg.
+    sequential move, including cross-axis image coupling. After native success
+    and stationary feedback, the caller advances from this requested endpoint.
+    Measured poses remain capture evidence; they do not replan completed legs.
     Capture at planned grid fields; transit legs do not require images.
     """
     step = pixel_step(step_px)

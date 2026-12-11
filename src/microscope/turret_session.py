@@ -13,9 +13,8 @@ from .side_capture import SideCaptureCancelled
 from .turret_calibration import (
     ProfileLocator,
     TurretProfileStore,
-    new_focus_profile,
+    new_alignment_profile,
     stable_capture,
-    upgrade_focus_profile,
     validate_profile,
     visual_ready,
 )
@@ -93,7 +92,7 @@ class TurretCalibrationMixin:
                 "selected_profile": selection["profile_id"],
                 "selection_error": selection_error,
                 "camera": {"stream": self.config.side_stream, "dimensions": dimensions},
-                "alignment": "image_x_and_rough_5x_start",
+                "alignment": "image_x",
                 "dictionary": "DICT_4X4_50",
                 "switch_focus": self.config.switch_focus,
                 "compatible_for_switch": self._turret_compatible(draft),
@@ -111,7 +110,6 @@ class TurretCalibrationMixin:
         allowed = {
             "begin": {"name", "new"},
             "record": {"objective_id"},
-            "record_initial": set(),
             "finish": set(),
             "cancel": set(),
             "save": {"name"},
@@ -155,7 +153,7 @@ class TurretCalibrationMixin:
                     raise ServiceError(409, "Another client owns turret calibration")
                 if self._job is not None or self._stopping or self._recording is not None:
                     raise ServiceError(409, "Microscope is busy")
-                session_actions = {"record", "record_initial", "finish", "cancel"}
+                session_actions = {"record", "finish", "cancel"}
                 if action in session_actions and session is None:
                     raise ServiceError(409, "Begin turret calibration first")
                 if session and action not in session_actions:
@@ -183,8 +181,6 @@ class TurretCalibrationMixin:
                 self._begin_turret(operation, args)
             elif action == "record":
                 self._record_turret(operation, args["objective_id"])
-            elif action == "record_initial":
-                self._record_turret(operation, 0, initial=True)
             else:
                 with self._lease.control(client):
                     with self._lock:
@@ -203,7 +199,7 @@ class TurretCalibrationMixin:
                             self._visual_nudge_reference = None
                             self._focus_verified = None
                         elif action == "load":
-                            self._turret_draft = upgrade_focus_profile(
+                            self._turret_draft = validate_profile(
                                 self._turret_store.load(args["id"])
                             )
                             self._turret_draft_context = None
@@ -258,10 +254,10 @@ class TurretCalibrationMixin:
                 draft = copy.deepcopy(self._turret_draft)
                 if draft["camera"] != self.config.side_stream:
                     raise ServiceError(409, "Draft camera changed; create a new profile")
-                draft = upgrade_focus_profile(draft)
+                draft = validate_profile(draft)
             else:
-                draft = new_focus_profile(
-                    args.get("name", "Turret and focus calibration"), self.config.side_stream
+                draft = new_alignment_profile(
+                    args.get("name", "Turret calibration"), self.config.side_stream
                 )
             self._objective_id = self._objective_offset = None
         errors = []
@@ -271,7 +267,7 @@ class TurretCalibrationMixin:
             except Exception as error:
                 errors.append(error)
         self._reference = None
-        self._visual_response_cache = self._visual_nudge_reference = None
+        self._visual_nudge_reference = None
         self._focus_verified = None
         self._check_job(operation)
         status = self._fresh_status(operation)
@@ -355,17 +351,14 @@ class TurretCalibrationMixin:
         self._check_turret_focus(operation)
         return captured
 
-    def _record_turret(self, operation, objective_id, *, initial=False):
+    def _record_turret(self, operation, objective_id):
         with self._lock:
             draft = copy.deepcopy(self._turret_draft)
         captured = self._capture_turret(operation, objective_id)
         with self._lease.control(operation.client):
             with self._lock:
                 self._check_job_locked(operation)
-                if initial:
-                    draft["initial_5x_capture"] = captured
-                else:
-                    draft["captures"][str(objective_id)] = captured
+                draft["captures"][str(objective_id)] = captured
                 self._turret_draft = validate_profile(draft)
 
     def _turret_profile_for_switch(self):

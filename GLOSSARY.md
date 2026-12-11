@@ -51,7 +51,7 @@ Use these terms in project documentation and interfaces. / 项目文档和界面
 | soft limit | 软限位 | A configured travel boundary enforced from a known axis reference. | 基于已知轴参考位置执行的配置行程边界。 |
 | **Microscope** | **显微镜** | | |
 | objective | 物镜 | A microscope lens selected by the turret. Direct selection permits any lens order at the current focus height, without prior autofocus. | 由转盘选择的显微镜镜头。可以按任意顺序在当前调焦高度直接选镜，无须先自动对焦。 |
-| turret calibration | 转盘校准 | Human-recorded X alignment for each lens and 1 separate focused 5x initial image. Both motors remain released during calibration. | 人工记录的各物镜 X 对齐位置和 1 张独立的 5x 初始清晰图像。校准时两个电机均保持释放。 |
+| turret calibration | 转盘校准 | Human-recorded X alignment for each lens. Both motors remain released during calibration. Autofocus starts at the current operator-prepared height. | 人工记录的各物镜 X 对齐位置。校准时两个电机均保持释放。自动对焦从操作员准备的当前高度开始。 |
 | autofocus | 自动对焦 | A bounded search using microscope-image sharpness. The optional combined sequence advances only after verified focus for the current lens. | 在限定范围内按显微图像清晰度搜索焦点。可选组合序列仅在当前物镜对焦验证通过后继续。 |
 | search half-range | 搜索半范围 | The maximum autofocus search distance from its center in each direction, measured in commanded pulses. Each lens has a separate setting. | 从自动对焦搜索中心向每个方向允许搜索的最大脉冲数。每个物镜有独立设置。 |
 | movement budget | 移动预算 | The cumulative commanded pulses allowed for an operation. It differs from search range and does not define a physical end stop. | 一次操作允许的累计指令脉冲数。它与搜索范围不同，也不代表机械限位。 |

@@ -42,8 +42,6 @@ def teach_all(rig):
             rig.port.sim.objective.position = ident * 740
         response = turret(rig, "record", {"objective_id": ident})
         assert response.status_code == 200, response.json
-        if ident == 0:
-            assert turret(rig, "record_initial").status_code == 200
     assert turret(rig, "finish").status_code == 200
     response = turret(rig, "save", {"name": "Saved turret"})
     assert response.status_code == 200, response.json
@@ -72,7 +70,7 @@ def test_begin_releases_both_axes_without_moving_focus(demo_rig, known):
     assert response.json["draft"]["focus_position"] is None
     assert response.json["session"]["focus_position"] == 30
     assert response.json["session"]["focus_zeroed"] is False
-    assert response.json["alignment"] == "image_x_and_rough_5x_start"
+    assert response.json["alignment"] == "image_x"
     assert response.json["dictionary"] == "DICT_4X4_50"
     assert "reference" not in response.json
     assert not response.json["compatible_for_switch"]
@@ -120,7 +118,7 @@ def test_record_uses_only_lens_marker_and_preserves_capture_on_error(demo_rig):
     first = turret(rig, "record", {"objective_id": 0})
     assert first.status_code == 200, first.json
     capture = copy.deepcopy(first.json["draft"]["captures"]["0"])
-    assert first.json["draft"]["schema_version"] == 5
+    assert first.json["draft"]["schema_version"] == 6
     assert first.json["draft"]["dictionary"] == "DICT_4X4_50"
     assert set(capture) == {"shape", "objective_corners", "preview_jpeg"}
     for actual, expected in zip(capture["objective_corners"], corners[0].reshape(4, 2).tolist()):
@@ -227,7 +225,7 @@ def test_unknown_pulse_reference_recovers_from_complete_image_profile(demo_rig):
     assert response.json["compatible_for_switch"]
     assert response.json["draft"]["focus_position"] is None
     rig.port.sim.objective.position = 0
-    response = service_post(rig, "command", {"action": "rough_focus_5x"})
+    response = service_post(rig, "command", {"action": "focus_move", "steps": 1})
     assert response.status_code == 202
     state = wait_command(rig, response.json["command_id"])
     assert state["last_command"]["result"] == "ok", state

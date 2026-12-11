@@ -255,6 +255,30 @@ class ToupcamCapture:
                 self.camera.Close()
                 self.camera = None
 
+    def get_camera_settings(self):
+        from .settings import read_settings
+
+        with self._callback_lock:
+            if self._closed or self.camera is None:
+                raise RuntimeError("Camera is closed")
+            return read_settings(self.camera)
+
+    def configure_camera(self, settings, *, cancel=None):
+        from .settings import configure
+
+        with self._callback_lock:
+            if self._closed or self.camera is None:
+                raise RuntimeError("Camera is closed")
+            return configure(self.camera, settings, cancel=cancel)
+
+    def auto_white_balance(self, *, cancel=None):
+        from .settings import white_balance_once
+
+        with self._callback_lock:
+            if self._closed or self.camera is None:
+                raise RuntimeError("Camera is closed")
+            return white_balance_once(self.camera, cancel=cancel)
+
     @property
     def sdk_camera(self):
         return self.camera

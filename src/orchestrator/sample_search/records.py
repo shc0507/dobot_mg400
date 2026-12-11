@@ -6,6 +6,7 @@ import math
 from orchestrator.transfer_motion import AXES, coordinates, motors
 
 from .calibration_profiles import calibration_compatibility, calibration_complete
+from .offset_positions import current_bindings
 from .registration import LENSES
 from .stage_checks import reached
 
@@ -38,6 +39,17 @@ def evidence(observation):
 def compatibility(profile, observation, stage, microscope, lens=None, latest=None):
     if profile is None:
         return {"compatible": False, "mismatches": ["no_profile_selected"]}
+    if profile.get("schema_version") in (4, 5) and profile.get("kind") == "offset":
+        try:
+            result = calibration_compatibility(
+                profile, current_bindings(stage, microscope, coordinates(stage))
+            )
+            if not calibration_complete(profile):
+                result["compatible"] = False
+                result["mismatches"].append("calibration_incomplete")
+            return result
+        except ValueError as error:
+            return {"compatible": False, "mismatches": [str(error)]}
     if observation is None:
         return {"compatible": False, "mismatches": ["fresh_capture_required"]}
     if lens and observation.get("objective") != lens:

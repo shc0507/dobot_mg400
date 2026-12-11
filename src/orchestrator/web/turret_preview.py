@@ -24,6 +24,28 @@ class TurretPreview:
         self.travel_limit_path = Path(root).parent / "focus-travel-limit.json"
         self.autofocus_settings_path = Path(root).parent / "autofocus-settings.json"
 
+    def camera_settings(self):
+        """Read synthetic settings without opening a camera or claiming live control."""
+        return {
+            "instance": "preview-microscope",
+            "camera_session": "preview-camera",
+            "demo": True,
+            "settings": {
+                "values": {"auto_exposure": True, "exposure_us": 20000, "gain": 100},
+                "ranges": {
+                    "exposure_us": {"min": 100, "max": 1000000, "default": 20000},
+                    "gain": {"min": 100, "max": 800, "default": 100},
+                },
+                "supported": {
+                    "auto_exposure": True,
+                    "exposure_us": True,
+                    "gain": True,
+                    "white_balance": True,
+                },
+                "errors": {},
+            },
+        }
+
     def autofocus_settings(self, patch=None):
         """Keep mock search settings separate from the manual movement budget."""
         from microscope.focus_travel import (
@@ -101,7 +123,7 @@ class TurretPreview:
                 "profiles": profiles,
                 "selected_profile": selected,
                 "camera": {"stream": "camera3", "dimensions": [1280, 720]},
-                "alignment": "image_coordinates",
+                "alignment": "image_x",
                 "dictionary": "DICT_4X4_50",
                 "switch_focus": 0,
                 "compatible_for_switch": bool(
@@ -119,9 +141,8 @@ class TurretPreview:
 
     def action(self, client, action, data):
         from microscope.turret_calibration import (
-            new_focus_profile,
+            new_alignment_profile,
             stable_capture,
-            upgrade_focus_profile,
             validate_profile,
         )
 
@@ -130,11 +151,11 @@ class TurretPreview:
                 if self.session and self.session["client"] != client:
                     raise ServiceError(409, "Another page is calibrating the turret.")
                 if data.get("new") or self.draft is None:
-                    self.draft = new_focus_profile(
+                    self.draft = new_alignment_profile(
                         data.get("name") or "Turret calibration", "camera3"
                     )
-                if self.draft["schema_version"] != 5:
-                    raise ValueError("Draft camera or height format changed; create a new profile.")
+                if self.draft["camera"] != "camera3":
+                    raise ValueError("Draft camera changed; create a new profile.")
                 self.session = {
                     "active": True,
                     "client": client,
@@ -150,13 +171,6 @@ class TurretPreview:
                 frame = self.image()
                 captured = stable_capture([frame.copy() for _ in range(3)], objective)
                 self.draft["captures"][str(objective)] = captured
-            elif action == "record_initial":
-                self._owned(client)
-                self.objective = 0
-                frame = self.image()
-                self.draft["initial_5x_capture"] = stable_capture(
-                    [frame.copy() for _ in range(3)], 0
-                )
             elif action in {"finish", "cancel"}:
                 self._owned(client)
                 self.session = None
@@ -173,8 +187,6 @@ class TurretPreview:
             elif action == "load":
                 self._idle()
                 self.draft = self.store.load(data.get("id"))
-                if self.draft["schema_version"] != 5:
-                    self.draft = upgrade_focus_profile(self.draft)
             elif action == "delete":
                 self._idle()
                 self.store.delete(data.get("id"))

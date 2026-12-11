@@ -12,7 +12,6 @@ MAX_PROFILE_BYTES = 2 * 1024 * 1024
 FIELDS = {
     "begin": {"name", "new"},
     "record": {"objective_id"},
-    "record_initial": set(),
     "finish": set(),
     "cancel": set(),
     "save": {"name"},

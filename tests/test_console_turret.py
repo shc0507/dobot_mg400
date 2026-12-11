@@ -101,12 +101,10 @@ def test_record_uses_operator_lease_once_and_returns_unwrapped_state(rig):
     ]
 
 
-def test_initial_5x_capture_relays_without_a_motor_command(rig):
+def test_removed_initial_5x_capture_is_not_relayed(rig):
     response = rig.client.post(ROOT + "/record_initial", json={}, headers=HEADERS)
-    assert response.status_code == 200
-    assert rig.calls == [
-        ("operator", "microscope", "page-one", "api/turret-calibration/record_initial", {})
-    ]
+    assert response.status_code == 404
+    assert rig.calls == []
 
 
 @pytest.mark.parametrize(

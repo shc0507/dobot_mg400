@@ -82,17 +82,15 @@ The 3D Twin shows device state without commands. Its stage geometry has no calib
 ## Microscope objectives and focus
 
 A human creates the microscope calibration in the Console's **Calibration** subsection.
-The profile stores each lens's marker X alignment and 1 separate initial 5x image.
-The human manually focuses 5x on the sample before recording this initial image. Both motors stay released during calibration.
-Only the initial 5x marker Y guides coarse height positioning. Other lenses have no saved Y target.
-If 5x is already near its recorded height, the service skips coarse movement and starts the requested autofocus scan.
+The profile stores each lens's marker X alignment. Both motors stay released during calibration.
+Autofocus starts at the current operator-prepared height. It requires no initial-height record and sends no rough-positioning moves.
 Autofocus uses microscope-image sharpness, not marker Y movement.
 Keep the camera mount, view, and marker mounting consistent with the profile.
 The human must establish that the chosen switches at the current focus height clear the furnace. Image sharpness does not measure physical clearance.
 
 Agents can select a saved profile with `turret.select`.
 Selection causes no movement. Agents cannot create, capture, edit, upload, or delete turret profiles.
-An old profile requires the new 5x initial record before this workflow. Existing profile files are preserved.
+Compatible older profiles remain usable when all turret X records are complete. Existing profile files and historical height evidence are preserved.
 Do not send `microscope.set_focus_zero` or `microscope.home_focus`; these are not Agent Connect actions.
 
 Use `microscope.select_objective` to select any lens in any order, without prior autofocus or a fresh sharpness check.
@@ -104,13 +102,13 @@ The sequence requires 5x at the start. If another lens is seated, follow the ava
 The service verifies final sharpness and permits at most 1 bounded refinement per autofocus scan.
 A verified sharpness peak does not identify which sample surface or feature produced that peak.
 
-`microscope.rough_focus_5x` moves only the seated 5x lens near its initial image height. It does not establish verified focus.
+`microscope.rough_focus_5x` is unavailable. Do not request rough positioning before autofocus.
 The former `microscope.focus_to_saved_height` and `microscope.focus_to_clearance` actions are unavailable.
 `microscope.focus_move` accepts signed quarter-step pulse counts. These are not stage rotations or millimetres.
 The existing objective nudge, camera, recording, and Stop actions remain available through the reviewed catalog.
 
-A human or an authorized agent sets the manual/coarse travel budget and separate autofocus half-ranges for 5x, 10x, 20x and 50x in Operate.
-Defaults are 20000 quarter-step pulses for manual/coarse travel, a 5000-pulse half-range for 5x, 10x and 20x, and a 3000-pulse half-range for 50x. Saved settings override these defaults.
+A human or an authorized agent sets the manual travel budget and separate autofocus half-ranges for 5x, 10x, 20x and 50x in Operation.
+Defaults are 20000 quarter-step pulses for manual travel, a 5000-pulse half-range for 5x, 10x and 20x, and a 3000-pulse half-range for 50x. Saved settings override these defaults.
 A 5000-pulse half-range searches up to 5000 pulses in each direction from the scan center.
 Each lens uses its own saved range in both separate autofocus and the combined sequence. Use `microscope.autofocus` with `{"mode":"local"}` to match the single Console Autofocus button. The native service retains full mode for older clients; Agent Connect does not expose it.
 Autofocus has a separate cumulative travel budget derived from its search range. A combined sequence shares 1 budget across all its steps.

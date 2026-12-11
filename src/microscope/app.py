@@ -115,6 +115,14 @@ def create_app(service, *, base_path="/"):
             return Response(mimetype="application/json")
         return jsonify(service.camera_diagnostics())
 
+    @app.get(prefix + "/api/camera/microscope/settings")
+    def camera_settings():
+        if request.args:
+            raise ValueError("Camera settings take no query parameters")
+        if request.method == "HEAD":
+            return Response(mimetype="application/json")
+        return jsonify(service.camera_settings())
+
     @app.get(prefix + "/api/camera/<camera>/still.png")
     def camera_still(camera):
         if camera_arguments(camera) is not None:

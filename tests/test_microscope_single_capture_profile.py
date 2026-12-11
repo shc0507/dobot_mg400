@@ -58,57 +58,73 @@ def test_legacy_two_height_profile_is_not_silently_reinterpreted():
     assert not turret.single_capture_ready(legacy)
 
 
-def test_new_profile_requires_separate_initial_5x_capture():
+def test_new_alignment_profile_requires_only_four_x_captures():
     old = focused_profile()
-    profile = turret.new_focus_profile("X and initial", "side")
-    profile["captures"] = copy.deepcopy(old["captures"])
+    profile = turret.new_alignment_profile("X alignment", "side")
     assert not turret.is_complete(profile)
-    profile["initial_5x_capture"] = copy.deepcopy(profile["captures"]["0"])
+    profile["captures"] = copy.deepcopy(old["captures"])
     assert turret.visual_ready(turret.validate_profile(profile))
-    assert profile["schema_version"] == 5
+    assert profile["schema_version"] == 6
+    assert "initial_5x_capture" not in profile
 
 
-def test_loading_legacy_profile_copies_x_into_new_draft_without_rewriting_saved_bytes(demo_rig):
+@pytest.mark.parametrize("version", [2, 3, 4, 5])
+def test_legacy_x_profiles_are_ready_without_rewriting_height_evidence(tmp_path, version):
+    profile = focused_profile()
+    profile["schema_version"] = version
+    if version == 3:
+        profile.update(clearance_captures={}, safe_objective_id=0, focus_response=None)
+    elif version == 5:
+        profile["initial_5x_capture"] = None
+    original = copy.deepcopy(profile)
+    store = turret.TurretProfileStore(tmp_path)
+    store.save(profile)
+    saved = (store.root / (profile["profile_id"] + ".json")).read_bytes()
+    assert turret.visual_ready(profile)
+    assert store.select(profile["profile_id"]) == original
+    assert store.load(profile["profile_id"]) == original
+    assert (store.root / (profile["profile_id"] + ".json")).read_bytes() == saved
+    summary = store.list()[0]
+    assert summary["ready"]
+    assert not summary["needs_initial_focus"] and not summary["needs_height_calibration"]
+
+
+def test_loading_legacy_profile_preserves_id_schema_and_saved_bytes(demo_rig):
     from test_microscope_visual_focus import teach_profile
 
     rig = demo_rig()
     old = teach_profile(rig)
-    old["schema_version"] = 4
-    del old["initial_5x_capture"]
+    old["schema_version"] = 5
+    old["initial_5x_capture"] = copy.deepcopy(old["captures"]["0"])
     rig.service._turret_store.save(old)
     path = rig.service._turret_store.root / (old["profile_id"] + ".json")
     original = path.read_bytes()
     service_post(rig, "heartbeat")
     loaded = service_post(rig, "turret-calibration/load", {"id": old["profile_id"]})
     assert loaded.status_code == 200
-    draft = loaded.json["draft"]
-    assert draft["schema_version"] == 5 and draft["profile_id"] != old["profile_id"]
-    assert draft["captures"] == old["captures"] and draft["initial_5x_capture"] is None
+    assert loaded.json["draft"] == old
     assert path.read_bytes() == original
     assert service_post(rig, "turret-calibration/begin").status_code == 200
     before = len(rig.port.commands)
-    recorded = service_post(rig, "turret-calibration/record_initial")
+    rig.port.sim.objective.position = 0
+    recorded = service_post(rig, "turret-calibration/record", {"objective_id": 0})
     assert recorded.status_code == 200
-    assert recorded.json["draft"]["captures"] == old["captures"]
+    assert recorded.json["draft"]["initial_5x_capture"] == old["initial_5x_capture"]
     assert not any(" MOVE " in c or c.endswith(" ENABLE") for c in rig.port.commands[before:])
     assert path.read_bytes() == original
 
 
-def test_initial_capture_is_separate_and_rejects_non5x_marker(demo_rig):
+def test_removed_initial_capture_is_rejected_without_changes_or_motor_commands(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
     service_post(rig, "turret-calibration/begin", {"new": True})
     service_post(rig, "turret-calibration/record", {"objective_id": 0})
-    saved_x = copy.deepcopy(rig.service._turret_draft["captures"]["0"])
-    rig.port.sim.objective.position = 740
-    assert service_post(rig, "turret-calibration/record_initial").status_code == 400
-    assert rig.service._turret_draft["initial_5x_capture"] is None
-    rig.port.sim.objective.position = 0
-    rig.port.focus_origin += 40
+    saved = copy.deepcopy(rig.service._turret_draft)
+    before = list(rig.port.commands)
     response = service_post(rig, "turret-calibration/record_initial")
-    assert response.status_code == 200
-    assert response.json["draft"]["captures"]["0"] == saved_x
-    assert response.json["draft"]["initial_5x_capture"] != saved_x
+    assert response.status_code == 400
+    assert rig.service._turret_draft == saved
+    assert rig.port.commands == before
 
 
 def test_human_can_record_four_focused_lenses_in_any_order_without_powering_motors(demo_rig):
@@ -123,9 +139,6 @@ def test_human_can_record_four_focused_lenses_in_any_order_without_powering_moto
         result = service_post(rig, prefix + "record", {"objective_id": ident})
         assert result.status_code == 200, result.json
         assert not rig.port.sim.objective.enabled and not rig.port.sim.focus.enabled
-    rig.port.sim.objective.position = 0
-    result = service_post(rig, prefix + "record_initial", {})
-    assert result.status_code == 200
     profile = result.json["draft"]
     assert turret.visual_ready(profile)
     assert service_post(rig, prefix + "finish").status_code == 200

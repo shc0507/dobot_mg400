@@ -83,7 +83,7 @@ class Adapter:
             "width": 640,
             "height": 480,
             "position_rotations": dict(self.position),
-            "objective": {0: "5x", 2: "20x", 3: "50x"}[self.lens],
+            "objective": {0: "5x", 2: "20x", 3: "50x"}.get(self.lens),
             "focus": {"status": "unverified"},
             "bindings": {
                 "stage_instance": "stage-a",

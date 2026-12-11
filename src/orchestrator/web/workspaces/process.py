@@ -61,6 +61,8 @@ SEQUENCE_KEYS = (
 CHANNEL_KEYS = ("channel_index", "gas_name", "target_percent", "actual_percent", "available")
 VALVE_KEYS = ("channel_index", "open", "verified")
 MICROSCOPE_KEYS = (
+    "instance",
+    "camera_session",
     "connected",
     "busy",
     "locked",
@@ -200,6 +202,17 @@ class ProcessStatus:
 def register(blueprint, service):
     status = ProcessStatus(service)
     register_turret(blueprint, service)
+
+    @blueprint.get("/microscope/camera-settings")
+    def camera_settings():
+        validate_client(request.headers.get("X-MG400-Client"))
+        preview = getattr(service, "turret_preview", None)
+        value = (
+            preview.camera_settings()
+            if preview is not None
+            else service.console.read("microscope", "api/camera/microscope/settings")
+        )
+        return jsonify(value)
 
     @blueprint.get("/status")
     def read_status():

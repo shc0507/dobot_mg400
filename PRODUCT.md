@@ -70,10 +70,10 @@ Microscope objective selection permits any lens in any order at the current focu
 The operator must establish physical clearance. Image sharpness does not measure clearance. The current Console requires no user-set focus zero.
 Separate autofocus remains available. The optional 5x, 10x, 20x, 50x sequence advances only after verified autofocus.
 
-A human records each lens's X alignment and 1 separate focused 5x initial image. Both motors remain released during calibration.
-Only the initial 5x Y reference guides coarse positioning. Fine focus uses microscope-image sharpness.
+A human records each lens's X alignment with both motors released. Autofocus starts at the current operator-prepared height.
+It uses microscope-image sharpness without rough positioning or an initial-height calibration.
 
-Agents can select saved profiles and change supported per-lens search ranges and manual/rough travel limits. Agents cannot create, capture, edit, upload, or delete turret calibration.
+Agents can select saved profiles and change supported per-lens search ranges and manual travel limits. Agents cannot create, capture, edit, upload, or delete turret calibration.
 Search range and cumulative movement budget are separate values. These relative pulse bounds are not physical end stops.
 
 The physical emergency stop must stay within reach during hardware operation. A web button is not a safety interlock.

@@ -112,6 +112,47 @@ def status(rig):
     return response.get_json()
 
 
+def test_camera_settings_proxy_is_explicit_read_only_and_not_polled(rig, monkeypatch):
+    calls = []
+    envelope = {
+        "instance": "micro-camera",
+        "camera_session": "session-camera",
+        "settings": {"values": {"auto_exposure": True}, "supported": {"gain": False}},
+    }
+
+    def read(device, path):
+        calls.append((device, path))
+        return envelope
+
+    monkeypatch.setattr(rig.service.console, "read", read)
+    url = "/lab/api/console/ws/process/microscope/camera-settings"
+    assert rig.client.get(url).status_code == 400
+    assert rig.client.get(url, headers=headers()).get_json() == envelope
+    assert calls == [("microscope", "api/camera/microscope/settings")]
+    status(rig)
+    status(rig)
+    assert len(calls) == 1
+    assert rig.client.post(url, headers=headers(), json={}).status_code == 405
+
+
+def test_camera_settings_proxy_does_not_substitute_stale_values(rig, monkeypatch):
+    def unavailable(*_args):
+        raise ServiceError(503, "Camera is unavailable")
+
+    monkeypatch.setattr(rig.service.console, "read", unavailable)
+    response = rig.client.get(
+        "/lab/api/console/ws/process/microscope/camera-settings", headers=headers()
+    )
+    assert response.status_code == 503
+    assert response.get_json()["error"] == "Camera is unavailable"
+
+
+def test_microscope_view_keeps_camera_command_identity():
+    raw = {"instance": "micro-1", "camera_session": "cam-1", "last_command": {"id": "cmd"}}
+    result = process.microscope_view(raw)
+    assert {key: result[key] for key in raw} == raw
+
+
 def test_status_reports_page_fields_and_crucible(rig):
     rig.service.devices.fresh("furnace")
     rig.service.devices.fresh("microscope")
@@ -260,13 +301,14 @@ def test_furnace_demo_sequence_round_trip(demos):
     assert sequence["steps"][0]["temperature_c"] == 80 and sequence["running"] is False
 
 
-def test_microscope_demo_exposes_rough_start_and_verified_sequence_without_manual_zero(demos):
+def test_microscope_demo_exposes_current_height_sequence_without_rough_or_manual_zero(demos):
     described = demos.client.get("/lab/api/console/describe/microscope", headers=headers())
     commands = described.get_json()["commands"]
     assert {"select_objective", "autofocus", "focus_move", "snapshot"} <= set(commands)
     assert "set_focus_zero" not in commands and "home_focus" not in commands
     assert "focus_to_clearance" not in commands and "focus_to_saved_height" not in commands
-    for action in ("rough_focus_5x", "autofocus_sequence"):
+    assert "rough_focus_5x" not in commands
+    for action in ("autofocus_sequence",):
         assert commands[action]["params"]["properties"] == {}
         assert (
             post(demos, "command/microscope", {"action": action, "params": {}}).status_code == 409
@@ -274,7 +316,7 @@ def test_microscope_demo_exposes_rough_start_and_verified_sequence_without_manua
     assert post(demos, "control/microscope/take").status_code == 200
     legacy = post(demos, "command/microscope", {"action": "set_focus_zero", "params": {}})
     assert legacy.status_code == 400
-    for action in ("rough_focus_5x", "autofocus_sequence"):
+    for action in ("autofocus_sequence",):
         move = post(demos, "command/microscope", {"action": action, "params": {}})
         # The unstarted demo answers 503; the relay must not report movement success.
         assert move.status_code == 502 and move.get_json()["outcome"] == "unknown"
@@ -282,5 +324,5 @@ def test_microscope_demo_exposes_rough_start_and_verified_sequence_without_manua
     demos.service.devices.fresh("microscope")
     scope = status(demos)["microscope"]
     assert scope["turret_profile"]["ready"] is False
-    assert scope["turret_profile"]["needs_height_calibration"] is True
+    assert scope["turret_profile"]["needs_height_calibration"] is False
     assert scope["focus_position_pulses"] is None

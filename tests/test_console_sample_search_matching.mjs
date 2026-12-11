@@ -164,7 +164,7 @@ test("delete loads the current revision before confirmation and leaves no phanto
   const p = setup(); await p.ui.show("references"); p.calls.length = 0; p.confirm(false); await p.role("delete-set1").click(); assert.deepEqual(p.calls, [["references", undefined]]);
   p.stored().revision = revision(44); p.confirm(true); await p.role("delete-set1").click();
   assert.deepEqual(p.calls.at(-1), ["references/delete", { id: "set1", expected_revision: revision(44) }]); assert.equal(p.confirmations.length, 2);
-  assert.equal(p.ui._test.draft(), undefined); assert.equal(p.role("drafts").hidden, true); assert.match(p.role("saved-list").textContent, /No saved reference sets/);
+  assert.equal(p.ui._test.draft(), undefined); assert.equal(p.role("drafts").hidden, true); assert.match(p.role("saved-list").textContent, /No saved test image sets/);
 });
 test("capture is pinned to its identity and objective and matching sends no device command", async () => {
   const p = setup(); await prepareMatch(p); p.calls.length = 0;

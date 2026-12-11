@@ -119,10 +119,7 @@ def test_selecting_profiles_preserves_both_unsaved_drafts(manual):
     manager, adapter = manual
     six_points(manager, adapter)
     manager.mutate("page", "profile/new", {"kind": "offset", "name": "Unsaved offsets"})
-    state = run(manager, "capture", {"kind": "offset"})
-    manager.mutate(
-        "page", "offset/center", {"observation_id": state["observation"]["id"], "pixel": [320, 240]}
-    )
+    run(manager, "capture", {"kind": "offset"})
     before = manager.state("page")
     drafts = {
         kind: copy.deepcopy(before["calibration"][kind]["draft"]) for kind in ("xy", "offset")

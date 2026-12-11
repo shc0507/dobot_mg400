@@ -95,7 +95,7 @@ def test_reused_profile_does_not_allow_another_stage_change_inside_active_scan(
     outcome = wait(manager, start(scan, initial_autofocus=False))
     assert matched, outcome["message"]
     assert outcome["status"] == "failed" and "changed" in outcome["message"]
-    assert not adapter.moves and adapter.stops == ["stage", "microscope"]
+    assert len(adapter.moves) == 1 and adapter.stops == ["stage", "microscope"]
 
 
 @pytest.mark.parametrize(
@@ -116,7 +116,7 @@ def test_saved_profile_reuse_does_not_resume_old_scan_after_stage_change(scan, f
     change_stage(adapter, field, value)
     with pytest.raises(ValueError, match="changed"):
         manager.resume("page", outcome["id"])
-    assert not manager.busy and not adapter.moves and not adapter.commands
+    assert not manager.busy and len(adapter.moves) == 1 and not adapter.commands
 
 
 @pytest.mark.parametrize("field", ["stage_instance", "stage_reference_revision"])

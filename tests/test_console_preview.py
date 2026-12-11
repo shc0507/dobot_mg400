@@ -106,6 +106,19 @@ def test_real_shell_and_workspace_polls_stay_offline(client):
     assert client.get("/lab/api/console/ws/cameras/snapshot/microscope").status_code == 404
 
 
+def test_camera_settings_preview_has_explicit_synthetic_readback(client):
+    route = "/lab/api/console/ws/process/microscope/camera-settings"
+    response = client.get(route, headers=HEADERS)
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["demo"] is True
+    assert body["instance"] == "preview-microscope"
+    assert body["camera_session"] == "preview-camera"
+    assert body["settings"]["values"] == {"auto_exposure": True, "exposure_us": 20000, "gain": 100}
+    assert body["settings"]["supported"]["white_balance"] is True
+    assert client.post(route, headers=HEADERS, json={}).status_code == 405
+
+
 def test_legacy_stays_asleep_until_explicit_activation(client, tmp_path):
     assert client.get("/").headers["Location"].endswith("/lab/#motion")
     assert client.get(TWIN + "/state", headers=HEADERS).get_json() == {"enabled": False}
@@ -180,10 +193,10 @@ def test_turret_profile_workflow_uses_synthetic_frames_and_persists(client, tmp_
 
     state = action("begin", {"name": "Preview lenses", "new": True})
     assert state["demo"] and state["session"]["mine"]
-    assert state["alignment"] == "image_coordinates"
+    assert state["alignment"] == "image_x"
     assert state["dictionary"] == "DICT_4X4_50"
     assert "reference" not in state
-    assert state["draft"]["schema_version"] == 5
+    assert state["draft"]["schema_version"] == 6
     frame = client.get(state["camera"]["frame_url"])
     assert frame.status_code == 200 and frame.mimetype == "image/jpeg"
     detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
@@ -196,9 +209,7 @@ def test_turret_profile_workflow_uses_synthetic_frames_and_persists(client, tmp_
         image = cv2.imdecode(np.frombuffer(frame.data, dtype=np.uint8), cv2.IMREAD_COLOR)
         _, ids, _ = detector.detectMarkers(image)
         assert ids.flatten().tolist() == [objective]
-    assert state["draft"]["initial_5x_capture"] is None
-    state = action("record_initial")
-    assert state["draft"]["initial_5x_capture"]["preview_jpeg"]
+    assert "initial_5x_capture" not in state["draft"]
     assert action("finish")["session"] is None
     state = action("save", {"name": "All lenses"})
     identifier = state["draft"]["profile_id"]
@@ -227,7 +238,6 @@ def test_four_lens_coordinates_can_be_used_without_saved_focus_zero(client):
     action("begin", {"name": "Lens references", "new": True})
     for objective in range(4):
         state = action("record", {"objective_id": objective})
-    state = action("record_initial")
     profile = state["draft"]
     action("finish")
     profile["focus_position"] = None
@@ -330,7 +340,7 @@ def test_autofocus_preview_rejects_entire_invalid_patch_and_preserves_old_five_x
     assert files[0].read_bytes() == original
 
 
-def test_loading_old_turret_profile_copies_x_to_new_draft_without_changing_saved_bytes(client):
+def test_loading_old_turret_profile_preserves_schema_and_saved_bytes(client):
     from microscope.turret_calibration import new_single_capture_profile
 
     client.post(TURRET + "/begin", json={"new": True}, headers=HEADERS)
@@ -343,9 +353,9 @@ def test_loading_old_turret_profile_copies_x_to_new_draft_without_changing_saved
     identifier = uploaded.json["draft"]["profile_id"]
     before = client.get(TURRET + "/profile/" + identifier, headers=HEADERS).data
     loaded = client.post(TURRET + "/load", json={"id": identifier}, headers=HEADERS).json["draft"]
-    assert loaded["schema_version"] == 5 and loaded["profile_id"] != identifier
+    assert loaded["schema_version"] == 4 and loaded["profile_id"] == identifier
     assert loaded["captures"] == old["captures"]
-    assert loaded["initial_5x_capture"] is None
+    assert "initial_5x_capture" not in loaded
     assert client.get(TURRET + "/profile/" + identifier, headers=HEADERS).data == before
 
 

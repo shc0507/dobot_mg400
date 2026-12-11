@@ -138,6 +138,25 @@ def test_grid_preview_requires_profiles_and_never_starts_equipment(scan_client):
     assert calls == []
 
 
+@pytest.mark.parametrize("objective", ["20x", "50x"])
+def test_linked_scan_routes_require_parent_instead_of_window(scan_client, objective):
+    client, _, _, calls = scan_client
+    plan = {"objective": objective, "parent_run_id": "parent", "step_px": 200}
+    response = client.post(BASE + "/scan/plan", headers=HEADERS, json=plan)
+    assert response.status_code == 200
+    assert calls == [("plan", HEADERS["X-MG400-Client"], plan)]
+    calls.clear()
+    start = {**plan, "reference_id": "profile", "reference_revision": "revision"}
+    response = client.post(BASE + "/scan/start", headers=HEADERS, json=start)
+    assert response.status_code == 202
+    assert calls == [("start", HEADERS["X-MG400-Client"], start)]
+    calls.clear()
+    for path, data in (("plan", plan), ("start", start)):
+        missing = {key: value for key, value in data.items() if key != "parent_run_id"}
+        assert client.post(BASE + "/scan/" + path, headers=HEADERS, json=missing).status_code == 400
+    assert calls == []
+
+
 def test_scan_clear_requires_client_and_exact_fields_without_dispatching_stop(scan_client):
     client, _, _, calls = scan_client
     data = {"id": "a" * 32}

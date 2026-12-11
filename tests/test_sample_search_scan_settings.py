@@ -13,11 +13,11 @@ def test_scan_step_requires_bounded_integer_raw_pixels(value):
         settings({"step_px": value})
 
 
-def test_new_search_defaults_to_constant_spacing_and_one_initial_focus():
+def test_new_search_defaults_to_constant_spacing_and_has_no_focus_setting():
     result = settings({})
     assert result["step_px"] == 200
     assert "scan_pace" not in result
-    assert result["initial_autofocus"] is True
+    assert "initial_autofocus" not in result
     assert "overlap" not in result
 
 

@@ -178,6 +178,7 @@ def test_live_catalog_uses_cached_contract_caps_without_device_reads(live):
         "microscope.home_focus",
         "microscope.focus_to_clearance",
         "microscope.focus_to_saved_height",
+        "microscope.rough_focus_5x",
         "camera.turret_frame",
     ],
 )
@@ -197,7 +198,6 @@ def test_human_microscope_calibration_cannot_enter_agent_dispatch(live, action):
         ("furnace.set_gas_valve", {"channel_index": 2, "open": False}),
         ("furnace.connect_flow", {}),
         ("furnace.start_sequence", {}),
-        ("microscope.rough_focus_5x", {}),
         *[("microscope.select_objective", {"id": lens}) for lens in range(4)],
         *[("microscope.objective_nudge", {"steps": steps}) for steps in (-10, -1, 1, 10)],
         *[("microscope.focus_move", {"steps": steps}) for steps in (-100, 100)],
@@ -284,7 +284,8 @@ def test_live_autofocus_catalog_excludes_legacy_full_mode(live):
     action = next(row for row in backend.catalog() if row["id"] == "microscope.autofocus")
     assert action["params"]["properties"]["mode"]["enum"] == ["local"]
     assert action["defaults"] == {"mode": "local"}
-    assert action["revision"] == 8
+    assert action["revision"] == 9
+    assert "operator-prepared height" in action["description"]
     with pytest.raises(ValueError):
         backend.prepare("microscope.autofocus", {"mode": "full"}, {}, PAGE)
     assert console.takes == 0 and not console.sent
@@ -860,22 +861,27 @@ def test_action_revisions_include_independent_xy_and_numeric_robot_jog():
         "turret.select",
         "microscope.objective_nudge",
         "microscope.focus_move",
-        "microscope.rough_focus_5x",
     }
     autofocus = {
         "microscope.select_objective",
-        "microscope.autofocus_sequence",
     }
     assert {action for action, spec in SPECS.items() if spec["revision"] == 4} == changed
     assert {action for action, spec in SPECS.items() if spec["revision"] == 6} == microscope
     assert {action for action, spec in SPECS.items() if spec["revision"] == 7} == autofocus
     assert {action for action, spec in SPECS.items() if spec["revision"] == 8} == {
+        "microscope.autofocus_sequence"
+    }
+    assert {action for action, spec in SPECS.items() if spec["revision"] == 9} == {
         "microscope.autofocus"
     }
     assert all(
         spec["revision"] == 3
         for action, spec in SPECS.items()
-        if action not in changed | microscope | autofocus | {"microscope.autofocus"}
+        if action
+        not in changed
+        | microscope
+        | autofocus
+        | {"microscope.autofocus", "microscope.autofocus_sequence"}
     )
 
 

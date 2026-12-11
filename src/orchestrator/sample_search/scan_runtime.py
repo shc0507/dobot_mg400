@@ -1,4 +1,4 @@
-"""A finite 5x rectangle sweep through the existing guarded device handlers."""
+"""Finite objective-window sweeps through existing guarded device handlers."""
 
 import copy
 
@@ -6,15 +6,16 @@ import numpy as np
 
 from orchestrator.transfer_motion import coordinates, motors
 
-from .acquisition import KnownCommandFailure, stationary
-from .records import compatibility, focus_evidence
-from .scan_diagnostics import append_log, arrival_diagnostics
+from .acquisition import stationary
+from .records import compatibility
+from .scan_diagnostics import append_log
 from .scan_motion import motion_step, next_leg, positioning_leg
 from .scan_readiness import ScanReadiness
+from .scan_refinement import CENTER_MODE, marked_target, run_objective, search_method
 from .scan_survey import record_view
 from .settlement import settle_stage
 from .stage_checks import reached
-from .wizard import same_pose, validate_targets
+from .wizard import validate_targets
 
 
 class SearchEnd(Exception):
@@ -29,9 +30,13 @@ class ScanRun:
         self.adapter, self.page = manager.adapter, job["page"]
         self.records = manager.records
         self.directory = self.records.directory(self.run["id"])
-        self.focus = self.focus_failure = None
         self.readiness = ScanReadiness(self)
         self.direct_motion = None
+        self.scan_motion = None
+        self.objective = run_objective(self.run)
+        self.method = search_method(
+            self.run.get("search_method", "full_window"), lens=self.objective
+        )
 
     def elapsed(self):
         return self.run["elapsed_s"] + max(0, self.manager.clock() - self.job["segment_start"])
@@ -51,7 +56,7 @@ class ScanRun:
     def check_focus(self, microscope):
         if microscope is None:
             return
-        initial = self.run.get("initial_focus")
+        initial = self.run.get("prepared_view")
         if (
             initial
             and initial.get("focus_position_pulses") is not None
@@ -93,14 +98,22 @@ class ScanRun:
 
     def primitive(self, name, action, details=None):
         self.boundary()
+        capture_phase = name in {"capturing_current_view", "capturing_alignment_review"}
         self.update(
             phase=name,
             message={
-                "moving": "Moving to the next fixed grid position.",
-                "focusing": "Focusing once at the starting height.",
+                "moving": "Centering the marked target from the current image."
+                if (self.run.get("alignment") or {}).get("phase") == "centering"
+                else "Moving to the next fixed grid position.",
                 "capturing": "Waiting for a settled raw image.",
+                "capturing_current_view": "Capturing the current prepared view.",
+                "capturing_alignment_review": "Capturing the alignment result for review.",
             }.get(name, name),
-            pending={"kind": name, **(details or {})},
+            pending={
+                "kind": "capturing" if capture_phase else name,
+                **({"purpose": name} if capture_phase else {}),
+                **(details or {}),
+            },
         )
         self.check()
         value = action()
@@ -124,8 +137,12 @@ class ScanRun:
                     self.readiness,
                     progress=progress,
                     context={
-                        "selection": {"xy": {"5x": self.run["pinned"]["xy"]}, "offset": None},
-                        "focus_evidence": self.focus,
+                        "selection": {
+                            "xy": {self.objective: self.run["pinned"]["xy"]},
+                            "offset": None,
+                        },
+                        "scan_id": self.run["id"],
+                        "assumed_objective": self.objective,
                         "stage_reader": lambda: self.readiness.read(
                             require_idle=True, reports=True
                         )[0],
@@ -133,31 +150,30 @@ class ScanRun:
                 )
             finally:
                 self.readiness.hold = False
-            status = compatibility(self.run["pinned"]["xy"], observed, *self.check(), "5x")
+            status = compatibility(
+                self.run["pinned"]["xy"], observed, *self.check(), self.objective
+            )
             if not status["compatible"]:
                 raise ValueError(
-                    "The raw image and 5x calibration do not match: "
+                    f"The raw image and {self.objective} calibration do not match: "
                     + ", ".join(status["mismatches"])
                 )
-            if observed.get("image_space") != "raw" or observed.get("objective") != "5x":
-                raise ValueError("Search requires a fresh raw 5x image.")
+            if observed.get("image_space") != "raw" or observed.get("objective") != self.objective:
+                raise ValueError(f"Search requires a fresh raw {self.objective} image.")
             prior = self.run.get("latest_observation")
             if prior and (
                 observed["id"] == prior["id"]
                 or observed.get("frame_id", 0) <= prior.get("frame_id", -1)
             ):
                 raise ValueError("The camera returned an old or repeated frame.")
-            source = self.manager.owner.evidence_root / (observed["id"] + ".png")
+            source = self.directory / "captures" / (observed["id"] + ".png")
             retained = self.records.retain(self.run, observed, source)
-            if self.run.get("initial_focus"):
-                retained["focus"] = {
-                    "status": "height_retained",
-                    "verified": False,
-                    "source": "initial_focus_height",
-                    "initial_observation_id": self.run["initial_focus"]["observation_id"],
-                    "initial_status": self.run["initial_focus"]["status"],
-                    "message": "Initial focus height retained. This image was not autofocused.",
-                }
+            retained["focus"] = {
+                "status": "height_retained",
+                "verified": False,
+                "source": "operator_prepared",
+                "message": "Operator-prepared focus height retained; focus was not checked.",
+            }
             self.update(latest_observation=retained, latest_match=None)
             return retained
 
@@ -210,6 +226,14 @@ class ScanRun:
             expected = grid["points"][0]
         elif purpose == "best_view_return" and grid["remaining"] == 0:
             expected = (self.run.get("selection") or {}).get("target_rotations")
+        elif (
+            purpose == "alignment_target"
+            and self.method == "match_current_view"
+            and (self.run.get("alignment") or {}).get("phase") == "centering"
+            and not self.run["alignment"].get("fallback_started")
+            and self.run.get("winning_view")
+        ):
+            expected = marked_target(self.run, self.run["winning_view"])["target_rotations"]
         else:
             expected = None
         if expected is None:
@@ -220,18 +244,19 @@ class ScanRun:
             raise ValueError("The direct positioning target does not match the saved position.")
         return leg
 
-    def next_step(self, target, *, purpose="scan"):
+    def next_step(self, target, *, purpose="scan", origin=None):
         stage, _ = self.check(require_idle=True)
         stationary(stage)
         validate_targets(stage, [target])
-        if purpose != "scan":
-            return self.positioning_leg(coordinates(stage), target, purpose)
-        return next_leg(
-            coordinates(stage),
-            target,
-            self.run["grid"]["mapping"],
-            step_px=motion_step(self.run),
+        origin = dict(origin if origin is not None else coordinates(stage))
+        leg = (
+            self.positioning_leg(origin, target, purpose)
+            if purpose != "scan"
+            else next_leg(
+                origin, target, self.run["grid"]["mapping"], step_px=motion_step(self.run)
+            )
         )
+        return {**leg, "origin_rotations": origin, "destination_rotations": dict(target)}
 
     def move_step(self, leg, *, purpose="scan"):
         self.boundary()
@@ -240,22 +265,19 @@ class ScanRun:
         target = leg["target_rotations"]
         validate_targets(stage, [target])
         direct = purpose != "scan"
-        leg.update(
-            self.positioning_leg(before, target, purpose)
-            if direct
-            else next_leg(
-                before, target, self.run["grid"]["mapping"], step_px=motion_step(self.run)
-            )
-        )
-        target = leg["target_rotations"]
+        origin = leg["origin_rotations"]
         delta = np.asarray(self.run["grid"]["mapping"]) @ [
-            target[k] - before[k] for k in ("x", "y")
+            target[k] - origin[k] for k in ("x", "y")
         ]
         self.update(
             planned_step={
                 "pixel_delta": delta.tolist(),
                 "path_px": leg["path_px"],
                 "target_rotations": {**target, "insert": self.run["context"]["insert"]},
+                "origin_rotations": origin,
+                "destination_rotations": leg["destination_rotations"],
+                "reaches_destination": leg["reaches_target"],
+                "measured_start_rotations": before,
                 "step_px": None if direct else motion_step(self.run),
                 "motion_mode": "direct" if direct else "scan_step",
                 "purpose": purpose,
@@ -270,10 +292,20 @@ class ScanRun:
                 self.direct_motion = (
                     {"purpose": purpose, "target": dict(target)} if direct else None
                 )
+                self.scan_motion = (
+                    None
+                    if direct
+                    else {
+                        "origin": dict(origin),
+                        "target": dict(target),
+                        "destination": dict(leg["destination_rotations"]),
+                    }
+                )
                 try:
                     self.adapter.move(self.page, target, self.readiness)
                 finally:
                     self.direct_motion = None
+                    self.scan_motion = None
                 # The native operation has a known terminal result. Idle faults
                 # can now use the ordinary recovery path; XY may still settle.
                 self.job["settling"] = True
@@ -283,14 +315,6 @@ class ScanRun:
                 validate_targets(measured, [actual])
                 if not reached(motors(measured)["insert"], self.run["context"]["insert"]):
                     raise ValueError("Insert changed during the search. Start a new search.")
-                diagnostic = arrival_diagnostics(measured, target)
-                if not all(row["within_tolerance"] for row in diagnostic["axes"].values()):
-                    leg["arrival_warning"] = self.warn(
-                        "stage_target_mismatch",
-                        "The native move completed away from its target. "
-                        "This field uses the measured coordinates.",
-                        diagnostic,
-                    )
                 context = copy.deepcopy(self.run["context"])
                 context["position"] = actual
                 self.update(
@@ -298,9 +322,7 @@ class ScanRun:
                     planned_step={
                         **self.run["planned_step"],
                         "actual_rotations": actual,
-                        "arrival_status": "warning"
-                        if leg.get("arrival_warning")
-                        else "within_tolerance",
+                        "arrival_status": "native_completed",
                     },
                 )
             finally:
@@ -313,48 +335,40 @@ class ScanRun:
             measured = self.primitive("moving", motion, {"target_rotations": target})
         finally:
             self.job["segment_active"] = False
-        actual = coordinates(measured)
-        if leg["path_px"] > 0 and not any(
-            abs(actual[k] - before[k]) >= 0.5 / 4096 for k in ("x", "y")
-        ):
-            if not same_pose(measured, {**target, "insert": self.run["context"]["insert"]}):
-                raise SearchEnd(
-                    "paused",
-                    "no_encoder_progress",
-                    "The stage made no measured progress. Inspect its position before resuming.",
-                )
         return measured
 
     def move(self, target, *, purpose="scan"):
-        warning = None
+        self.boundary()
+        stage, _ = self.check(require_idle=True)
+        previous = self.run.get("planned_step") or {}
+        if previous.get("arrival_status") == "native_completed":
+            cursor = {axis: previous["target_rotations"][axis] for axis in ("x", "y")}
+            # A pause can occur after native completion and before capture.
+            # Resume that field without repeating the completed request.
+            if (
+                previous.get("purpose") == purpose
+                and previous.get("destination_rotations") == target
+                and previous.get("reaches_destination") is True
+            ):
+                return
+        else:
+            cursor = coordinates(stage)
         while True:
-            self.boundary()
-            stage, _ = self.check(require_idle=True)
-            if same_pose(stage, {**target, "insert": self.run["context"]["insert"]}):
-                return warning
-            leg = self.next_step(target, purpose=purpose)
-            final_leg = leg["reaches_target"]
-            before_remaining = leg["remaining_px"]
+            leg = self.next_step(target, purpose=purpose, origin=cursor)
             self.move_step(leg, purpose=purpose)
-            warning = leg.get("arrival_warning") or warning
-            if final_leg:
-                return warning
-            remaining = self.next_step(target, purpose=purpose)["remaining_px"]
-            if remaining >= before_remaining:
-                raise SearchEnd(
-                    "paused",
-                    "no_encoder_progress",
-                    "The stage did not approach the requested grid position. "
-                    "Inspect it before resuming.",
-                )
+            if leg["reaches_target"]:
+                return
+            # Successful native requests advance the finite plan. Measured
+            # coordinates remain evidence, not input to a correction loop.
+            cursor = leg["target_rotations"]
 
     def match(self, observation):
         self.boundary()
-        self.update(phase="matching", message="Comparing this grid image with the saved reference.")
+        self.update(phase="matching", message="Comparing this image with the saved reference.")
         result = self.manager.matcher(
             self.directory / "reference.png",
             self.records.artifact(self.run["id"], observation["artifact"]),
-            self.run["pinned"]["reference"]["lenses"]["5x"],
+            self.run["pinned"]["reference"]["lenses"][self.objective],
             self.directory / "matches",
             self.check,
             focus_roi=None,
@@ -365,59 +379,22 @@ class ScanRun:
         self.update(latest_match=result)
         return result
 
-    def prepare_focus(self):
-        if self.run.get("initial_view_started"):
-            raise SearchEnd(
-                "paused",
-                "initial_focus_unavailable",
-                "Initial focusing was not completed. Start a new search.",
-            )
-        observed = self.capture()
-        self.update(initial_view_started=True)
-        if self.run["settings"]["initial_autofocus"]:
-            if not self.autofocus({"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8}):
-                raise SearchEnd(
-                    "paused", self.focus_failure["reason"], self.focus_failure["message"]
-                )
-            observed = self.capture()
-            if not (observed.get("focus") or {}).get("verified"):
-                raise SearchEnd(
-                    "paused",
-                    "focus_not_verified",
-                    "Autofocus did not verify this image. Inspect focus before starting again.",
-                )
-        else:
-            observed["focus"] = {
-                "status": "operator_assumed",
-                "verified": False,
-                "source": "operator_initial_view",
-                "message": "The operator supplies the initial focus height.",
-            }
-            self.update(latest_observation=observed)
-        self.remember_initial_focus(observed)
-
     def execute(self, resume):
         self.boundary()
-        if not self.run.get("initial_focus"):
-            if resume:
-                raise SearchEnd(
-                    "paused",
-                    "initial_focus_unavailable",
-                    "Start a new search to establish initial focus.",
-                )
-            self.prepare_focus()
+        if self.method == "match_current_view":
+            from .scan_alignment import execute
+
+            execute(self)
+            raise ValueError("Current-view matching ended without a result. Start a new operation.")
         while self.run["grid"]["remaining"] != 0:
             self.boundary()
             index = self.run["grid"]["next_index"]
-            warning = self.move(
+            self.move(
                 self.run["grid"]["points"][index],
                 purpose="initial_positioning" if index == 0 else "scan",
             )
             self.boundary()
             observed = self.capture()
-            if warning:
-                observed["movement_warning"] = warning
-                self.update(latest_observation=observed)
             result = self.match(observed)
             record_view(self, observed, result, index)
         self.finish()
@@ -426,7 +403,11 @@ class ScanRun:
         self.boundary()
         if not self.run["candidates"]:
             self.update(
-                result={"status": "no_scored_view", "survey_complete": True, "objective": "5x"}
+                result={
+                    "status": "no_scored_view",
+                    "survey_complete": True,
+                    "objective": self.objective,
+                }
             )
             raise SearchEnd(
                 "completed",
@@ -437,30 +418,43 @@ class ScanRun:
         if not self.run.get("selection"):
             best = copy.deepcopy(self.run["candidates"][0])
             winning = {**best, "footprint_rotations": copy.deepcopy(best["footprint"])}
+            centering = (
+                marked_target(self.run, best)
+                if self.run.get("finish_mode") == CENTER_MODE
+                else None
+            )
             self.update(
                 winning_view=winning,
                 selection={
                     "status": "returning",
                     "observation_id": best["observation_id"],
-                    "target_rotations": copy.deepcopy(best["capture_position_rotations"]),
+                    "target_rotations": copy.deepcopy(
+                        centering["target_rotations"]
+                        if centering
+                        else best["capture_position_rotations"]
+                    ),
+                    "centering": centering,
                     "confidence_score": best["confidence_score"],
                 },
             )
         target = self.run["selection"]["target_rotations"]
         self.move(target, purpose="best_view_return")
         stage, _ = self.check(require_idle=True)
-        arrived = same_pose(stage, target)
         selected = {
             **self.run["selection"],
-            "status": "positioned" if arrived else "unpositioned",
+            "status": "positioned",
+            "completion_basis": "stage_handler",
             "actual_rotations": coordinates(stage),
         }
+        centered = self.run.get("finish_mode") == CENTER_MODE
+        result_status = "target_centered" if centered else "best_view_positioned"
         self.update(
             selection=selected,
             result={
-                "status": "best_view_positioned" if arrived else "best_view_unpositioned",
+                "status": result_status,
+                "completion_basis": "stage_handler",
                 "survey_complete": True,
-                "objective": "5x",
+                "objective": self.objective,
                 "winning_view": self.run["winning_view"],
                 "position_rotations": coordinates(stage),
                 "confidence_threshold": self.run["settings"]["confidence_threshold"],
@@ -468,77 +462,10 @@ class ScanRun:
         )
         raise SearchEnd(
             "completed",
-            "best_view_positioned" if arrived else "best_view_unpositioned",
-            "All planned fields were compared. Returned to the highest-scoring captured view."
-            if arrived
-            else "All planned fields were compared, but the stage did not reach the winning "
-            "view. Its saved image and coordinates are retained.",
-        )
-
-    def autofocus(self, roi):
-        self.focus_failure = None
-        if not roi:
-            self.focus_failure = {
-                "reason": "no_focus_region",
-                "message": "No usable focus region was found. "
-                "Show a textured area inside the opening and check illumination or glare.",
-            }
-            return False
-        self.focus = None
-
-        def focusing():
-            try:
-                _, state = self.adapter.command(
-                    self.page,
-                    "autofocus",
-                    {"mode": "local", "current_height": True, "focus_roi": roi},
-                    self.readiness,
-                )
-            except KnownCommandFailure as error:
-                _, state = self.check()
-                # A completed focus search can fail to find a peak without a motor fault.
-                last = state.get("last_command") or {}
-                if (
-                    state.get("busy")
-                    or state.get("locked")
-                    or state.get("fault")
-                    or last.get("action") != "autofocus"
-                    or last.get("result") != "failed"
-                    or last.get("id") != error.command_id
-                    or error.action != "autofocus"
-                ):
-                    raise
-                self.check()
-                self.focus_failure = {
-                    "reason": "autofocus_failed",
-                    "message": "Autofocus finished without finding a verified focus peak. "
-                    + str(error),
-                }
-                return False
-            if not (state.get("autofocus_run") or {}).get("verified"):
-                self.focus_failure = {
-                    "reason": "focus_not_verified",
-                    "message": "The autofocus command finished, but the microscope did not "
-                    "verify focus. Inspect its autofocus status and the search range.",
-                }
-                return False
-            self.focus = focus_evidence(self.check()[0], state)
-            return True
-
-        return self.primitive("focusing", focusing)
-
-    def remember_initial_focus(self, observation):
-        focus = copy.deepcopy(observation["focus"])
-        _, microscope = self.check()
-        self.update(
-            initial_focus={
-                "status": focus["status"],
-                "verified": focus.get("verified", False),
-                "observation_id": observation["id"],
-                "focus": focus,
-                "focus_position_pulses": microscope.get("focus_position_pulses"),
-                "autofocus_run": copy.deepcopy(microscope.get("autofocus_run")),
-                "visual_focus": copy.deepcopy(microscope.get("visual_focus")),
-                "microscope_identity": copy.deepcopy(self.run["context"]["microscope"]),
-            }
+            result_status,
+            "All planned fields were compared. The stage handler completed the move "
+            "to center the marked target from the highest-scoring image."
+            if centered
+            else "All planned fields were compared. The stage handler completed "
+            "the return move to the highest-scoring captured view.",
         )

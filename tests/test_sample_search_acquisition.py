@@ -75,8 +75,6 @@ def harness(monkeypatch, tmp_path):
     live = acquisition.LiveAcquisition(SimpleNamespace(), clock=lambda: clock.now, sleep=sleep)
     monkeypatch.setattr(live, "stage", read_stage)
     monkeypatch.setattr(live, "microscope", lambda: copy.deepcopy(microscope))
-    monkeypatch.setattr(acquisition, "stationary", lambda state: {"x": 1, "y": 2, "insert": 3})
-    monkeypatch.setattr(acquisition, "unchanged", lambda before, after: None)
     monkeypatch.setattr(acquisition.time, "sleep", lambda seconds: None)
 
     def command(page, action, params, check):
@@ -118,6 +116,89 @@ def test_capture_pins_identities_and_labels_prior_focus_unverified(harness):
     assert progress[-1]["phase"] == "capturing"
     assert progress[-1]["position_rotations"] == value["position_rotations"]
     assert len(harness.writes) == 1
+
+
+def capture_with_stage_change(harness, change, phase, *, automatic):
+    command = harness.live.command
+
+    def progress(value):
+        if phase == "before_snapshot" and value["phase"] == "capturing":
+            change(harness.stage)
+
+    def snapshot(*args, **kwargs):
+        result = command(*args, **kwargs)
+        if phase == "during_snapshot":
+            change(harness.stage)
+        return result
+
+    harness.live.command = snapshot
+    return harness.live.capture(
+        "page-1",
+        lambda: None,
+        progress=progress,
+        context={"scan_id": "a" * 32, "assumed_objective": "5x"} if automatic else None,
+    )
+
+
+@pytest.mark.parametrize("phase", ["before_snapshot", "during_snapshot"])
+@pytest.mark.parametrize("delta", [5 / 4096, 0.25])
+def test_automatic_capture_retains_xy_reading_changes_without_rejecting_image(
+    harness, phase, delta
+):
+    def change(stage):
+        stage["motors"][0]["position_rotations"] += delta
+        stage["motors"][1]["position_rotations"] -= delta
+
+    value = capture_with_stage_change(harness, change, phase, automatic=True)
+
+    assert value["position_rotations"] == {"x": 1, "y": 2, "insert": 3}
+    assert value["stage_before"]["motors"][0]["position_rotations"] == 1
+    assert value["stage_after"]["motors"][0]["position_rotations"] == 1 + delta
+    assert value["stage_after"]["motors"][1]["position_rotations"] == 2 - delta
+    assert [call[1] for call in harness.calls] == ["snapshot"]
+    assert len(harness.writes) == 1
+
+
+@pytest.mark.parametrize("phase", ["before_snapshot", "during_snapshot"])
+def test_manual_calibration_capture_still_rejects_five_count_xy_change(harness, phase):
+    def change(stage):
+        stage["motors"][1]["position_rotations"] -= 5 / 4096
+
+    with pytest.raises(ValueError, match="stage moved during acquisition"):
+        capture_with_stage_change(harness, change, phase, automatic=False)
+
+    assert len(harness.calls) == (phase == "during_snapshot")
+    assert not harness.writes
+
+
+@pytest.mark.parametrize("phase", ["before_snapshot", "during_snapshot"])
+@pytest.mark.parametrize("guard", ["insert", "reference", "stop", "fault", "moving"])
+def test_automatic_capture_preserves_insert_reference_stop_and_health_guards(harness, phase, guard):
+    def change(stage):
+        stage["motors"][0]["position_rotations"] += 0.25
+        if guard == "insert":
+            stage["motors"][2]["position_rotations"] += 0.25
+        elif guard == "reference":
+            stage["reference_revision"] += 1
+        elif guard == "stop":
+            stage["stop_epoch"] += 1
+        elif guard == "fault":
+            stage["motors"][0]["fault"] = "encoder"
+        else:
+            stage["motors"][0]["mode"] = "decelerating"
+
+    message = (
+        "stage moved during acquisition"
+        if guard == "insert"
+        else "reference or Stop revision changed"
+        if guard in {"reference", "stop"}
+        else "fresh, healthy, stationary"
+    )
+    with pytest.raises(ValueError, match=message):
+        capture_with_stage_change(harness, change, phase, automatic=True)
+
+    assert len(harness.calls) == (phase == "during_snapshot")
+    assert not harness.writes
 
 
 @pytest.mark.parametrize(
@@ -227,6 +308,53 @@ def test_camera_geometry_change_is_rejected(harness, field):
     harness.result["camera_settings_after"][field] = [2, 2]
     with pytest.raises(ValueError, match="geometry changed"):
         harness.live.capture("page-1", lambda: None)
+    assert not harness.writes
+
+
+@pytest.mark.parametrize("reported", [None, 2])
+@pytest.mark.parametrize("objective", ["5x", "20x", "50x"])
+def test_search_capture_trusts_prepared_objective_with_truthful_metadata(
+    harness, reported, objective
+):
+    for state in (harness.microscope, harness.completed, harness.result):
+        state["objective_id"] = reported
+    harness.result["objective_id_after"] = reported
+    scan_id = "a" * 32
+    value = harness.live.capture(
+        "page-1", lambda: None, context={"scan_id": scan_id, "assumed_objective": objective}
+    )
+    assert [call[1] for call in harness.calls] == ["snapshot"]
+    assert harness.calls[0][2]["path"].startswith(f"sample-search/scans/{scan_id}/captures/")
+    assert value["objective"] == objective and value["objective_basis"] == "operator_prepared"
+    assert value["reported_objective_id"] == reported
+    assert value["objective_id"] == value["objective_id_after"] == reported
+    assert value["focus"]["verified"] is False
+    assert value["focus"]["status"] == "height_retained"
+    assert harness.writes[0].parent.name == "captures"
+
+
+def test_manual_capture_still_requires_recognized_objective(harness):
+    harness.microscope["objective_id"] = None
+    with pytest.raises(ValueError, match="objective before capturing"):
+        harness.live.capture("page-1", lambda: None)
+    assert not harness.calls
+
+
+@pytest.mark.parametrize("scan_id", ["../outside", "", ".", 3, "g" * 32])
+def test_search_capture_rejects_invalid_run_directory_before_snapshot(harness, scan_id):
+    with pytest.raises(ValueError, match="capture context"):
+        harness.live.capture(
+            "page-1", lambda: None, context={"scan_id": scan_id, "assumed_objective": "5x"}
+        )
+    assert not harness.calls
+
+
+def test_search_capture_still_rejects_objective_change_during_snapshot(harness):
+    harness.completed["objective_id"] = 2
+    with pytest.raises(ValueError, match="objective changed"):
+        harness.live.capture(
+            "page-1", lambda: None, context={"scan_id": "a" * 32, "assumed_objective": "5x"}
+        )
     assert not harness.writes
 
 

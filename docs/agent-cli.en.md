@@ -58,7 +58,6 @@ Shortcuts:
 | `furnace acknowledge` | Acknowledge the furnace alarm |
 | `microscope objective ID`, `microscope nudge STEPS`, `microscope focus STEPS` | `select_objective`, `objective_nudge`, `focus_move` |
 | `microscope autofocus full\|local` | `autofocus` |
-| `labctl microscope call rough_focus_5x` | Move the seated 5x lens approximately to its initial height, without autofocus |
 | `labctl microscope call autofocus_sequence` | Start at 5x; autofocus 5x, 10x, 20x and 50x in order; stop on failure |
 | `microscope record start [--mode time_lapse\|live] [--name RUN_NAME]` | `start_recording` with a new `recording_id` |
 | `microscope record stop ID` | `stop_recording` |
@@ -66,10 +65,10 @@ Shortcuts:
 | `vision locate markers\|chips CAMERA TOUCH_Z` | `read_markers` or `detect` for the wrist camera, with the current flange pose and `touch_z_mm`. Each marker or detection gets `robot_mm`. `TOUCH_Z` is the flange Z at which the tool tip touches the surface below them. For chips, add the chip thickness. A move to `robot_mm` with the tool rotation of the look puts the cup over the point. Keep the arm still |
 
 Before microscope motion, a human must create and select a complete profile in the Console. See [microscope calibration](microscope.en.md#guided-turret-calibration).
-With both motors released, the human records each lens's X alignment and 1 separate focused 5x initial image. Only 5x Y controls coarse positioning.
+With both motors released, the human records each lens's X alignment. Autofocus starts at the current operator-prepared height without rough positioning.
 After the human releases control, use `labctl microscope take` before CLI motion. The service reads fresh images for each operation.
 Objective selection permits any lens in any order, without prior autofocus or a fresh sharpness check. It aligns saved X at the current focus height, without focus movement or automatic autofocus. The operator is responsible for physical clearance and selection order. Run `labctl microscope autofocus local` or `labctl microscope autofocus full` separately when needed.
-The human sets each lens's search half-range in Operate. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
+The human sets each lens's search half-range in Operation. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
 The legacy `microscope zero` and `microscope home` shortcuts remain in the CLI parser, but the current profile-based service does not support them.
 
 Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.

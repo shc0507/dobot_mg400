@@ -750,8 +750,25 @@ class MicroscopeCamera:
         return self.sdk_camera.get_ExpoAGain()
 
     # Ask the camera SDK to perform one automatic white-balance operation.
-    def auto_white_balance(self):
-        self.sdk_camera.AwbOnce()
+    def auto_white_balance(self, *, cancel=None):
+        with self._lifecycle_lock:
+            if self._source is None:
+                raise RuntimeError("Camera is not open")
+            return self._source.auto_white_balance(cancel=cancel)
+
+    def get_camera_settings(self):
+        """Read current values and supported ranges only on explicit request."""
+        with self._lifecycle_lock:
+            if self._source is None:
+                raise RuntimeError("Camera is not open")
+            return self._source.get_camera_settings()
+
+    def configure_camera(self, settings, *, cancel=None):
+        """Use the existing camera owner; do not reopen or change capture mode."""
+        with self._lifecycle_lock:
+            if self._source is None:
+                raise RuntimeError("Camera is not open")
+            return self._source.configure_camera(settings, cancel=cancel)
 
     # Acquisition runs independently of web requests and preview clients.
     # Continuously acquire frames, stabilize them, publish them, and record if active.

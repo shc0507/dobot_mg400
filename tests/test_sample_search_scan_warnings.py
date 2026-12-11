@@ -1,4 +1,4 @@
-"""Only healthy, completed XY arrival differences become retained scan warnings."""
+"""Scan progress trusts native completion and preserves measured capture evidence."""
 
 import json
 
@@ -33,29 +33,21 @@ def test_completed_mismatch_records_actual_image_and_footprint_without_retry(sca
     manager.matcher = match
     run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "completed", run["message"]
-    assert len(adapter.moves) == 3 and adapter.moves[0] != adapter.moves[1]
+    assert len(adapter.moves) == 4 and adapter.moves[0] != adapter.moves[1]
     assert len(run["tiles"]) == 4 and not adapter.stops
     saved = manager.records.load(run["id"])
     warnings = [item for item in run["log"] if item["code"] == "stage_target_mismatch"]
-    assert len(warnings) == 3 and saved["log"] == run["log"]
+    assert not warnings and saved["log"] == run["log"]
     assert json.loads(manager.artifact(run["id"], "report.json").read_text())["log"] == run["log"]
-    for index, entry in enumerate(warnings):
-        assert entry["timestamp"] and entry["severity"] == "warning"
-        details = entry["details"]
-        assert details["target_rotations"] == adapter.moves[index]
-        assert details["difference_rotations"]["x"] == pytest.approx(0.03)
-        assert details["tolerance_rotations"] == {"x": 0.001, "y": 0.001}
-        assert not details["axes"]["x"]["within_tolerance"]
-        assert details["axes"]["x"]["error_counts"] > details["axes"]["x"]["tolerance_counts"]
-        actual = run["tiles"][index + 1]["position_rotations"]
-        assert actual == matched_positions[index + 1]
+    for index, tile in enumerate(run["tiles"]):
+        actual = tile["position_rotations"]
+        assert actual == matched_positions[index]
         assert actual["x"] == pytest.approx(adapter.moves[index]["x"] + 0.03)
-        tile = run["tiles"][index + 1]
         assert tile["position_rotations"] == actual
         assert tile["footprint"] == footprint(saved["grid"], actual)
-        assert tile["movement_warning"] == entry
+        assert not tile.get("movement_warning")
     assert saved["context"]["position"] == adapter.position
-    assert run["planned_step"]["arrival_status"] == "warning"
+    assert run["planned_step"]["arrival_status"] == "native_completed"
 
 
 @pytest.mark.parametrize(
@@ -149,13 +141,14 @@ def test_native_error_is_not_an_arrival_warning(scan, message):
     assert run["status"] == "failed" and not run["can_resume"]
     assert run["message"] == message
     assert not run.get("motion_views")
-    assert [item["code"] for item in run["log"]] == ["operation_failed"]
+    assert run["log"][-1]["code"] == "operation_failed"
+    assert all(item["code"] != "stage_target_mismatch" for item in run["log"])
     saved = manager.records.load(run["id"])
     assert saved["pending"]["kind"] == "moving"
     assert saved["log"][0]["details"]["pending"]["kind"] == "moving"
 
 
-def test_capture_error_retains_earlier_arrival_warning_and_error(scan):
+def test_capture_error_retains_native_completion_and_actual_position(scan):
     manager, _, adapter, _ = scan
     mismatch_after_success(adapter)
     move = adapter.move
@@ -167,22 +160,27 @@ def test_capture_error_retains_earlier_arrival_warning_and_error(scan):
     adapter.move = moved
     run = wait(manager, start(scan, initial_autofocus=False))
     assert run["status"] == "failed" and run["message"] == "Camera unavailable"
-    assert [item["code"] for item in run["log"]][-2:] == [
-        "stage_target_mismatch",
-        "operation_failed",
-    ]
+    assert run["log"][-1]["code"] == "operation_failed"
+    assert all(item["code"] != "stage_target_mismatch" for item in run["log"])
+    assert run["planned_step"]["arrival_status"] == "native_completed"
+    assert run["planned_step"]["actual_rotations"] == adapter.position
     assert manager.records.load(run["id"])["log"] == run["log"]
     assert len(adapter.moves) == 1
 
 
-def test_warning_checkpoint_failure_blocks_capture_and_next_motion(scan, monkeypatch):
+def test_completion_checkpoint_failure_blocks_capture_and_next_motion(scan, monkeypatch):
     manager, _, adapter, _ = scan
     mismatch_after_success(adapter)
     save = manager.records.save
     serial = []
+    failed = False
 
     def fail(run):
-        if any(item["code"] == "stage_target_mismatch" for item in run.get("log", [])):
+        nonlocal failed
+        failed = (
+            failed or (run.get("planned_step") or {}).get("arrival_status") == "native_completed"
+        )
+        if failed:
             serial.append(adapter.serial)
             raise OSError("disk full")
         return save(run)

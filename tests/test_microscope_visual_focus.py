@@ -1,6 +1,5 @@
-"""Rough 5x approach and sharpness-based lens progression, without hardware."""
+"""Current-height sharpness-based lens progression, without hardware."""
 
-import copy
 from dataclasses import replace
 
 import pytest
@@ -8,13 +7,13 @@ from test_microscope_service import demo_rig as _demo_rig
 from test_microscope_service import dispatch, service_post, wait_command
 
 from microscope.autofocus import NoFocusPeak
-from microscope.turret_calibration import capture, new_focus_profile, validate_profile
+from microscope.turret_calibration import capture, new_alignment_profile, validate_profile
 
 demo_rig = _demo_rig
 
 
 def teach_profile(rig):
-    profile = new_focus_profile("X and initial 5x", "demo")
+    profile = new_alignment_profile("X alignment", "demo")
     rig.service._side.open()
     for objective in range(4):
         rig.port.sim.objective.position = objective * 740
@@ -22,7 +21,6 @@ def teach_profile(rig):
         profile["captures"][str(objective)] = capture(
             rig.service._side.get_frame_packet()[2], objective
         )
-    profile["initial_5x_capture"] = copy.deepcopy(profile["captures"]["0"])
     rig.service._side.close()
     rig.port.sim.objective.position = 0
     return validate_profile(profile)
@@ -44,15 +42,13 @@ def assert_ok(state):
     assert state["last_command"]["result"] == "ok", state["last_command"]
 
 
-def test_near_initial_5x_needs_no_probe_or_focus_steps(demo_rig):
+def test_removed_rough_position_is_rejected_without_motor_commands(demo_rig):
     rig = demo_rig()
     install(rig)
-    before = len(rig.port.commands)
-    state = dispatch(rig, "rough_focus_5x")
-    assert_ok(state)
-    assert state["last_result"]["rough_position"] == "already_near"
-    assert not any(c.startswith("FOCUS MOVE") for c in rig.port.commands[before:])
-    assert not rig.port.sim.focus.enabled
+    before = list(rig.port.commands)
+    response = service_post(rig, "command", {"action": "rough_focus_5x"})
+    assert response.status_code == 400
+    assert rig.port.commands == before
 
 
 def test_individual_autofocus_and_adjacent_selection(demo_rig):
@@ -205,7 +201,7 @@ def test_sequence_advances_only_after_each_verified_focus(demo_rig, monkeypatch)
         sum(abs(int(c.split()[-1])) for c in commands if c.startswith("FOCUS MOVE"))
         == state["visual_focus"]["travel_used_pulses"]
     )
-    assert state["visual_focus"]["travel_limit_pulses"] == 16 * sum(ranges.values()) + 20000
+    assert state["visual_focus"]["travel_limit_pulses"] == 16 * sum(ranges.values())
 
 
 @pytest.mark.parametrize("objective,half_range", [(0, 62), (1, 80), (2, 100), (3, 120)])
@@ -233,9 +229,7 @@ def test_individual_scan_uses_frozen_range_for_actual_camera_lens(
     assert_ok(state)
     assert state["objective_id"] == objective
     assert state["autofocus_run"]["search_half_range_pulses"] == half_range
-    assert state["visual_focus"]["travel_limit_pulses"] == 16 * half_range + (
-        20000 if objective == 0 else 0
-    )
+    assert state["visual_focus"]["travel_limit_pulses"] == 16 * half_range
 
 
 def test_failed_af_never_rotates_turret(demo_rig, monkeypatch):
@@ -277,7 +271,7 @@ def test_wide_5x_range_is_not_clipped_by_manual_cap(demo_rig, monkeypatch):
     monkeypatch.setattr(rig.service, "_autofocus_factory", Focuser)
     state = dispatch(rig, "autofocus", mode="full")
     assert_ok(state)
-    assert state["visual_focus"]["travel_limit_pulses"] == 81000
+    assert state["visual_focus"]["travel_limit_pulses"] == 80000
     assert state["focus_travel_limit_pulses"] == 1000
 
 
@@ -323,7 +317,7 @@ def test_side_close_failure_still_finishes_job_and_disables_focus(demo_rig, monk
 
     with monkeypatch.context() as patch:
         patch.setattr(rig.service._side, "close", failed_close)
-        state = dispatch(rig, "rough_focus_5x")
+        state = dispatch(rig, "focus_move", steps=1)
     assert state["last_command"]["result"] == "failed"
     assert rig.service._job is None and not rig.port.sim.focus.enabled
 

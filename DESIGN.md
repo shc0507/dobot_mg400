@@ -40,7 +40,7 @@ Allow cards, headers, and control rows to wrap or stack. Keep labels readable in
 - Keep the shell navigation, control indicator, device status, and **STOP ALL MOTION** available across operating workspaces.
 - Keep Stop results and notices below the header. Use `--lc-top` for offsets below the sticky header.
 - Group controls by device and task. Put occasional setup tools and diagnostics in expandable sections.
-- Keep **Operate** and **Calibration** separate in Sample Transfer and the microscope panel.
+- Keep **Operate** and **Calibration** separate in Sample Transfer. The microscope panel uses **Operation** and **Calibration**.
 - Keep Agent Connect **Connections** separate from **Testing**. Keep connection status, grants, warnings, and Stop clear across both tabs.
 - Keep the chip passport separate and read-only. It shows recorded evidence and has no equipment controls or Stop button.
 

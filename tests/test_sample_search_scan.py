@@ -63,8 +63,10 @@ class ScanAdapter(Adapter):
         value = super().capture(page, check)
         if self.capture_error:
             raise self.capture_error
-        self.root.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (640, 480), (80, 100, 120)).save(self.root / (value["id"] + ".png"))
+        scan_id = (context or {}).get("scan_id")
+        folder = self.root / "scans" / scan_id / "captures" if scan_id else self.root
+        folder.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (640, 480), (80, 100, 120)).save(folder / (value["id"] + ".png"))
         value.update(
             image_space="raw",
             frame_id=self.serial,
@@ -75,6 +77,13 @@ class ScanAdapter(Adapter):
         value["bindings"]["camera_session"] = self.camera_session
         self.last = {"id": f"snapshot-{self.serial}", "action": "snapshot", "result": "ok"}
         finish_record(value, context, before, self.microscope())
+        if scan_id:
+            value.update(
+                scan_id=scan_id,
+                objective=context["assumed_objective"],
+                objective_basis="operator_prepared",
+                reported_objective_id=before.get("objective_id"),
+            )
         return value
 
 
@@ -122,9 +131,7 @@ def scan(tmp_path):
         )
     window = owner.window_profiles.save(window)
     owner.window_profiles.select(window["id"])
-    manager = ScanManager(
-        owner, tmp_path / "scans", references, matcher=no_match, clock=adapter.clock
-    )
+    manager = ScanManager(owner, root / "scans", references, matcher=no_match, clock=adapter.clock)
     manager.readiness_sleep = adapter.clock.sleep
     adapter.read_clock = lambda: manager.clock()
     owner.scan = manager
@@ -242,7 +249,7 @@ def test_old_profile_reuse_does_not_allow_identity_changes_during_scan(scan, ide
     assert matched, "The saved profile must be accepted before the live restart occurs."
     assert run["status"] == "failed"
     assert "changed" in run["message"]
-    assert not adapter.moves
+    assert len(adapter.moves) == 1  # Initial native request; no move after the change.
     assert adapter.stops == ["stage", "microscope"]
 
 
@@ -273,7 +280,7 @@ def test_old_profile_reuse_does_not_resume_a_run_across_live_restart(scan, ident
     setattr(adapter, identity, "restarted-while-paused")
     with pytest.raises(ValueError, match="changed"):
         manager.resume("page", run["id"])
-    assert not manager.busy and not adapter.moves and not adapter.commands
+    assert not manager.busy and len(adapter.moves) == 1 and not adapter.commands
 
 
 def test_cancel_during_motion_does_not_issue_next_command(scan):
@@ -288,7 +295,7 @@ def test_cancel_during_motion_does_not_issue_next_command(scan):
     run = wait(manager, start(scan))
     assert run["status"] == "cancelled", run["message"]
     assert not adapter.moves
-    assert len(run["tiles"]) == 1
+    assert not run["tiles"]
     assert adapter.stops == ["stage", "microscope"]
 
 
@@ -314,7 +321,7 @@ def test_changes_block_next_motion(scan, change):
     manager.matcher = match
     run = wait(manager, start(scan))
     assert run["status"] == "failed"
-    assert not adapter.moves
+    assert len(adapter.moves) == 1  # Initial native request; no move after the change.
 
 
 def test_unknown_move_result_is_not_resumable(scan):

@@ -139,9 +139,9 @@ If the reference fields do not nest cleanly, the user must mark the correspondin
 
 | Profile | Responsibility |
 | --- | --- |
-| Existing turret profile | Align each objective using its side-camera marker X and supply the rough 5× starting reference |
+| Existing turret profile | Align each objective using its side-camera marker X. Autofocus starts at the current operator-prepared height |
 | XY calibration profile | Map raw microscope-image displacement to encoder rotations for each objective |
-| Lens-offset calibration profile | Record repeated centering offsets between objectives independently of XY calibration |
+| Lens-offset calibration profile | Record 1 centered position per lens and calculate sequential offsets independently of XY calibration |
 | Reference set | Describe the feature to find in another microscope's images |
 | Window coverage map | Record observed opening, rim, outside, uncertain areas, and pending scan positions in the current stage reference |
 
@@ -161,8 +161,8 @@ Do not fit the chip-plane mapping from rim features. Use rim observations to cla
 5. Click **Calibrate** to fit all recorded observations together with centered affine least squares.
 6. A ready mapping requires at least 4 suitable points. It must be defined, invertible, and pass geometry checks.
 7. Repeat at 20× and 50× using appropriately smaller movements.
-8. In the separate Lens Offsets page, center the same feature under each objective and record the required stage-coordinate differences.
-9. Repeat the 5x, 20x, and 50x center records for at least 2 trials to estimate offset variation. Save the offset profile separately.
+8. In Lens Offsets, center the same feature at 5x, 20x, and 50x. Optional **Center feature** moves it roughly toward the crosshair using the selected XY profile. Adjust manually, then click **Record position** at each lens. Recording sends no movement or capture command and requires no image or XY profile.
+9. Save the offset profile after recording all 3 coordinates. The 20x offset is its position minus the 5x position. The 50x offset is its position minus the 20x position. Record each lens once. Re-recording replaces that lens's position without requiring another trial.
 
 The full 2-by-2 mapping includes sign, scale, camera rotation, and cross-axis effects.
 Recording points does not calculate the mapping. Reprojection error measures consistency of the fitted points, not independent validation.
@@ -189,13 +189,18 @@ requested stage correction    = inverse(J_L) * (c - p)
 The measured mapping supplies the sign. Do not infer the sign from screen arrows or motor wiring.
 After each bounded correction, measure the target again. Do not complete alignment from the predicted motion alone.
 
-Define each lens offset as the difference between stage positions that center the same feature under that lens and under 5×.
+New profiles store offsets between consecutive centered positions: 20x minus 5x, and 50x minus 20x.
+For a common 5x reference, sum the sequential offsets.
 Store all scan footprints in this common 5×-based coordinate frame.
-Apply the destination lens offset when converting a common feature coordinate into an actual stage target.
+Apply the cumulative destination offset when converting a common feature coordinate into an actual stage target.
 
 ```text
-o_L = lens L's centering offset relative to 5x, in stage rotations
+d_20x = recorded 20x position - recorded 5x position
+d_50x = recorded 50x position - recorded 20x position
+o_L = cumulative centering offset relative to 5x, in stage rotations
 o_5x = [0, 0]
+o_20x = d_20x
+o_50x = d_20x + d_50x
 q = s + inverse(J_L) * (c - p) - o_L
 destination stage target = q + o_destination
 
@@ -205,6 +210,8 @@ new stage position = old stage position + o_new - o_old
 
 Here, `q` is the stage position that would center the feature under 5×.
 Map each saved field's corner pixels into this common coordinate frame to define its physical search footprint.
+Schema 5 stores the sequential offsets. Older offset profiles retain their stored 5x-based convention until an explicit position change.
+Conversion to schema 5 retains the complete original profile as evidence.
 
 Record camera identity, dimensions, crop, binning, orientation, objective, optical setup, and selected turret-profile revision.
 Saved calibration retains `insert_rotations`, `camera_session`, and `microscope_instance` as evidence but ignores mismatches against current state or raw observations. A missing saved Insert coordinate does not require recalibration. Sample Search assumes that the human operator places Insert fully in the furnace; it does not verify this starting position. The operator checks the physical setup before calibration reuse and keeps Insert fixed while collecting points and during an active search. Other calibration bindings remain enforced. Active Insert movement or a restart during an operation still stops further work and invalidates pending frame evidence.
@@ -419,14 +426,14 @@ Changed selected profiles require a new capture. Each objective retains independ
 
 | Current implementation | Use in the proposed workflow |
 | --- | --- |
-| The default 5× `autofocus` invokes rough positioning, while Sample Search provides current-height autofocus | Use the bounded current-height path only for optional initial focus. Preserve the standalone default autofocus behavior |
+| `autofocus` starts at the current operator-prepared height for every lens | Manual autofocus uses native pulse bounds and final sharpness checks. Automatic scanning sends no autofocus command |
 | Visual operations release focus and invalidate its relative pulse reference | Treat each focus operation as relative. Do not save or replay absolute focus pulse positions |
 | Sample Search provides raw, unstabilized capture with image-space metadata | Use that capture path. Preserve the existing processed snapshot default |
 | Toupcam already retains raw frames internally | Obtain them through the owning microscope service. Do not open another capture device |
 | Objective switching aligns turret X but does not focus | Request and verify autofocus separately at 20× and 50× |
 
-Rough 5× positioning belongs at initialization or explicit recovery. It must not repeatedly reset the local focus starting point during a scan.
-Automatic 5x searches focus only at the beginning when enabled. All later captures retain that height without another autofocus command.
+Rough 5× positioning and initial-height calibration are removed. The operator prepares the height before autofocus or scanning.
+Automatic 5x searches use the operator-prepared focus. All captures and Resume retain that height without an autofocus command.
 Separate a failed focus attempt from a motor fault. A motor fault stops the affected operation through the existing service behavior.
 At 5×, usable boundary observations can continue the map even when focus cannot verify a target-search observation.
 At 20× and 50×, require usable focus before matching or local fallback scanning.

@@ -6,8 +6,6 @@ from test_sample_search_manual_flow import MATRIX
 from test_sample_search_scan import candidate, start, wait
 from test_sample_search_scan import scan as scan
 
-from orchestrator.sample_search.acquisition import KnownCommandFailure
-
 
 def self_match(manager, adapter, lens):
     old = manager.current["latest_observation"]
@@ -15,26 +13,18 @@ def self_match(manager, adapter, lens):
     return candidate(np.asarray(lens["anchor"]) + shift)
 
 
-@pytest.mark.parametrize("known", [True, False])
-def test_only_exact_failed_autofocus_receipt_is_recoverable(scan, known):
+def test_prior_autofocus_failure_does_not_start_or_require_another_focus(scan):
     manager, _, adapter, _ = scan
     adapter.last = {"id": "old", "action": "autofocus", "result": "failed"}
 
     def command(*args):
-        if known:
-            adapter.last = {"id": "current", "action": "autofocus", "result": "failed"}
-            raise KnownCommandFailure("autofocus", "current", "No focus peak")
-        raise ValueError("Connection lost before command outcome")
+        pytest.fail("Search must not send autofocus or lens commands.")
 
     adapter.command = command
     run = wait(manager, start(scan))
-    if known:
-        assert run["reason"] == "autofocus_failed" and not run["can_resume"]
-        assert manager.records.load(run["id"])["pending"] is None
-    else:
-        assert run["status"] == "failed" and not run["can_resume"]
-        assert manager.records.load(run["id"])["pending"]["kind"] == "focusing"
-    assert not adapter.moves
+    assert run["status"] == "completed", run["message"]
+    assert manager.records.load(run["id"])["pending"] is None
+    assert not adapter.commands
 
 
 def test_new_search_supersedes_inactive_run_but_retains_its_evidence(scan):
@@ -72,4 +62,4 @@ def test_new_search_can_recover_retention_full_of_old_interrupted_runs(scan, mon
     assert run["id"] != first["id"]
     assert run["status"] == "completed"
     assert len(manager.history()) == 1
-    assert len(adapter.commands) == commands + 1
+    assert len(adapter.commands) == commands

@@ -244,20 +244,21 @@ The local model command path refuses protected stage actions without the capture
 ## Microscope calibration and autofocus
 
 Read `devices.microscope.values.turret_profile`, `visual_focus`, `autofocus_run`, `autofocus_settings`, and `motor_power` in the state frame.
-`turret_profile` reports the selected profile and whether its X alignment and initial 5x record are ready.
-`visual_focus` reports the last marker observation. Only the 5x initial Y reference controls coarse positioning.
+`turret_profile` reports the selected profile and whether its 4 turret X records are ready.
+`visual_focus` reports the last marker observation and pulse budget. Marker Y does not control autofocus.
+Autofocus starts at the current operator-prepared height without rough positioning or an initial-height record.
 Camera coordinates use pixels normalized to a reference image width of `3840`. They are not physical distances.
 Check measurement age and operation status. An idle saved measurement is not continuous tracking.
 `motor_power` reports the objective and focus enable/sleep states when the firmware supplies them.
 Unknown power fields must remain unknown on older firmware or a disconnected controller.
 `focus_reference: "relative_command"` identifies a relative pulse coordinate for the current command.
 `focus_position_pulses` and `focus_limits_pulses` do not identify absolute physical positions or end stops.
-`focus_travel_limit_pulses` is the operator-set manual/coarse cumulative travel budget. Its default is `20000` quarter-step pulses.
+`focus_travel_limit_pulses` is the operator-set manual cumulative travel budget. Its default is `20000` quarter-step pulses.
 `autofocus_settings` publishes `five_x_half_range_pulses`, `ten_x_half_range_pulses`, `twenty_x_half_range_pulses`, and `fifty_x_half_range_pulses`.
 Their defaults are `5000`, `5000`, `5000`, and `3000`. Saved values override the defaults. Each operator-editable value is an integer from `4` to `1000000`.
 Older saved files containing only the 5x setting retain that value and use defaults for the other lenses. There is no shared `other_half_range_pulses` field.
 The half-range bounds each direction from the scan center. It is not the total pulse travel across scans and reversals.
-Autofocus uses a cumulative budget derived from the selected range. The combined sequence uses 1 budget for all lenses and coarse positioning.
+Autofocus uses a cumulative budget derived from the selected range. The combined sequence uses 1 budget for all lenses.
 Travel in both directions counts toward the command budget. The service freezes settings when a command starts.
 `visual_focus.travel_used_pulses` and `visual_focus.travel_limit_pulses` report the current or last command's reserved pulse travel and frozen budget. Reservation occurs before each move; after Stop or a failed acknowledgement, it can exceed the pulses actually sent. It is not a measured physical distance.
 An agent with operator control can change these settings while the microscope is idle. Changes require the microscope lease and use the native settings endpoints. They do not start movement. Do not repeat or split movement commands to bypass an exhausted budget.
@@ -274,14 +275,13 @@ Use only these profile and focus actions from the current catalog:
 | --- | --- | --- |
 | `turret.select` | `{"id":"<saved profile ID>"}` | Select a human-created profile. No movement. |
 | `microscope.select_objective` | `{"id":1}` | Select any lens in any order. IDs are `0` = 5x, `1` = 10x, `2` = 20x, `3` = 50x. Align saved X at the current focus height. No focus movement or automatic autofocus. |
-| `microscope.rough_focus_5x` | `{}` | Position the seated 5x lens approximately using its initial marker Y. No autofocus. |
 | `microscope.focus_move` | `{"steps":10}` | Move by signed integer quarter-step pulses within the manual travel budget. Invalidate verified focus. |
 | `microscope.autofocus` | `{"mode":"local"}` | Run autofocus using the current lens's saved range, matching the single Console Autofocus button. Agent Connect accepts only `local`. The native service retains `full` for older clients. |
-| `microscope.autofocus_sequence` | `{}` | Require 5x initially. Perform coarse positioning, then autofocus 5x, 10x, 20x and 50x using each lens's saved range. Stop on failure. |
+| `microscope.autofocus_sequence` | `{}` | Require 5x initially. Start at the current height and autofocus 5x, 10x, 20x and 50x using each lens's saved range. Stop on failure. |
 | `microscope.set_autofocus_settings` | `{"fifty_x_half_range_pulses":3000}` | Save a nonempty subset of the 4 range fields. Each value is an integer from `4` to `1000000`. Omitted ranges remain unchanged. No movement. |
-| `microscope.set_focus_travel_limit` | `{"pulses":20000}` | Save the manual/rough cumulative travel limit. Accept an integer from `1` to `2147483647`. No movement. |
+| `microscope.set_focus_travel_limit` | `{"pulses":20000}` | Save the manual cumulative travel limit. Accept an integer from `1` to `2147483647`. No movement. |
 
-`microscope.autofocus` uses revision `8`. `microscope.select_objective` and `microscope.autofocus_sequence` use revision `7`. The 2 settings actions use revision `3`. The other listed actions use revision `6`.
+`microscope.autofocus` uses revision `9`. `microscope.select_objective` uses revision `7`. `microscope.autofocus_sequence` uses revision `8`. The 2 settings actions use revision `3`. The other listed actions use revision `6`.
 Read `choices.actions["turret.select"].id` for saved IDs and labels.
 Use the normal command envelope, session, operator grant, and result polling.
 Profile selection and connection do not start motion. Objective selection does not start autofocus.
@@ -294,9 +294,11 @@ After a sleep or release, do not assume that the previous pulse count still repr
 
 Turret calibration creation, recording, editing, upload, deletion, and draft loading are human operations.
 Their former Agent Connect actions are absent. A request for one is rejected before device control or dispatch.
-`microscope.set_focus_zero`, `microscope.home_focus`, `microscope.focus_to_clearance`, `microscope.focus_to_saved_height`, and simulated `camera.turret_frame` actions are absent.
+`microscope.rough_focus_5x`, `microscope.set_focus_zero`, `microscope.home_focus`, `microscope.focus_to_clearance`, `microscope.focus_to_saved_height`, and simulated `camera.turret_frame` actions are absent.
 An agent must not use a raw Console route, device serial command, or another interface to bypass this boundary.
-Incomplete and older profiles require the new human-recorded 5x initial reference before operation. Saved files are not silently rewritten.
+Profiles need all 4 turret X records and a compatible side camera. No initial-height record is required. Saved files are not silently rewritten.
+New turret profiles use `schema_version: 6`. Older profile height evidence remains preserved but unused for movement.
+The native `autofocus.current_height` boolean remains accepted for compatibility. Either value starts autofocus at the current height.
 Keep calibration instructions in the project knowledge supplied to the runtime model.
 
 ## Results, errors and cancellation

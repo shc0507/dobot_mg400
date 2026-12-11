@@ -388,30 +388,20 @@ ACTION_SPECS = [
         "microscope",
         {"mode": string(enum=["local"])},
         {"mode": "local"},
-        revision=8,
+        revision=9,
         description=(
             "Run bounded autofocus on the current lens and verify final sharpness. "
             "Use the current search range for that lens. "
-            "5x first uses its rough starting reference. Lens selection does not run autofocus."
-        ),
-    ),
-    _action(
-        "microscope.rough_focus_5x",
-        "Position 5x near its starting height",
-        "microscope",
-        revision=6,
-        description=(
-            "Use the saved 5x marker Y only for coarse positioning. Requires the 5x lens. "
-            "This does not verify focus or start autofocus."
+            "Start at the operator-prepared height. Lens selection does not run autofocus."
         ),
     ),
     _action(
         "microscope.autofocus_sequence",
         "Focus 5x through 50x",
         "microscope",
-        revision=7,
+        revision=8,
         description=(
-            "Start with the 5x lens. Position it approximately, then autofocus 5x, 10x, 20x "
+            "Start with the 5x lens at the operator-prepared height. Autofocus 5x, 10x, 20x "
             "and 50x in order, using each lens's configured search range. "
             "Advance only after verified focus. Stop on any failure."
         ),
@@ -437,9 +427,7 @@ ACTION_SPECS = [
         {"pulses": {"type": "integer", "minimum": 1, "maximum": MAX_FOCUS_TRAVEL}},
         route="operating-settings",
         command="focus-travel-limit",
-        description=(
-            "Set the manual and rough focus travel budget while microscope work is stopped."
-        ),
+        description=("Set the manual focus travel budget while microscope work is stopped."),
     ),
     _action(
         "microscope.set_stabilization",

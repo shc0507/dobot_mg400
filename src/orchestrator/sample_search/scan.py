@@ -1,4 +1,4 @@
-"""Human-started 5x searches through existing device handlers and leases."""
+"""Human-started objective searches through existing device handlers and leases."""
 
 import copy
 import math
@@ -6,23 +6,34 @@ import threading
 import time
 from uuid import uuid4
 
-from orchestrator.transfer_motion import coordinates, fresh, idle, motors
+from orchestrator.transfer_motion import coordinates, fresh, motors
 
 from .acquisition import StageMoveFailure, stage_binding, stationary
 from .calibration_profiles import calibration_complete
 from .match_confidence import CONFIDENCE_VERSION, DEFAULT_CONFIDENCE_THRESHOLD, confidence_threshold
 from .match_jobs import now
-from .scan_diagnostics import PositionContextError, append_log, arrival_diagnostics
+from .scan_alignment import LEGACY_FALLBACK_MESSAGE, legacy_fallback
+from .scan_diagnostics import append_log
 from .scan_planner import create_plan
 from .scan_records import ScanRecords, StorageLimitError
+from .scan_refinement import (
+    CENTER_MODE,
+    OBJECTIVES,
+    PARENT_OBJECTIVES,
+    footprint_plan,
+    objective,
+    parent_footprint,
+    run_objective,
+    search_method,
+    selected_view,
+)
 from .scan_survey import WORKFLOW
 from .stage_checks import reached
-from .wizard import microscope_identity, objective, validate_targets
+from .wizard import microscope_identity, validate_targets
 
 DEFAULTS = {
     "step_px": 200,
     "max_seconds": 1800,
-    "initial_autofocus": True,
     "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
 }
 
@@ -34,7 +45,7 @@ def settings(data):
     if type(result["step_px"]) is not int or not 1 <= result["step_px"] <= 2000:
         raise ValueError("step_px must be an integer from 1 to 2000 raw-image pixels.")
     result["confidence_threshold"] = confidence_threshold(result["confidence_threshold"])
-    if type(result["initial_autofocus"]) is not bool:
+    if "initial_autofocus" in data and type(data["initial_autofocus"]) is not bool:
         raise ValueError("initial_autofocus must be true or false.")
     for key, low, high in (("max_seconds", 30, 14400),):
         value = result[key]
@@ -49,8 +60,9 @@ def resumable(run):
         and run.get("workflow") == WORKFLOW
         and run["status"] in {"paused", "interrupted"}
         and not run.get("pending")
-        and run.get("latest_observation")
-        and run.get("initial_focus")
+        and run.get("reference_scope") == "search_images"
+        and run.get("prepared_view")
+        and not legacy_fallback(run)
     )
 
 
@@ -76,12 +88,41 @@ class ScanManager:
                     message="Console restarted. Inspect the saved search before resuming.",
                 )
                 self.records.save(run)
-        if saved and not saved[0].get("panel_cleared"):
+        selected = self.records.current_id()
+        if selected is not None:
+            self.current = next((row for row in saved if row["id"] == selected), None)
+        elif saved and not self.records.panel_path.exists() and not saved[0].get("panel_cleared"):
             self.current = saved[0]
+        from .scan_positioning import ResultPositioning
+
+        self.positioning = ResultPositioning(self)
 
     @property
     def busy(self):
-        return self.active is not None
+        return self.active is not None or self.positioning.active is not None
+
+    def center_candidate(self, page, data):
+        return self.positioning.start(page, data)
+
+    def center_5x(self, page, data):
+        return self.positioning.start(page, data, offset=True)
+
+    def center_parent(self, page, data):
+        return self.positioning.start(page, data, offset=True, parent=True)
+
+    def _parent_choice(self, parent):
+        if run_objective(parent) != "20x":
+            return
+        base = self._objective_runs()["5x"]
+        pinned = (parent.get("pinned") or {}).get("parent") or {}
+        if (
+            base is None
+            or parent.get("parent_run_id") != base["id"]
+            or not selected_view(base)
+            or (pinned.get("winning_view") or {}).get("observation_id")
+            != selected_view(base).get("observation_id")
+        ):
+            raise ValueError("Run 20x for the currently selected 5x target before starting 50x.")
 
     def _summary(self, run):
         return {
@@ -90,16 +131,56 @@ class ScanManager:
             },
             "tiles": len(run.get("tiles", [])),
             "can_resume": resumable(run),
+            "objective": run_objective(run),
+            "search_method": run.get("search_method", "full_window"),
+            "parent_run_id": run.get("parent_run_id"),
         }
 
     def history(self):
         return [self._summary(run) for run in self.records.all()]
 
+    def _objective_runs(self):
+        selected = self.records.panel_selection()["objectives"]
+        runs = dict.fromkeys(OBJECTIVES)
+        for lens, identifier in selected.items():
+            if identifier is not None:
+                try:
+                    runs[lens] = self.records.load(identifier)
+                except ValueError:
+                    pass  # Cleared or retention-pruned records do not reappear.
+        if self.current is not None:
+            runs[run_objective(self.current)] = self.current
+        return runs
+
+    def _refinement(self, parent, objective="20x"):
+        parent_objective = PARENT_OBJECTIVES[objective]
+        result = {"ready": False, "parent_run_id": None, "footprint_rotations": None}
+        try:
+            if parent is None:
+                raise ValueError(
+                    f"Complete a {parent_objective} search with a scored winning image first."
+                )
+            parent_footprint(parent, child_objective=objective)
+            self._parent_choice(parent)
+        except ValueError as error:
+            return {**result, "message": str(error)}
+        return {
+            **result,
+            "ready": True,
+            "parent_run_id": parent["id"],
+            "footprint_rotations": copy.deepcopy(selected_view(parent)["footprint_rotations"]),
+            "message": (
+                f"Ready to search the winning {parent_objective} image window at {objective}."
+            ),
+        }
+
     def state(self, page):
         with self.lock:
-            run = copy.deepcopy(self.current)
-            if run:
-                run["settings"].setdefault("initial_autofocus", True)
+
+            def public(value):
+                run = copy.deepcopy(value)
+                if run is None:
+                    return None
                 if run.get("workflow") == WORKFLOW:
                     run["settings"].setdefault("step_px", 200)
                 run["settings"].setdefault("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD)
@@ -109,23 +190,49 @@ class ScanManager:
                         "This saved search used a retired workflow. "
                         "Start a new search with constant spacing."
                     )
-                elif run["status"] in {"paused", "interrupted"} and not run.get("initial_focus"):
+                elif run.get("reference_scope") != "search_images":
                     run["resume_blocked_reason"] = (
-                        "Initial focus was not established. Start a new search."
+                        "This saved search used calibration test images. "
+                        "Start a new search with an Operation image profile."
                     )
-                if self.active:
+                elif legacy_fallback(run):
+                    run["resume_blocked_reason"] = LEGACY_FALLBACK_MESSAGE
+                if self.active and run["id"] == self.active["run"]["id"]:
                     run["elapsed_s"] = run.get("elapsed_s", 0) + max(
                         0, self.clock() - self.active["segment_start"]
                     )
                 for key in ("pinned", "context", "pending", "plan"):
                     run.pop(key, None)
+                run.setdefault("objective", "5x")
+                run.setdefault("search_method", "full_window")
+                return run
+
+            objective_runs = self._objective_runs()
+            run = public(self.current)
+            runs = {lens: public(value) for lens, value in objective_runs.items()}
+            refinements = {
+                lens: self._refinement(objective_runs[parent], lens)
+                for lens, parent in PARENT_OBJECTIVES.items()
+            }
+            profiles = {}
+            for lens in OBJECTIVES:
+                profile = self.owner.stores["xy"].selected(lens)
+                profiles[lens] = (
+                    {key: profile[key] for key in ("id", "revision", "name")} if profile else None
+                )
         return {
             "busy": self.busy,
             "has_control": self.adapter.owns(page),
             "defaults": dict(DEFAULTS),
             "run": run,
+            "runs_by_objective": runs,
+            "refinement": refinements["20x"],
+            "refinements_by_objective": refinements,
+            "selected_xy_profiles": profiles,
             "history": self.history(),
             "fault_statistics": self.fault_statistics.snapshot(),
+            "positioning": self.positioning.state(),
+            "centering_by_objective": self.positioning.readiness(),
         }
 
     def reset_fault_statistics(self, page):
@@ -137,7 +244,7 @@ class ScanManager:
         return self.records.artifact(identifier, name)
 
     def clear(self, page, identifier):
-        """Clear inactive search presentation, retaining its report and image evidence."""
+        """Delete only the displayed inactive run and its owned temporary evidence."""
         with self.lock:
             if self.closed:
                 raise ValueError("Sample Search is closed.")
@@ -145,22 +252,44 @@ class ScanManager:
                 raise ValueError(
                     "Stop the current search and wait for it to finish before clearing."
                 )
-            if self.current is None:
-                return self.state(page)
-            if self.current["id"] != identifier:
+            selected = [
+                run for run in self._objective_runs().values() if run and run["id"] == identifier
+            ]
+            if not selected:
+                if self.current is None:
+                    return self.state(page)
                 raise ValueError("The displayed search changed. Refresh before clearing it.")
-            cleared = copy.deepcopy(self.current)
-            cleared["panel_cleared"] = True
-            if cleared["status"] in {"paused", "interrupted"}:
-                cleared.update(
-                    status="cancelled",
-                    phase="cancelled",
-                    reason="cleared",
-                    message="Search cleared. Saved evidence is retained. "
-                    "Start a new search to continue.",
-                )
-            self.records.save(cleared)
-            self.current = None
+            target = selected[0]
+            if (target.get("pending") or {}).get("kind") == "capturing":
+                # Cancellation ends the Console worker before a native snapshot
+                # necessarily drains. Do not remove its output directory while
+                # that service can still finish writing into it.
+                microscope = self.adapter.microscope()
+                if (
+                    microscope.get("busy") is not False
+                    or not isinstance(microscope.get("instance"), str)
+                    or not microscope["instance"]
+                ):
+                    raise ValueError(
+                        "Wait for the microscope capture to finish before clearing this search."
+                    )
+            try:
+                self.records.delete(identifier)
+            except OSError:
+                # Cleanup may remove some files before the filesystem fails.
+                # Reload its non-resumable checkpoint for an explicit retry.
+                try:
+                    updated = self.records.load(identifier)
+                    if self.current and self.current["id"] == identifier:
+                        self.current = updated
+                except (OSError, ValueError):
+                    if self.current and self.current["id"] == identifier:
+                        self.current = None
+                raise
+            if self.current and self.current["id"] == identifier:
+                self.current = None
+            if (self.positioning.latest or {}).get("source_run_id") == identifier:
+                self.positioning.latest = None
         return self.state(page)
 
     def _admission(self, page):
@@ -175,43 +304,69 @@ class ScanManager:
         identity = microscope_identity(microscope)
         if microscope.get("busy") or microscope.get("locked") or microscope.get("fault"):
             raise ValueError("Wait for a ready microscope before searching.")
-        if objective(microscope) != "5x":
-            raise ValueError("Select the 5x objective before starting or resuming a search.")
         return stage, microscope, identity
 
     def start(self, page, data):
         token = self.owner._token(page)
         if not isinstance(data, dict) or set(data) - {
             *DEFAULTS,
+            "initial_autofocus",  # Legacy clients: accepted but never enables autofocus.
             "reference_id",
             "reference_revision",
             "window_profile_id",
             "window_profile_revision",
+            "objective",
+            "parent_run_id",
+            "search_method",
         }:
             raise ValueError("Send only the supported automatic search fields.")
         config = settings(data)
+        lens = objective(data.get("objective", "5x"))
+        method = search_method(data.get("search_method", "full_window"), lens=lens)
         with self.owner.lock, self.lock, self.references.lock:
-            stage, _, identity = self._admission(page)
+            stage, microscope, identity = self._admission(page)
             reference = self.references.load(data.get("reference_id"))
             if reference["revision"] != data.get("reference_revision"):
                 raise ValueError("The reference set changed. Refresh it before starting.")
-            if "5x" not in reference["lenses"]:
-                raise ValueError("Save a 5x reference image before starting.")
+            if lens not in reference["lenses"]:
+                raise ValueError(f"Save a {lens} reference image before starting.")
             profile, window, grid = self._plan(data, stage)
+            parent = self._parent(data) if lens in PARENT_OBJECTIVES else None
+            if parent and reference["id"] != parent["reference"]["id"]:
+                raise ValueError(
+                    "Use the same search image profile as the completed "
+                    f"{PARENT_OBJECTIVES[lens]} search."
+                )
             axes = motors(stage)
             run = {
                 "schema_version": 1,
                 "workflow": WORKFLOW,
+                "objective": lens,
+                "search_method": method,
+                "alignment": {"phase": "pending", "fallback_started": False}
+                if method == "match_current_view"
+                else None,
+                "finish_mode": CENTER_MODE,
+                "parent_run_id": parent["id"] if parent else None,
                 "confidence_version": CONFIDENCE_VERSION,
                 "id": uuid4().hex,
                 "status": "running",
                 "phase": "preparing",
-                "message": "Preparing the 5x search. Insert stays fixed.",
+                "message": f"Preparing the {lens} search. Insert stays fixed.",
                 "reason": None,
                 "started_at": now(),
                 "elapsed_s": 0,
                 "settings": config,
-                "initial_view_started": False,
+                "reference_scope": "search_images",
+                "prepared_view": {
+                    "objective": lens,
+                    "objective_basis": "operator_prepared",
+                    "reported_objective_id": microscope.get("objective_id"),
+                    "verified": False,
+                    "focus_position_pulses": microscope.get("focus_position_pulses"),
+                    "autofocus_run": copy.deepcopy(microscope.get("autofocus_run")),
+                    "visual_focus": copy.deepcopy(microscope.get("visual_focus")),
+                },
                 "demo": self.owner.demo,
                 "reference": {key: reference[key] for key in ("id", "revision", "name")},
                 "xy_profile": {key: profile[key] for key in ("id", "revision", "name")},
@@ -222,6 +377,13 @@ class ScanManager:
                     "reference": copy.deepcopy(reference),
                     "xy": copy.deepcopy(profile),
                     "window": copy.deepcopy(window),
+                    "parent": {
+                        "id": parent["id"],
+                        "winning_view": copy.deepcopy(selected_view(parent)),
+                        "reference": copy.deepcopy(parent["reference"]),
+                    }
+                    if parent
+                    else None,
                 },
                 "context": {
                     "stage": list(stage_binding(stage)),
@@ -253,7 +415,7 @@ class ScanManager:
             }
             self._supersede()
             self.records.create(
-                run, self.references.image_path(reference["lenses"]["5x"]["image_id"])
+                run, self.references.image_path(reference["lenses"][lens]["image_id"])
             )
             self._launch(page, run, resume=False, token=token)
         return self.state(page)
@@ -261,22 +423,53 @@ class ScanManager:
     def _plan(self, data, stage):
         from .window_profiles import complete
 
-        profile = self.owner.stores["xy"].selected("5x")
-        if not profile or not calibration_complete(profile, "5x"):
-            raise ValueError("Select a ready 5x XY calibration profile first.")
-        window = self.owner.window_profiles.load(data.get("window_profile_id"))
-        if window["revision"] != data.get("window_profile_revision"):
-            raise ValueError("The search window profile changed. Reload it before starting.")
-        if not complete(window):
-            raise ValueError("Record both diagonal corners in the search window profile first.")
+        lens = objective(data.get("objective", "5x"))
+        search_method(data.get("search_method", "full_window"), lens=lens)
+        profile = self.owner.stores["xy"].selected(lens)
+        if not profile or not calibration_complete(profile, lens):
+            raise ValueError(f"Select a ready {lens} XY calibration profile first.")
         axes = motors(stage)
         limits = {
             axis: [axes[motor]["lower_limit_rotations"], axes[motor]["upper_limit_rotations"]]
             for axis, motor in (("x", "top"), ("y", "bottom"))
         }
         config = settings(data)
-        grid = create_plan(window["bounds"], profile, limits, step_px=config["step_px"])
+        if lens in PARENT_OBJECTIVES:
+            parent = self._parent(data)
+            grid = footprint_plan(
+                parent, profile, limits, step_px=config["step_px"], objective=lens
+            )
+            window = {
+                "id": parent["id"],
+                "revision": parent["updated_at"],
+                "name": f"Winning {PARENT_OBJECTIVES[lens]} image window",
+                "bounds": grid["bounds"],
+                "footprint_rotations": copy.deepcopy(grid["polygon"]),
+            }
+        else:
+            if data.get("parent_run_id") is not None:
+                raise ValueError("A 5x search uses its saved window, not a parent search.")
+            window = self.owner.window_profiles.load(data.get("window_profile_id"))
+            if window["revision"] != data.get("window_profile_revision"):
+                raise ValueError("The search window profile changed. Reload it before starting.")
+            if not complete(window):
+                raise ValueError("Record both diagonal corners in the search window profile first.")
+            grid = create_plan(
+                window["bounds"], profile, limits, step_px=config["step_px"], objective=lens
+            )
         return profile, window, grid
+
+    def _parent(self, data):
+        lens = objective(data.get("objective", "5x"))
+        parent_objective = PARENT_OBJECTIVES[lens]
+        parent = self._objective_runs()[parent_objective]
+        if parent is None or data.get("parent_run_id") != parent["id"]:
+            raise ValueError(
+                f"Choose the current completed {parent_objective} search as the {lens} parent."
+            )
+        parent_footprint(parent, child_objective=lens)
+        self._parent_choice(parent)
+        return parent
 
     def plan(self, page, data):
         """Read-only preview; starting motion still requires normal admission."""
@@ -284,6 +477,9 @@ class ScanManager:
             "window_profile_id",
             "window_profile_revision",
             "step_px",
+            "objective",
+            "parent_run_id",
+            "search_method",
         }:
             raise ValueError("Send only window identity and constant step_px spacing.")
         with self.owner.lock, self.lock:
@@ -292,6 +488,9 @@ class ScanManager:
             validate_targets(stage, [coordinates(stage)])
             profile, window, grid = self._plan(data, stage)
             return {
+                "objective": objective(data.get("objective", "5x")),
+                "search_method": data.get("search_method", "full_window"),
+                "parent_run_id": data.get("parent_run_id"),
                 "grid": grid,
                 "window_profile": {
                     key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
@@ -317,7 +516,7 @@ class ScanManager:
 
     def _launch(self, page, run, *, resume, token):
         run.pop("panel_cleared", None)
-        run["settings"].setdefault("initial_autofocus", True)
+        run["settings"].pop("initial_autofocus", None)
         run["settings"].setdefault("step_px", 200)
         run["settings"].setdefault("confidence_threshold", DEFAULT_CONFIDENCE_THRESHOLD)
         job = {
@@ -331,6 +530,7 @@ class ScanManager:
         }
         run.update(status="running", phase="resuming" if resume else "preparing", reason=None)
         self.records.save(run)
+        self.records.select(run["id"])
         worker = threading.Thread(target=self._run, args=(job, resume), daemon=True)
         job["thread"] = worker
         try:
@@ -373,6 +573,10 @@ class ScanManager:
                     "This saved search cannot resume because its workflow is retired. "
                     "Start a new search with constant spacing."
                 )
+            if run.get("reference_scope") != "search_images":
+                raise ValueError("Start a new search with an Operation image profile.")
+            if legacy_fallback(run):
+                raise ValueError(LEGACY_FALLBACK_MESSAGE)
             if not resumable(run):
                 raise ValueError(
                     "This search cannot resume. "
@@ -408,10 +612,14 @@ class ScanManager:
                 "A device, reference, camera, turret profile, or Stop revision changed. "
                 "Start a new search."
             )
-        if microscope is not None and (
-            objective(microscope) != "5x" or microscope.get("locked") or microscope.get("fault")
-        ):
-            raise ValueError("The 5x microscope became unavailable or faulted.")
+        if microscope is not None and (microscope.get("locked") or microscope.get("fault")):
+            raise ValueError("The microscope became unavailable or faulted.")
+        if microscope is not None and microscope.get("objective_id") != (
+            run.get("prepared_view") or {}
+        ).get("reported_objective_id"):
+            raise ValueError(
+                "The reported objective changed during this search. Start a new search."
+            )
         axes = motors(stage or {})
         for name, axis in axes.items():
             if not allow_axis_faults and axis.get("fault") not in (None, "none"):
@@ -430,13 +638,8 @@ class ScanManager:
             axes["insert"], context["insert"]
         ):
             raise ValueError("Insert changed during the search. Start a new search.")
-        if not moving and any(
-            fresh(stage or {}, observed_axes.get(motor, {}))
-            and idle(axes[motor])
-            and not reached(axes[motor], context["position"][axis])
-            for motor, axis in (("top", "x"), ("bottom", "y"))
-        ):
-            raise PositionContextError(arrival_diagnostics(stage, context["position"]))
+        # The operator keeps X/Y undisturbed. Saved measured positions are
+        # evidence, not an admission check during capture or Resume.
         for motor, axis in (("top", "x"), ("bottom", "y")):
             if (
                 motor in axes
@@ -447,15 +650,17 @@ class ScanManager:
                 != context["limits"][axis]
             ):
                 raise ValueError("The stage travel limits changed. Start a new search.")
-        current = self.owner.stores["xy"].selected("5x")
+        lens = run_objective(run)
+        current = self.owner.stores["xy"].selected(lens)
         if not current or any(current[key] != run["xy_profile"][key] for key in ("id", "revision")):
-            raise ValueError("The selected 5x XY calibration changed. Start a new search.")
+            raise ValueError(f"The selected {lens} XY calibration changed. Start a new search.")
         reference = self.references.load(run["reference"]["id"])
         if reference["revision"] != run["reference"]["revision"]:
             raise ValueError("The reference set changed. Start a new search.")
-        window = self.owner.window_profiles.load(run["window_profile"]["id"])
-        if window["revision"] != run["window_profile"]["revision"]:
-            raise ValueError("The search window profile changed. Start a new search.")
+        if lens == "5x":
+            window = self.owner.window_profiles.load(run["window_profile"]["id"])
+            if window["revision"] != run["window_profile"]["revision"]:
+                raise ValueError("The search window profile changed. Start a new search.")
         if not readiness_only and (stage is None or microscope is None):
             raise ValueError("Device status is unavailable.")
         return stage, microscope
@@ -496,7 +701,7 @@ class ScanManager:
                 message=str(error)
                 + " Saved results remain available. Export them and start a smaller search.",
             )
-            if (run.get("pending") or {}).get("kind") in {"moving", "focusing"}:
+            if (run.get("pending") or {}).get("kind") == "moving":
                 # A progress checkpoint can fail while an accepted command is
                 # still executing. Evidence capacity must not abandon that job.
                 try:
@@ -518,8 +723,6 @@ class ScanManager:
                 details["stage_operation"] = error.operation
             if isinstance(error, ReadinessTimeout):
                 details["recovery"] = error.details
-            if isinstance(error, PositionContextError):
-                details["position_comparison"] = error.details
             append_log(
                 run,
                 "error",
@@ -579,6 +782,7 @@ class ScanManager:
 
     def cancel(self, page=None):
         # Stop cannot wait for disk, image workers, or state locks.
+        self.positioning.cancel(page)
         job = self.active
         if job and (page is None or page == job["page"]):
             job["cancel"].set()
@@ -587,5 +791,8 @@ class ScanManager:
         self.closed = True
         self.cancel()
         job = self.active
+        if job and job["thread"] is not threading.current_thread():
+            job["thread"].join(timeout=6)
+        job = self.positioning.active
         if job and job["thread"] is not threading.current_thread():
             job["thread"].join(timeout=6)

@@ -35,8 +35,103 @@ def _thumbnail(path, size, modified):
 class ScanRecords:
     def __init__(self, root):
         self.root = safe_directory(root)
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o750, parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.panel_path = self.root / "panel.json"
+
+    def current_id(self):
+        return self.panel_selection()["current"]
+
+    def panel_selection(self):
+        with self.lock:
+            if self.panel_path.is_symlink() or (
+                hasattr(self.panel_path, "is_junction") and self.panel_path.is_junction()
+            ):
+                raise ValueError("Search selection storage must not use symbolic links.")
+            if not self.panel_path.exists():
+                return {"current": None, "objectives": {}}
+            if not self.panel_path.is_file() or self.panel_path.stat().st_size > 1024:
+                raise ValueError("The saved search selection is invalid.")
+            document = json.loads(self.panel_path.read_text(encoding="utf-8"))
+            if not isinstance(document, dict) or set(document) not in (
+                {"current"},
+                {"current", "objectives"},
+            ):
+                raise ValueError("The saved search selection is invalid.")
+            value = document["current"]
+            if value is not None:
+                self.directory(value)
+            objectives = document.get("objectives", {})
+            if not isinstance(objectives, dict) or set(objectives) - {"5x", "20x", "50x"}:
+                raise ValueError("The saved objective search selections are invalid.")
+            for identifier in objectives.values():
+                if identifier is not None:
+                    self.directory(identifier)
+            if "objectives" not in document and value is not None:
+                try:
+                    run = self._load(value)
+                    objectives = {run.get("objective", "5x"): value}
+                except ValueError:
+                    pass
+            return {"current": value, "objectives": dict(objectives)}
+
+    def select(self, identifier):
+        with self.lock:
+            run = self._load(identifier)
+            panel = self.panel_selection()
+            panel["objectives"][run.get("objective", "5x")] = identifier
+            save(self.panel_path, {**panel, "current": identifier})
+
+    def delete(self, identifier):
+        """Remove one inactive run tree; never follow a link outside its directory."""
+        with self.lock:
+            directory = self.directory(identifier)
+            if not directory.is_dir():
+                raise ValueError("The saved search is unavailable.")
+            for path in (directory, *directory.rglob("*")):
+                if (
+                    path.is_symlink()
+                    or (hasattr(path, "is_junction") and path.is_junction())
+                    or not path.resolve().is_relative_to(directory.resolve())
+                ):
+                    raise ValueError("Search cleanup cannot follow symbolic links or junctions.")
+            record = self._load(identifier)
+            panel = self.panel_selection()
+            record.update(
+                status="failed",
+                phase="cleanup_pending",
+                reason="cleanup_incomplete",
+                pending=None,
+                message="Search cleanup did not finish. Clear this search again.",
+            )
+            # Fence restart/resume before deleting any evidence. Keep the
+            # report until last so interrupted cleanup stays visible/retryable.
+            save(self.panel_path, {**panel, "current": identifier})
+            self.save(record)
+            try:
+                for path in directory.iterdir():
+                    if path.name == "report.json":
+                        continue
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                    else:
+                        path.unlink()
+                (directory / "report.json").unlink()
+                directory.rmdir()
+            except OSError:
+                directory.mkdir(mode=0o750, exist_ok=True)
+                self.save(record)
+                raise
+            # An absent selected directory also means no current run if a
+            # crash occurs before this write; an older search cannot reappear.
+            panel["objectives"] = {
+                objective: None if selected == identifier else selected
+                for objective, selected in panel["objectives"].items()
+            }
+            if panel["current"] == identifier:
+                panel["current"] = None
+            save(self.panel_path, panel)
+            _thumbnail.cache_clear()
 
     def directory(self, identifier):
         return safe_path(self.root, identifier)
@@ -67,7 +162,15 @@ class ScanRecords:
     def create(self, record, reference):
         existing = self.all()
         while len(existing) >= MAX_RUNS:
-            old = next((row for row in reversed(existing) if row["status"] in TERMINAL), None)
+            parents = {row.get("parent_run_id") for row in [record, *existing]}
+            old = next(
+                (
+                    row
+                    for row in reversed(existing)
+                    if row["status"] in TERMINAL and row["id"] not in parents
+                ),
+                None,
+            )
             if old is None:
                 raise ValueError(
                     "Too many interrupted searches are retained. Finish an existing search first."
@@ -77,13 +180,14 @@ class ScanRecords:
             shutil.rmtree(directory)
             existing.remove(old)
         directory = self.directory(record["id"])
-        directory.mkdir()
+        directory.mkdir(mode=0o750)
         target = directory / "reference.png"
         if reference.is_symlink() or not reference.is_file():
             raise ValueError("The saved reference image is unavailable.")
         shutil.copyfile(reference, target)
         record["reference_sha256"] = sha256(target)
         self.save(record)
+        self.select(record["id"])
 
     def save(self, record):
         # Windows readers otherwise prevent atomic replacement of an open report.
@@ -98,6 +202,9 @@ class ScanRecords:
     def retain(self, record, observation, source):
         directory = self.directory(record["id"])
         target = safe_path(directory, observation["id"], ".png")
+        captures = directory / "captures"
+        if source.parent == captures:
+            safe_directory(captures)
         if source.is_symlink() or not source.is_file():
             raise ValueError("The captured raw image is unavailable.")
         if target.exists():
@@ -108,9 +215,22 @@ class ScanRecords:
                 "Search image storage reached 2 GiB. Export the report and start a smaller search."
             )
         shutil.copyfile(source, target)
+        # Search acquisitions use their own run-local scratch directory. Keep
+        # the retained image only; failed or interrupted scratch stays scoped
+        # to this run so Clear search can remove it later.
+        if source.parent == captures:
+            if source.resolve().parent != captures.resolve() or captures.is_symlink():
+                raise ValueError("The search capture path changed.")
+            metadata = source.with_suffix(".json")
+            if metadata.is_symlink():
+                raise ValueError("The search capture metadata must not use a symbolic link.")
+            source.unlink()
+            metadata.unlink(missing_ok=True)
         saved = copy.deepcopy(observation)
         saved["sha256"] = sha256(target)
         saved["artifact"] = target.name
+        if "path" in saved:
+            saved["path"] = str(target)
         saved.pop("image_url", None)
         return saved
 

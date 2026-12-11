@@ -22,7 +22,7 @@
 #ws-process .tr-step-index { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--lc-card); color: var(--lc-text-2); font-size: 13px; }
 #ws-process .tr-step[aria-current="step"] { border-color: var(--lc-action); background: var(--lc-action-soft); }
 #ws-process .tr-done .tr-step-index { background: var(--lc-action); color: var(--lc-on-action); }
-#ws-process .tr-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+#ws-process .tr-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 #ws-process .tr-camera-panel { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 #ws-process .tr-camera-panel h3 { font-size: 13px; color: var(--lc-text-2); font-weight: 500; }
 #ws-process .tr-preview { position: relative; min-width: 0; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 14px; background: var(--lc-well); }
@@ -55,9 +55,6 @@
 #ws-process .tr-card [hidden] { display: none !important; }
 #ws-process .pr-scope .tr-card { margin: 0; padding: 12px 0 0; box-shadow: none; border: 0; border-radius: 0; background: transparent; }
 #ws-process .tr-calibration-banner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--lc-action-soft); color: var(--lc-action); font-size: 13px; }
-#ws-process .tr-initial { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px; border-radius: 12px; background: var(--lc-fill); }
-#ws-process .tr-initial .tr-guide { flex: 1 1 250px; }
-#ws-process .tr-initial-image { width: 160px; max-width: 100%; border-radius: 8px; }
 @media (max-width: 850px) {
   #ws-process .tr-body { grid-template-columns: minmax(0, 1fr); }
   #ws-process .tr-guide { gap: 12px; }

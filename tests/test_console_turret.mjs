@@ -39,7 +39,7 @@ function walk(node) { return [node, ...node.children.flatMap(walk)]; }
 function role(ui, name) { return [...walk(ui.element), ...walk(ui.profileSelector)].find(node => node.getAttribute("data-role") === "turret-" + name); }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const cap = () => ({ shape: [360, 640], objective_corners: [[40, 40], [48, 40], [48, 48], [40, 48]], preview_jpeg: "/9j/2w==" });
-const profile = (captures = {}) => ({ schema_version: 5, profile_id: "a".repeat(32), name: "Bench turret", camera: "camera3", focus_position: null, dictionary: "DICT_4X4_50", objective_side_mm: 8, captures, initial_5x_capture: Object.keys(captures).length === 4 ? cap() : null });
+const profile = (captures = {}) => ({ schema_version: 6, profile_id: "a".repeat(32), name: "Bench turret", camera: "camera3", focus_position: null, dictionary: "DICT_4X4_50", objective_side_mm: 8, captures });
 const state = (overrides = {}) => ({ session: { active: false, mine: false }, draft: null, profiles: [], selected_profile: null, camera: { stream: "camera3", dimensions: [640, 360] }, ...overrides });
 
 function setup(initial = state(), { owns = true, request, today = () => new Date() } = {}) {
@@ -68,17 +68,19 @@ test("objective IDs and bilingual instructions agree", () => {
   const { ui, lang } = setup();
   assert.match(ui.element.textContent, /Start releases both motors/);
   assert.match(ui.element.textContent, /Calibration does not power the motors/);
-  assert.ok(walk(ui.element).some(node => node.getAttribute("data-camera") === "microscope"));
+  assert.ok(!walk(ui.element).some(node => node.getAttribute("data-camera") === "microscope"));
   assert.ok(walk(ui.element).some(node => node.getAttribute("data-camera") === "camera3"));
   assert.match(ui.element.textContent, /current objective marker in focus and fully visible/);
-  assert.match(ui.element.textContent, /retake all 4 turret positions and the 5× starting point/);
+  assert.match(ui.element.textContent, /retake all 4 turret positions/);
+  assert.doesNotMatch(ui.element.textContent, /starting point|rough positioning/);
   assert.match(ui.element.textContent, /After moving it or changing camera focus or zoom/);
   assert.doesNotMatch(ui.element.textContent, /marker 35|fixed reference|perspective correction/i);
   lang("zh");
   assert.match(ui.element.textContent, /开始时释放两个电机/);
   assert.match(ui.element.textContent, /当前物镜标记必须清晰且完整可见/);
   assert.match(ui.element.textContent, /保持 Camera3 固定/);
-  assert.match(ui.element.textContent, /改变摄像头对焦、变焦后，重新记录全部 4 个转盘位置和 5× 起点/);
+  assert.match(ui.element.textContent, /改变摄像头对焦、变焦后，重新记录全部 4 个转盘位置/);
+  assert.doesNotMatch(ui.element.textContent, /起点|粗定位/);
   assert.doesNotMatch(ui.element.textContent, /35|固定参考|透视校正/);
 });
 
@@ -120,13 +122,12 @@ test("date-based names avoid saved same-day names when first shown and on New", 
   assert.equal(role(ui, "name").value, base + " (4)");
 });
 
-test("records four turret X positions and one separate 5x initial point without motion", async () => {
+test("records four turret X positions without a focus-height capture or motion", async () => {
   let value = state({ session: { active: true, mine: true }, draft: profile() });
   const { ui, calls } = setup(value, { request: async (path, data) => {
     if (path === "turret/record") {
       value = { ...value, draft: { ...value.draft, captures: { ...value.draft.captures, [data.objective_id]: cap() } } };
     }
-    if (path === "turret/record_initial") value = { ...value, draft: { ...value.draft, initial_5x_capture: cap() } };
     return value;
   } });
   for (const [index, id] of [2, 0, 3, 1].entries()) {
@@ -135,15 +136,14 @@ test("records four turret X positions and one separate 5x initial point without 
     assert.match(role(ui, "record").textContent, /Retake/);
     assert.equal(role(ui, "still").getAttribute("src"), "data:image/jpeg;base64,/9j/2w==");
     assert.equal(role(ui, "progress").textContent, `${index + 1} of 4 turret positions recorded`);
-    assert.equal(role(ui, "finish").disabled, true);
+    assert.equal(role(ui, "finish").disabled, index < 3);
   }
   assert.deepEqual(calls.map(call => call.slice(0, 2)), [2, 0, 3, 1].map(objective_id => ["turret/record", { objective_id }]));
   for (const name of ["response", "focus-jog--10", "return-clearance", "kind-clearance", "kind-focus"]) assert.equal(role(ui, name), undefined);
   assert.match(role(ui, "focus-summary").textContent, /X 264.0 px/);
   assert.doesNotMatch(role(ui, "focus-summary").textContent, /Y /);
-  await role(ui, "initial-record").click();
-  assert.deepEqual(calls.at(-1).slice(0, 2), ["turret/record_initial", {}]);
-  assert.match(role(ui, "initial-state").textContent, /Y 264.0 px/);
+  assert.equal(role(ui, "initial-record"), undefined);
+  assert.equal(role(ui, "initial-state"), undefined);
   assert.equal(role(ui, "finish").disabled, false);
 });
 
@@ -360,18 +360,22 @@ test("a saved profile is labeled Saved before it is selected", () => {
   assert.equal(role(ui, "load-" + draft.profile_id).textContent, "Load for editing");
 });
 
-test("legacy profiles stay editable but cannot substitute for height calibration", () => {
-  const draft = { ...profile(Object.fromEntries([0, 1, 2, 3].map(id => [id, cap()]))), schema_version: 2 };
-  const { ui } = setup(state({ draft, profiles: [{ ...draft, complete: true, ready: false, needs_height_calibration: true }] }));
-  assert.equal(role(ui, "switch-warning").hidden, false);
-  assert.match(role(ui, "switch-warning").textContent, /keep its turret X records/);
-  assert.equal(role(ui, "save").textContent, "Save profile");
-  assert.equal(role(ui, "load-" + draft.profile_id).textContent, "Load for editing");
-  assert.equal(role(ui, "profile-select").children.length, 1);
+test("legacy and new X-only profiles need four captures without height calibration", () => {
+  for (const schema_version of [1, 2, 3, 4, 5, 6]) {
+    const draft = { ...profile(Object.fromEntries([0, 1, 2, 3].map(id => [id, cap()]))), schema_version };
+    const { ui } = setup(state({ draft, profiles: [{ ...draft, complete: true, ready: true }] }));
+    assert.equal(turret.logic.complete(draft), true);
+    assert.equal(turret.logic.complete({ ...draft, captures: {0: cap()} }), false);
+    assert.equal(role(ui, "switch-warning"), undefined);
+    assert.equal(role(ui, "initial-record"), undefined);
+    assert.equal(role(ui, "save").textContent, "Save & use");
+    assert.equal(role(ui, "load-" + draft.profile_id).textContent, "Load for editing");
+    assert.ok(role(ui, "profile-select").children.some(option => option.getAttribute("value") === draft.profile_id));
+  }
 });
 
-test("a selected legacy profile can load an upgrade draft while ready selections stay selected", async () => {
-  const old = { ...profile(), schema_version: 4, complete: true, ready: false, needs_initial_focus: true };
+test("a selected profile can load an edit draft while ready selections stay selected", async () => {
+  const old = { ...profile(), schema_version: 4, complete: true, ready: false };
   const value = state({ profiles: [old], selected_profile: old.profile_id });
   const { ui, calls } = setup(value);
   const choice = role(ui, "load-" + old.profile_id);
@@ -411,9 +415,9 @@ test("every ready profile loads for editing separately from active selection", a
   assert.deepEqual(calls.map(call => call.slice(0, 2)), [first, second].map(item => ["turret/load", { id: item.profile_id }]));
 });
 
-test("a loaded complete profile retains the chosen lens and other captures through retake and save", async () => {
-  const saved = profile(Object.fromEntries([0, 1, 2, 3].map(id => [id, { ...cap(), preview_jpeg: "Y2FwdHVyZQ==" }])));
-  const replacement = cap(), initialReplacement = { ...cap(), preview_jpeg: "aW5pdGlhbA==" };
+test("a loaded legacy profile retains its unused focus evidence and other captures through retake and save", async () => {
+  const saved = { ...profile(Object.fromEntries([0, 1, 2, 3].map(id => [id, { ...cap(), preview_jpeg: "Y2FwdHVyZQ==" }]))), schema_version: 5, initial_5x_capture: cap() };
+  const replacement = cap();
   const selected = "b".repeat(32);
   let value = state({ profiles: [{ ...saved, complete: true, ready: true }], selected_profile: selected });
   const { ui, calls } = setup(value, { request: async (path, data) => {
@@ -423,7 +427,6 @@ test("a loaded complete profile retains the chosen lens and other captures throu
       value = { ...value, session: { active: true, mine: true } };
     }
     if (path === "turret/record") value = { ...value, draft: { ...value.draft, captures: { ...value.draft.captures, [data.objective_id]: replacement } } };
-    if (path === "turret/record_initial") value = { ...value, draft: { ...value.draft, initial_5x_capture: initialReplacement } };
     if (path === "turret/finish") value = { ...value, session: { active: false, mine: false } };
     if (path === "turret/save") value = { ...value, draft: { ...value.draft, name: data.name } };
     if (path === "turret/select") value = { ...value, selected_profile: data.id };
@@ -446,17 +449,17 @@ test("a loaded complete profile retains the chosen lens and other captures throu
   await role(ui, "record").click();
   assert.deepEqual(calls.at(-1).slice(0, 2), ["turret/record", { objective_id: 2 }]);
   assert.deepEqual(ui._test.state().draft.initial_5x_capture, saved.initial_5x_capture);
-  await role(ui, "initial-record").click();
+  assert.equal(role(ui, "initial-record"), undefined);
   await role(ui, "finish").click();
   assert.equal(ui._test.state().selected_profile, selected);
   assert.equal(role(ui, "name").value, "Edited name");
   await role(ui, "save").click();
   assert.equal(ui._test.state().draft.profile_id, saved.profile_id);
   assert.deepEqual(ui._test.state().draft.captures, { ...saved.captures, 2: replacement });
-  assert.deepEqual(ui._test.state().draft.initial_5x_capture, initialReplacement);
+  assert.deepEqual(ui._test.state().draft.initial_5x_capture, saved.initial_5x_capture);
   assert.deepEqual(calls.map(call => call.slice(0, 2)), [
     ["turret/load", { id: saved.profile_id }], ["turret/begin", {}], ["turret/record", { objective_id: 2 }],
-    ["turret/record_initial", {}], ["turret/finish", {}], ["turret/save", { name: "Edited name" }], ["turret/select", { id: saved.profile_id }],
+    ["turret/finish", {}], ["turret/save", { name: "Edited name" }], ["turret/select", { id: saved.profile_id }],
   ]);
 });
 

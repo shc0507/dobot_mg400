@@ -412,6 +412,8 @@ def test_removed_automatic_calibration_cannot_start_or_move(client, monkeypatch)
         ("profile/new", {"kind": "xy"}),
         ("profile/new", {"kind": "offset"}),
         ("offset/center", {"observation_id": "missing", "pixel": [1, 1]}),
+        ("offset/record", {"objective": "5x"}),
+        ("offset/position-delete", {"objective": "5x"}),
     ],
 )
 def test_agent_identity_cannot_use_human_operations(client, route, payload):
@@ -439,34 +441,161 @@ def offset_capture(client, objective, x, y, pixel=None):
     adapter(client).position.update(x=x, y=y)
     post(client, "capture", {"kind": "offset"})
     frame = wait(client)["observation"]
-    return post(
-        client, "offset/center", {"observation_id": frame["id"], "pixel": pixel or [320, 240]}
-    )
+    post(client, "offset/center", {"observation_id": frame["id"], "pixel": pixel or [320, 240]})
+    wait(client)
+    return post(client, "offset/record", {"objective": objective})
 
 
-def test_offset_trials_and_pairs_are_independent_from_xy_draft(client):
+def select_offset_xy(client):
+    from test_sample_search_offset_center import xy_profile
+
+    post(client, "capture", {"kind": "offset"})
+    frame = wait(client)["observation"]
+    manager = client.application.extensions["preview_service"].sample_search
+    for lens in ("5x", "20x", "50x"):
+        saved = manager.stores["xy"].save(xy_profile(lens, frame["bindings"]))
+        manager.stores["xy"].select(saved["id"], lens)
+
+
+def test_offset_positions_are_independent_from_xy_draft(client):
+    select_offset_xy(client)
     post(client, "profile/new", {"kind": "xy", "name": "Keep XY"})
     xy = state(client)["calibration"]["xy"]["draft"]
     post(client, "profile/new", {"kind": "offset", "name": "Offsets"})
-    for base in (2, 2.1):
-        offset_capture(client, "5x", base, base)
-        offset_capture(client, "20x", base + 0.01, base - 0.02)
-        report = offset_capture(client, "50x", base + 0.02, base - 0.03)
+    offset_capture(client, "5x", 2, 2)
+    offset_capture(client, "20x", 2.01, 1.98)
+    report = offset_capture(client, "50x", 2.02, 1.97)
     progress = report["calibration"]["offset"]["progress"]
     for objective in ("20x", "50x"):
-        assert progress[objective]["offset_count"] == 2
         assert progress[objective]["ready"]
+    assert report["calibration"]["offset"]["complete"]
     assert report["calibration"]["xy"]["draft"] == xy
     saved = post(client, "profile/save", {"kind": "offset"})
     ident = saved["calibration"]["offset"]["draft"]["id"]
     exported = client.get(BASE + "/profile/offset/" + ident, headers=HEADERS).get_json()
-    assert len(exported["lenses"]["20x"]["pairs"]) == 2
-    deleted = post(client, "offset/pair-delete", {"objective": "20x", "index": 0})
-    assert deleted["calibration"]["offset"]["progress"]["20x"]["offset_count"] == 1
+    assert len(exported["positions"]) == 3
+    deleted = post(client, "offset/position-delete", {"objective": "20x"})
+    assert deleted["calibration"]["offset"]["positions"]["20x"] is None
     assert not deleted["calibration"]["offset"]["progress"]["20x"]["ready"]
 
 
-def test_offset_center_outside_ten_pixels_is_rejected(client):
+def test_offset_position_edit_route_updates_draft_without_control_or_motion(client):
+    original = post(client, "offset/record", {"objective": "5x"})["calibration"]["offset"][
+        "positions"
+    ]["5x"]
+    synthetic = adapter(client)
+    synthetic.owns = lambda _page: False
+    requests = []
+
+    def no_dispatch(*args, **kwargs):
+        requests.append((args, kwargs))
+        raise AssertionError("Editing calibration values must not dispatch equipment commands.")
+
+    synthetic.capture = synthetic.move = synthetic.command = no_dispatch
+    changed = post(
+        client,
+        "offset/position-edit",
+        {"objective": "5x", "position_rotations": {"x": 2.5, "y": 3.5}},
+    )
+    value = changed["calibration"]["offset"]
+    assert value["positions"]["5x"]["source"] == "operator_edit"
+    assert value["positions"]["5x"]["original_position_rotations"] == original["position_rotations"]
+    assert value["positions"]["5x"]["position_rotations"]["x"] == 2.5
+    assert not requests and not value["complete"]
+
+
+def test_offset_value_edit_route_updates_relative_values_without_moving(client):
+    post(client, "offset/record", {"objective": "5x"})
+    post(client, "objective", {"objective": "20x"})
+    wait(client)
+    adapter(client).position.update(x=2.01, y=1.98)
+    post(client, "offset/record", {"objective": "20x"})
+    before = state(client)["calibration"]["offset"]["positions"]
+    synthetic = adapter(client)
+    synthetic.owns = lambda _page: False
+
+    def no_dispatch(*args, **kwargs):
+        raise AssertionError("Editing offsets must not dispatch equipment commands.")
+
+    synthetic.capture = synthetic.move = synthetic.command = no_dispatch
+    changed = post(
+        client,
+        "offset/value-edit",
+        {"objective": "20x", "reference_objective": "5x", "offset_rotations": [-0.1, 0.2]},
+    )
+    value = changed["calibration"]["offset"]
+    assert value["progress"]["20x"]["offset_rotations"] == pytest.approx([-0.1, 0.2])
+    assert value["positions"]["5x"] == before["5x"]
+    assert (
+        value["positions"]["20x"]["original_position_rotations"]
+        == before["20x"]["position_rotations"]
+    )
+
+
+def test_50x_value_edit_route_requires_sequential_reference_and_uses_20x_position(client):
+    for lens, x, y in (("5x", 1, 2), ("20x", 1.1, 2.2), ("50x", 1.4, 2.5)):
+        post(client, "objective", {"objective": lens})
+        wait(client)
+        adapter(client).position.update(x=x, y=y)
+        post(client, "offset/record", {"objective": lens})
+    before = state(client)["calibration"]["offset"]["draft"]
+    for reference in (None, "5x"):
+        payload = {"objective": "50x", "offset_rotations": [0.2, -0.1]}
+        if reference is not None:
+            payload["reference_objective"] = reference
+        response = client.post(BASE + "/offset/value-edit", json=payload, headers=HEADERS)
+        assert response.status_code == 400
+        assert "Refresh the page" in response.get_data(as_text=True)
+        assert state(client)["calibration"]["offset"]["draft"] == before
+    changed = post(
+        client,
+        "offset/value-edit",
+        {"objective": "50x", "reference_objective": "20x", "offset_rotations": [0.2, -0.1]},
+    )["calibration"]["offset"]
+    assert changed["positions"]["50x"]["position_rotations"] == pytest.approx(
+        {"x": 1.3, "y": 2.1, "insert": 5}
+    )
+    assert changed["progress"]["50x"]["reference_objective"] == "20x"
+    assert changed["progress"]["50x"]["offset_rotations"] == pytest.approx([0.2, -0.1])
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"objective": "20x"},
+        {"objective": "5x", "offset_rotations": [0, 0]},
+        {"objective": "20x", "offset_rotations": [1, 2], "source": "operator_record"},
+        {"objective": "20x", "offset_rotations": ["1", 2]},
+    ],
+)
+def test_offset_value_edit_route_rejects_invalid_payload_without_mutating(client, payload):
+    before = state(client)["calibration"]["offset"]["draft"]
+    response = client.post(BASE + "/offset/value-edit", json=payload, headers=HEADERS)
+    assert response.status_code == 400
+    assert state(client)["calibration"]["offset"]["draft"] == before
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"objective": "5x"},
+        {"objective": "5x", "position_rotations": {"x": 1, "y": 2, "insert": 3}},
+        {"objective": "5x", "position_rotations": {"x": 1, "y": 2}, "source": "operator_record"},
+        {"objective": "5x", "position_rotations": {"x": "1", "y": 2}},
+    ],
+)
+def test_offset_position_edit_route_rejects_missing_extra_or_non_numeric_fields(client, payload):
+    post(client, "offset/record", {"objective": "5x"})
+    before = state(client)["calibration"]["offset"]["draft"]
+    response = client.post(BASE + "/offset/position-edit", json=payload, headers=HEADERS)
+    assert response.status_code == 400
+    assert state(client)["calibration"]["offset"]["draft"] == before
+
+
+def test_offset_center_outside_ten_pixels_starts_async_motion_and_consumes_capture(client):
+    select_offset_xy(client)
     post(client, "profile/new", {"kind": "offset"})
     post(client, "capture", {"kind": "offset"})
     frame = wait(client)["observation"]
@@ -475,7 +604,16 @@ def test_offset_center_outside_ten_pixels_is_rejected(client):
         headers=HEADERS,
         json={"observation_id": frame["id"], "pixel": [331, 240]},
     )
-    assert response.status_code in (400, 409)
+    assert response.status_code == 202
+    result = wait(client)
+    assert result["observation"] is None
+    assert result["operation"]["centering"]["selected_pixel"] == [331, 240]
+    duplicate = client.post(
+        BASE + "/offset/center",
+        headers=HEADERS,
+        json={"observation_id": frame["id"], "pixel": [331, 240]},
+    )
+    assert duplicate.status_code in (400, 409)
 
 
 def test_legacy_import_creates_independent_copies_and_keeps_original(client):

@@ -90,9 +90,10 @@ The control lease lasts 3 seconds and must be renewed during work.
 | --- | --- |
 | `GET /api/describe` | Contract version, supported commands, objective IDs and names, and lease behavior. |
 | `GET /api/state` | Focus position and reference, limits, objective ID, turret offset, selected profile, visual alignment, motor power, cameras, faults, and command result. |
+| `GET /api/camera/microscope/settings` | Read current exposure and gain, hardware ranges, supported controls, and errors without acquiring control. |
 | `GET /api/events` | Service event history. |
 | `GET /api/turret-calibration` | Manual calibration session, draft, saved profiles, and selection. |
-| `POST /api/turret-calibration/<action>` | `begin`, `record`, `record_initial`, `finish`, `cancel`, `save`, `load`, `select`, `delete`, or `upload`, with microscope control. Calibration does not drive motors. |
+| `POST /api/turret-calibration/<action>` | `begin`, `record`, `finish`, `cancel`, `save`, `load`, `select`, `delete`, or `upload`, with microscope control. Calibration does not drive motors. |
 | `GET /api/turret-calibration/profile/<id>` | Download a saved profile as JSON. |
 | `GET /api/focus-travel-limit`, `POST /api/focus-travel-limit` | Read `focus_travel_limit_pulses`. A human or authorized agent can set it with `{"pulses": 20000}` while holding an idle microscope lease. This changes no motor position. |
 | `GET /api/autofocus-settings`, `POST /api/autofocus-settings` | Read the 4 search half-ranges. With an idle microscope lease, a human or authorized agent can set any nonempty subset of `five_x_half_range_pulses`, `ten_x_half_range_pulses`, `twenty_x_half_range_pulses`, and `fifty_x_half_range_pulses`. All supplied values must be valid; the service then saves them together and leaves omitted fields unchanged. |
@@ -100,9 +101,16 @@ The control lease lasts 3 seconds and must be renewed during work.
 | `POST /api/command` | Submit an action and its parameters. A `202` response returns a command ID, not a completion proof. |
 | `POST /api/stop` | Stop from any client with an `X-MG400-Client` header, without a controlling lease. Read its `confirmed`, `pending`, or `unconfirmed` result. |
 
+`set_camera_settings` accepts a nonempty subset of `auto_exposure`, `exposure_us`, and `gain` through `POST /api/command`.
+Exposure uses integer microseconds. Gain uses the SDK's integer percent value.
+Manual exposure or gain requires automatic exposure off. The same request can disable automatic exposure and set the manual values.
+`auto_white_balance` accepts no parameters and requests 1 automatic white-balance adjustment. Its completion reports the request, not color convergence.
+Both actions use the ordinary control lease and idle admission checks. Use the camera's reported ranges and support flags.
+After a failed write, refresh the settings because some values may differ from their previous values.
+
 The motion actions include `select_objective` with `id`, `objective_nudge` with `steps`, `autofocus` with `mode` (`full` or `local`), and `focus_move` with relative `steps`.
-`rough_focus_5x` approaches the saved initial 5x camera Y. `autofocus_sequence` runs 5x → 10x → 20x → 50x and stops on failure. Both have no parameters and require a freshly identified 5x objective before movement. `snapshot` accepts an optional `path`.
-All 6 motion actions require a selected, complete `schema_version: 5` profile that matches the configured side camera. Older profiles cannot operate these commands.
+`autofocus_sequence` runs 5x → 10x → 20x → 50x and stops on failure. It has no parameters and requires a freshly identified 5x objective before movement. Autofocus starts at the current height. `snapshot` accepts an optional `path`.
+All 5 motion actions require a selected profile with 4 X records that matches the configured side camera. New profiles use `schema_version: 6`. Compatible older profiles remain usable without an initial 5x record.
 Read the command ID in `last_command` and its result before the next action.
 `select_objective` accepts any objective in any order. It requires neither prior autofocus nor a fresh sharpness check.
 Before it moves, `select_objective` checks the current objective marker against the selected profile. The marker must be clear and fully visible.
@@ -132,7 +140,7 @@ If the identified objective differs from the objective of the offset, the offset
 The offset is `null` when the service starts, and after a nudge or a turret turn fails or stops.
 While the offset is `null`, the service refuses nudges. First select an objective other than the current one.
 
-Focus moves and autofocus use a fresh relative pulse reference. Only rough 5x positioning uses camera Y. It can make small automatic moves to measure direction and response before approaching the initial point.
+Focus moves and autofocus use a fresh relative pulse reference. Autofocus starts at the current operator-prepared height. It does not use camera Y or an initial-height record.
 Autofocus uses microscope-image sharpness. Each objective has its own configurable search half-range in quarter-step pulses. Defaults are `5000` for 5x, 10x and 20x, and `3000` for 50x. Saved settings override these defaults. Neither the search range nor the cumulative travel budget proves a physical travel range.
 Autofocus fails when the focus scores are flat or the best score is at a window edge that is not a focus limit.
 During a recording, autofocus does not change stabilization.
@@ -142,14 +150,14 @@ These values do not measure sensor exposure time.
 
 ## Focus reference and control handoff
 
-The Console uses 4 turret X records and 1 initial 5x image. It has no **Set focus zero** button.
-The initial image provides a rough starting point, not proof that the current sample is in focus. Other objectives do not use recorded camera Y for focus.
+The Console uses 4 turret X records. It has no **Set focus zero** or rough-position button.
+The operator prepares the current height. Autofocus uses image sharpness within the selected lens's range.
 Select objectives directly in any order. Run **Autofocus** separately when needed. The operator is responsible for physical clearance and selection order.
-The optional combined sequence starts at 5x, approaches its initial point, and verifies autofocus before each next objective. It keeps focus powered between objectives and checks the final lens again after releasing focus. Failure or Stop prevents further steps.
+The optional combined sequence starts at the current 5x height and verifies autofocus before each next objective. It keeps focus powered between objectives and checks the final lens again after releasing focus. Failure or Stop prevents further steps.
 Focus pulse counts are relative measurements. The gears can slip, and the released focus motor does not hold position.
 The service checks fresh camera observations before profile-based movement. `focus_reference: "relative_command"` means the pulse position belongs to the current command, not an absolute physical coordinate.
-The manual/rough budget defaults to `20000` quarter-step pulses. It must be an integer from `1` to `2147483647`. Choose a value suitable for the mechanism. The service saves it in `/var/lib/mg400/calibration/microscope/focus-travel-limit.json`.
-Each autofocus half-range accepts integers from `4` to `1000000`. The service saves all ranges in `/var/lib/mg400/calibration/microscope/autofocus-settings.json`. An older file with only the 5x setting keeps that value and uses the defaults for the other lenses. A single autofocus command has a cumulative budget of `16` times its half-range, plus the manual/rough budget for 5x positioning. The combined budget is `16` times the sum of the 4 half-ranges, plus the manual/rough budget. Each command freezes its settings when accepted. The service does not silently shrink the search to the manual budget.
+The manual budget defaults to `20000` quarter-step pulses. It must be an integer from `1` to `2147483647`. Choose a value suitable for the mechanism. The service saves it in `/var/lib/mg400/calibration/microscope/focus-travel-limit.json`.
+Each autofocus half-range accepts integers from `4` to `1000000`. The service saves all ranges in `/var/lib/mg400/calibration/microscope/autofocus-settings.json`. An older file with only the 5x setting keeps that value and uses the defaults for the other lenses. A single autofocus command has a cumulative budget of `16` times its half-range, with no additional positioning budget. The combined budget is `16` times the sum of the 4 half-ranges, with no additional positioning budget. Each command freezes its settings when accepted. The service does not silently shrink the search to the manual budget.
 
 After work, release control through `POST /api/release` before another client acquires control.
 Release does not extend the lease. A later operation must check the current reference again.
@@ -160,7 +168,7 @@ The service checks each requested focus move against the active firmware bounds 
 A command can pass admission with HTTP `202`, then fail an image or travel check in its worker. Read `last_command.result` and `last_command.message`.
 Accepted visual commands that fail request Stop/Disable cleanup and clear the reference. Failure to identify an objective does not preserve that reference.
 A request rejected during admission starts no command. For example, a missing ready profile or a known out-of-range turret nudge returns HTTP `409`.
-A refused or failed camera-only command (snapshot, recording, stabilization) does not stop the motors, change the reference, or lock the service.
+A refused or failed camera-only command (snapshot, recording, stabilization, camera settings, white balance) does not stop the motors, change the reference, or lock the service.
 Unknown command or stop outcomes latch a fault and lock ordinary commands.
 Stop remains available, but successful stop does not clear that fault.
 `stop_recording` and `record_with_sequence` with `enabled: false` also remain available.
@@ -172,14 +180,14 @@ Never retry unknown motion automatically or establish a reference from a cached 
 The microscope service has no web page. Operate the microscope in the Furnace workspace of the AI Chemistry Console:
 
 1. On the microscope card, select **Take control**. If another client holds the lease, the console cannot get control. It does not take over automation control.
-2. Open **Operate**. Read the selected profile, autofocus status, last rough-position observation, and motor power state.
+2. Open **Operation**. Read the selected profile, autofocus status, and motor power state.
 3. Choose a saved complete profile in **Lens calibration** beside the objective buttons. The 5x, 10x, 20x and 50x buttons use its recorded X. The selection persists after a service restart. Buttons show the objective magnifications from `id.names` of `select_objective` in `GET /api/describe`. An objective without a name shows its ID.
 4. At working focus, open **Turret** and use **−10**, **−1**, **+1**, or **+10** to turn the turret in full steps. The text beside them shows the turret offset and its limit.
-5. Use **Autofocus** for the current lens. It uses the configured half-range and the service's `local` mode. At 5x, the service first approaches the initial point. To run the full order automatically, seat 5x, then select **Focus 5× → 50×**.
+5. Use **Autofocus** for the current lens. It uses the configured half-range and the service's `local` mode. It starts at the current height for every lens. To run the full order automatically, seat 5x, then select **Focus 5× → 50×**.
 6. Enter a pulse count between **−** and **+**, then use **−** or **+** to jog within the limits.
 7. Open **Recording** and use **Save snapshot** to save a snapshot.
 
-When no ready profile is selected, the objective, nudge, jog, rough-position, and autofocus buttons are unavailable. With a ready profile and control, any objective can be selected while idle, without prior autofocus.
+When no ready profile is selected, the objective, nudge, jog, and autofocus buttons are unavailable. With a ready profile and control, any objective can be selected while idle, without prior autofocus.
 A nudge button is unavailable when the turret offset is unknown, or when the nudge would move the offset outside its limit.
 When `objective_offset_limit_steps` is `0`, the card shows no nudge buttons.
 When a microscope command fails, the card shows the command and its cause until the next command result.
@@ -187,14 +195,30 @@ The console sends each command 1 time and does not retry it. Read the command re
 **Stop** does not require control.
 When the console stops renewing, lease expiry stops and disables both motors and invalidates the reference.
 
-Use **Rough position 5×** to approach the initial 5x image without an autofocus scan. The service checks the seated lens from a fresh frame.
-Set **Manual / rough travel limit** with a custom whole number or a preset: `200`, `500`, `1000`, `2000`, or `20000`. Select **Apply** while idle. This limits cumulative manual/rough focus pulses, not absolute position. For autofocus, select **Lens**, enter **Search half-range**, then select **Apply**. Presets are `100`, `300`, `500`, `1500`, `3000`, `5000`, and `10000`. A half-range of `5000` means ±`5000`, a total span of `10000`. The page shows all 4 saved ranges. Switching the lens retains unsaved edits; Apply saves only the selected lens. An authorized agent can change these operating settings. Calibration editing remains human-only.
+Set **Manual travel limit** with a custom whole number or a preset: `200`, `500`, `1000`, `2000`, or `20000`. Select **Apply** while idle. This limits cumulative manual focus pulses, not absolute position. For autofocus, select **Lens**, enter **Search half-range**, then select **Apply**. Presets are `100`, `300`, `500`, `1500`, `3000`, `5000`, and `10000`. A half-range of `5000` means ±`5000`, a total span of `10000`. The page shows all 4 saved ranges. Switching the lens retains unsaved edits; Apply saves only the selected lens. An authorized agent can change these operating settings. Calibration editing remains human-only.
 **Autofocus status** shows the lens, phase, scan stage, score, verified steps, actual scan half-range, total movement budget, and failure cause. `autofocus_run.search_half_range_pulses` reports the range frozen for the active or last scan. The total movement budget shows cumulative pulses used and allowed, not the search span. Completed steps come from service verification. During the combined sequence, intermediate steps are verified while powered; the final lens also receives a release check.
 **Calibration** contains the human calibration procedure and profile management. **Stop** remains visible in both subsections.
 Motor power shows whether each motor is enabled, released, or asleep. Movement wakes a sleeping driver before pulses start.
-Camera Y is the last rough 5x observation. It is not continuous position tracking while the service is idle.
+Retained marker observations are not continuous tracking while the service is idle. Marker Y does not control autofocus.
 The focus motor releases after a completed visual operation. It stays enabled between moves within that operation, including an autofocus scan.
 Long inactivity puts the drivers to sleep. See [motor firmware](../firmware/microscope-motion-v2/README.en.md).
+
+### Camera settings
+
+In **Furnace**, open the microscope's **Operation** tab, then **Camera settings**.
+Opening the panel reads the current camera values. **Refresh** updates these readings and preserves unsaved edits.
+
+1. Take microscope control and wait until the service is idle.
+2. Set **Auto exposure**. The checkbox changes the draft until you select **Apply**.
+3. For manual control, turn **Auto exposure** off. Enter **Exposure (ms)** and **Gain (%)** within the camera's displayed ranges.
+4. Select **Apply**. Inspect the returned values and live image after the command finishes.
+5. To adjust color automatically, select **Auto white balance**. This requests 1 adjustment, not continuous white balance.
+
+Manual fields are available when the draft has automatic exposure off and the camera reports support and valid ranges.
+Read errors or unsupported controls remain visible. After a failed write, use **Refresh** to inspect the actual settings before another change.
+The panel reads settings on demand, not during routine dashboard polling.
+These runtime settings affect the shared microscope feed in both Consoles. They do not change other cameras.
+The Console does not save or reapply these settings on service restart.
 
 | Preview route | Result |
 | --- | --- |
@@ -383,7 +407,7 @@ See the [firmware guide](../firmware/legacy-firmware/microscope-motion-v1/README
 
 The [motion firmware](../firmware/microscope-motion-v2/README.en.md) adds timer pulses, speed ramps, and sleep outputs on D6 and D7.
 It releases idle focus after 30 seconds and sleeps each inactive axis after 120 seconds. The service can release focus earlier after an operation.
-Autofocus with this firmware samples settled positions because speed changes during a move. The search is centered on the current focus position after any rough 5x positioning.
+Autofocus with this firmware samples settled positions because speed changes during a move. The search is centered on the current focus position.
 
 ## Guided turret calibration
 
@@ -392,22 +416,22 @@ Open **Furnace → Microscope → Calibration** and take microscope control. Obj
 1. Select **New profile**. Keep the date-based default name or enter another name, then select **Start calibration**. The service releases both motors and checks that they are disabled. All calibration adjustment is by hand.
 2. Choose any objective in the page, then turn that lens into its detent by hand. Use Camera3 to check the marker. Select **Record** to save its turret X after checking a short burst of fresh frames. No motor moves.
 3. Repeat for all 4 objectives, with 1 X record per lens. A retake replaces only that lens's turret record.
-4. Seat 5x and focus the sample by hand using the live microscope image. Select **Record 5× starting point**. This separate image provides rough camera Y only. Select **Finish calibration**, then **Save & use**.
+4. Select **Finish calibration**, then **Save & use**. No initial focus-height capture is required.
 5. To stop early, select **End session**, then **Save profile**. Use **Load for editing** to resume. **Upload JSON**, **Download**, and **Delete** manage profiles. Uploads must match the format and stay within `2 MiB`. Each accepted upload receives a new profile ID.
 
-To change a saved profile, find it in **Saved profiles** and select **Load for editing**. This loads all its records into the workflow without changing the active profile selection. Select the lens to update, then **Start calibration**. Retake only that lens's X or the **5× starting point**. The other records stay unchanged. Select **Finish calibration**, then **Save & use** to update the same profile and select it for operation. Loading and retaking do not change the saved file until you save. You can also edit the name and save without starting calibration.
+To change a saved profile, find it in **Saved profiles** and select **Load for editing**. This loads all its records into the workflow without changing the active profile selection. Select the lens to update, then **Start calibration**. Retake only that lens's X. The other records stay unchanged. Select **Finish calibration**, then **Save & use** to update the same profile and select it for operation. Loading and retaking do not change the saved file until you save. You can also edit the name and save without starting calibration.
 
 New names use the browser's local date. A numbered suffix distinguishes names already in the saved list. You can edit the default name.
 
-The service stores profiles under `/var/lib/mg400/calibration/microscope/turret_profiles`. A ready profile needs all 4 turret records and the separate initial 5x capture. The service checks 3 fresh frames for each capture and stores marker corners and a preview. The selected profile persists after restart.
+The service stores profiles under `/var/lib/mg400/calibration/microscope/turret_profiles`. A ready profile needs all 4 turret X records. The service checks 3 fresh frames for each capture and stores marker corners and a preview. The selected profile persists after restart.
 
-The selected profile must match the configured side camera. Marker X aligns the turret. Only the initial 5x capture supplies camera Y for rough positioning. Fine focus uses the microscope image. Image coordinates are not a physical height measurement.
+The selected profile must match the configured side camera. Marker X aligns the turret. Autofocus uses the microscope image from the current height. Image coordinates are not a physical height measurement.
 
-Keep the camera position, orientation, focus, and zoom fixed. After changing any of them, repeat all 4 turret records and the initial 5x capture. A profile does not prove mechanical clearance. The operator must check that the mechanism permits the autofocus search and the chosen objective switches.
+Keep the camera position, orientation, focus, and zoom fixed. After changing any of them, repeat all 4 turret records. A profile does not prove mechanical clearance. The operator must check that the mechanism permits the autofocus search and the chosen objective switches.
 
-The format uses `schema_version: 5` and `dictionary: "DICT_4X4_50"`. `captures` stores turret records; `initial_5x_capture` stores the separate initial image. Each capture has `shape`, `objective_corners`, and `preview_jpeg`. Reference coordinates use a width of `3840` pixels. Both X and Y scale by the image width, so the reference height follows the actual aspect ratio. Older profiles remain readable and uploadable. **Load for editing** copies their turret X records into a new profile ID and requires a new initial 5x capture. It does not change the old saved file or reuse other lenses' Y as focus targets.
+The format uses `schema_version: 6` and `dictionary: "DICT_4X4_50"`. `captures` stores the 4 turret X records. Each capture has `shape`, `objective_corners`, and `preview_jpeg`. Reference coordinates use a width of `3840` pixels. Both X and Y scale by the image width, so the reference height follows the actual aspect ratio. Older profiles remain readable, uploadable, and editable. Their historical height evidence is preserved but does not control readiness or movement. No new initial-height record is required.
 
-Only a human operator creates, edits, uploads, or deletes turret profiles. An agent can select a saved ready profile and use the commands in **Operate**. Selecting a profile starts no motion.
+Only a human operator creates, edits, uploads, or deletes turret profiles. An agent can select a saved ready profile and use the commands in **Operation**. Selecting a profile starts no motion.
 
 ## Supervised calibration
 
@@ -432,7 +456,7 @@ This ownership excludes competing capture on that device. It does not exclude un
 
 ### Reference and motion rules
 
-These rules apply to the interactive command-line calibration tools below. The Console's guided turret and initial-focus calibration uses its own procedure above.
+These rules apply to the interactive command-line calibration tools below. The Console's guided turret calibration uses its own procedure above.
 The supervised setup console has separate manual measurement rules below.
 
 The measured limits and clearance use `MICRO 4` coordinates.

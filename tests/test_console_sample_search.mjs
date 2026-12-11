@@ -37,6 +37,7 @@ const observation = (id = "frame1") => ({ id, capture_kind:"xy", image_url: "/la
 const sample = (id = "point1", frame = "old1") => ({ ...observation(frame), id, observation_id: frame, pixel: [500, 400], captured_at: 1790000000 });
 const calibration = (kind, overrides = {}) => ({ ...(kind === "xy" ? { objective:"5x", selected_ids:{"5x":null,"20x":null,"50x":null}, compatibility_by_objective:{} } : {}), draft: { id: kind+"-draft", kind, ...(kind === "xy" ? {schema_version:2,method:"affine"} : {}), name: kind+" draft", lenses: {} }, profiles: [{ id: kind+"1", name: kind+" saved", ...(kind === "xy" ? {objective:"5x"} : {}), complete: true }], selected_id: null, loaded_revision: null, compatibility: {compatible:false,mismatches:["fresh_capture_required"]}, progress: {}, ...overrides });
 const state = (overrides = {}) => ({ has_control: true, demo: true, operation: {status:"idle"}, objective:"5x", observation: observation(), defaults:{xy_by_objective:{"5x":"XY Calibration 5x 2026-12-01","20x":"XY Calibration 20x 2026-12-01","50x":"XY Calibration 50x 2026-12-01"},xy:"XY Calibration 2026-12-01",offset:"Lens Offsets 2026-12-01"}, calibration:{xy:calibration("xy"),offset:calibration("offset")}, legacy_profiles:[], ...overrides });
+const offsetState = (overrides = {}) => state({observation:{...observation(),capture_kind:"offset"},calibration:{xy:calibration("xy"),offset:calibration("offset",{positions:{"5x":null,"20x":null,"50x":null},complete:false,recording:{ready:true,objective:"5x"},centering:{ready:true,objective:"5x",xy_profile_id:"xy1"}})},...overrides});
 function setup(initial = state(), handler, options = {}) {
   let response=initial, interval, language="en";
   const calls=[], languageListeners=[], revoked=[], downloads=[];
@@ -262,12 +263,252 @@ test("legacy import is explicit and kind scoped",async()=>{
   const p=setup(state({legacy_profiles:[{id:"old",name:"Old calibration"}]}));p.role("tab-xy").click();assert.equal(p.calls.length,0);
   await p.role("import-offset-old").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["profile/import-legacy",{kind:"offset",id:"old"}]);
 });
-test("offset guidance uses fresh 5x base and pair deletion never moves equipment",async()=>{
-  const initial=state({observation:{...observation(),capture_kind:"offset"},calibration:{xy:calibration("xy"),offset:calibration("offset",{pending_center:{id:"base",position:[4,8],used:["20x"]},progress:{"20x":{pairs:[{base_5x_rotations:[4,8],lens_rotations:[4.1,8.2]}],offset_count:1}}})}});
-  const p=setup(initial);p.role("tab-offset").click();assert.match(p.role("next").textContent,/50x/);
-  assert.doesNotMatch(p.role("progress").textContent,/5x/);assert.match(p.role("progress").textContent,/20x/);assert.match(p.role("progress").textContent,/50x/);
-  p.role("pixel-x").type("500");p.role("pixel-y").type("400");await p.role("center").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["offset/center",{observation_id:"frame1",pixel:[500,400]}]);
-  p.role("review-20x").click();await p.role("delete-pair-0").click();assert.deepEqual(p.calls.at(-1).slice(0,2),["offset/pair-delete",{objective:"20x",index:0}]);
+test("offset positions record the actual lens without an image, mark or selected XY profile",async()=>{
+  const initial=offsetState({observation:null,objective:"20x"});
+  initial.calibration.offset.recording.objective="20x";
+  const p=setup(initial);p.role("tab-offset").click();
+  assert.equal(p.role("center").disabled,true);
+  assert.equal(p.role("offset-record").disabled,false);
+  assert.equal(p.role("offset-record").textContent,"Record 20x position");
+  assert.equal(p.role("offset-actions").hidden,false);
+  assert.equal(p.role("raw-panel").hidden,true);
+  assert.match(p.role("next").textContent,/Adjust manually, then record/);
+  assert.match(p.role("offset-positions").textContent,/5x.*20x.*50x/);
+  assert.doesNotMatch(p.role("offset-positions").textContent,/trial|RMS|pair/);
+  await p.role("offset-record").click();
+  assert.deepEqual(p.calls.map(call=>call.slice(0,2)),[["offset/record",{objective:"20x"}]]);
+  assert.match(p.role("draft-state").textContent,/Unsaved changes/);
+});
+
+test("centering accepts an off-center landmark and blocks repeat submits through asynchronous completion", async () => {
+  let accept;
+  const response = new Promise(resolve => { accept = resolve; });
+  const initial = offsetState(), p = setup(initial, path => path === "offset/center" ? response : initial);
+  p.role("tab-offset").click(); p.role("pixel-x").type("100"); p.role("pixel-y").type("150");
+  assert.equal(p.role("center").textContent, "Center feature"); assert.equal(p.role("center").disabled, false);
+  assert.match(p.role("point-note").textContent, /selected 5x XY calibration/);
+  const request = p.role("center").click(); await p.role("center").click();
+  assert.deepEqual(p.calls.map(call => call.slice(0, 2)), [["offset/center", {observation_id:"frame1",pixel:[100,150]}]]);
+  for (const role of ["center", "offset-record", "capture", "pixel-x", "review-20x", "selectObjective", "select-5x", "save"]) assert.equal(p.role(role).disabled, true, role);
+  assert.equal(p.role("stop").disabled, false); assert.equal(p.ui._test.shown(), null);
+  accept(offsetState({observation:null,operation:{action:"offset/center",status:"running",progress:{phase:"centering"}}})); await request;
+  assert.match(p.role("status-text").textContent, /Moving the selected landmark/); assert.equal(p.role("center").disabled, true);
+  p.ui._test.apply(offsetState({observation:null,operation:{action:"offset/center",status:"completed",message:"Rough centering finished. Adjust manually, then record."}}));
+  assert.equal(p.role("status-text").textContent, "Rough centering finished. Adjust manually, then record."); assert.equal(p.role("center").disabled, true);
+  assert.equal(p.role("capture").disabled, false); assert.match(p.role("point-note").textContent, /Adjust the feature manually/);
+  assert.equal(p.role("offset-record").disabled,false);
+  assert.match(p.role("offset-position-5x").textContent,/Not recorded/);
+  assert.doesNotMatch(p.role("draft-state").textContent,/Unsaved changes/);
+  p.ui._test.apply(initial); assert.equal(p.ui._test.shown(), null); assert.equal(p.role("center").disabled, true);
+  p.ui._test.apply(offsetState({observation:{...observation("fresh2"),capture_kind:"offset"}}));
+  assert.equal(p.role("pixel-x").value, ""); assert.equal(p.role("center").disabled, true);
+  p.role("pixel-x").type("900"); p.role("pixel-y").type("600"); assert.equal(p.role("center").disabled, false);
+});
+
+test("failed centering reports the cause and requires a fresh frame before another move", async () => {
+  const p = setup(offsetState(), () => offsetState({observation:null,operation:{action:"offset/center",status:"running"}}));
+  p.role("tab-offset").click(); p.role("pixel-x").type("100"); p.role("pixel-y").type("100"); await p.role("center").click();
+  p.ui._test.apply(offsetState({observation:null,operation:{action:"offset/center",status:"failed",message:"Stage feedback unavailable."}}));
+  assert.equal(p.role("status-text").textContent, "Stage feedback unavailable.");
+  assert.match(p.role("point-note").textContent, /Click the live image again/); assert.equal(p.role("center").disabled, true);
+  assert.equal(p.role("stop").disabled, false); assert.equal(p.role("capture").disabled, false);
+  await p.role("center").click(); assert.equal(p.calls.length, 1);
+});
+
+test("centering requires the saved XY mapping for the captured objective and explains missing mappings", async () => {
+  const p = setup(offsetState({objective:"20x",observation:{...observation(),objective:"20x",capture_kind:"offset"},calibration:{xy:calibration("xy"),offset:calibration("offset",{centering:{ready:false,objective:"20x",message:"Raw image dimensions differ."}})}}));
+  p.role("tab-offset").click(); await p.role("review-50x").click();
+  p.role("pixel-x").type("500"); p.role("pixel-y").type("400");
+  assert.equal(p.role("center").disabled, true); assert.match(p.role("point-note").textContent, /saved 20x XY calibration/);
+  assert.match(p.role("point-note").textContent, /Raw image dimensions differ/);
+  await p.role("center").click(); assert.equal(p.calls.length, 0);
+  assert.match(p.role("next").textContent, /same feature at each lens/);
+});
+
+test("one coordinate for each lens completes offsets and ordinary draft incompleteness is not an error", () => {
+  const initial=offsetState({observation:null});
+  initial.calibration.offset.draft_compatibility={compatible:false,mismatches:["calibration_incomplete"]};
+  const p=setup(initial);p.role("tab-offset").click();
+  assert.equal(p.role("draft-compatibility").hidden,true);
+  assert.equal(p.role("offset-trials"),undefined);
+  assert.equal(p.role("save").disabled,false);
+  const completed=structuredClone(initial),offset=completed.calibration.offset;
+  offset.positions={"5x":{position_rotations:{x:4,y:8}},"20x":{position_rotations:{x:4.1,y:8.2}},"50x":{position_rotations:{x:4.2,y:8.3}}};
+  offset.progress={"20x":{ready:true,offset_rotations:[.1,.2]},"50x":{ready:true,offset_rotations:[.2,.3]}};
+  offset.complete=true;
+  p.ui._test.apply(completed);
+  assert.match(p.role("next").textContent,/All 3 lens positions are recorded.*Save the profile/);
+  assert.match(p.role("offset-position-5x").textContent,/4.0000 \/ 8.0000/);
+  assert.match(p.role("offset-position-20x").textContent,/Offset from 5x.*0.1000 \/ 0.2000/);
+  assert.equal(p.role("offset-record").textContent,"Update 5x position");
+  assert.equal(p.role("save").disabled,false);
+});
+test("record position follows fresh actual-lens readiness and preserves Stop during blocking conditions", async () => {
+  const p=setup(offsetState({observation:null}));p.role("tab-offset").click();
+  for(const change of [
+    value=>{value.has_control=false;}, value=>{value.operation={status:"running",action:"offset/center"};},
+    value=>{value.stage_ready=false;}, value=>{value.objective="20x";},
+    value=>{value.calibration.offset.recording={ready:false,objective:"5x",message:"Wait for stationary stage readings."};}
+  ]){
+    const next=offsetState({observation:null});change(next);p.ui._test.apply(next);
+    assert.equal(p.role("offset-record").disabled,true);assert.equal(p.role("stop").disabled,false);
+    await p.role("offset-record").click();
+  }
+  assert.deepEqual(p.calls,[]);assert.match(p.role("offset-record-help").textContent,/stationary stage readings/);
+  p.ui._test.apply(offsetState({observation:null}));assert.equal(p.role("offset-record").disabled,false);
+});
+test("older offset measurements remain visible without inventing a measured position", () => {
+  const initial=offsetState();initial.calibration.offset.draft.schema_version=1;
+  initial.calibration.offset.progress={"20x":{offset_count:2,ready:true,offset_rotations:[.1,.2]},"50x":{offset_count:2,ready:true,offset_rotations:[.2,.3]}};
+  const p=setup(initial);p.role("tab-offset").click();
+  assert.equal(p.role("offset-legacy-help").hidden,false);
+  assert.match(p.role("offset-position-20x").textContent,/Not recorded.*—.*Offset from 5x.*0.1000/);
+  assert.doesNotMatch(p.role("offset-positions").textContent,/trial|RMS|2 \/ 2/);
+});
+
+const editableOffsets = () => {
+  const value=offsetState({has_control:false,observation:null,stage_ready:false});
+  value.calibration.offset.positions={"5x":{position_rotations:{x:4,y:8}},"20x":{position_rotations:{x:4.1,y:8.2}},"50x":{position_rotations:{x:4.2,y:8.3}}};
+  value.calibration.offset.progress={"20x":{ready:true,reference_objective:"5x",offset_rotations:[.1,.2]},"50x":{ready:true,reference_objective:"20x",offset_rotations:[.1,.1]}};
+  value.calibration.offset.complete=true;
+  return value;
+};
+
+test("each recorded lens position can edit its draft coordinates without live control or saving the profile",async()=>{
+  for(const lens of ["5x","20x","50x"]){
+    const initial=editableOffsets(),updated=structuredClone(initial);
+    updated.calibration.offset.positions[lens]={position_rotations:{x:4.125,y:8.25},source:"operator_edit"};
+    const p=setup(initial,()=>updated);p.role("tab-offset").click();
+    assert.match(p.role("offset-position-5x").textContent,/Offset from 5x.*0.0000 \/ 0.0000/);
+    assert.equal(p.role("offset-edit-"+lens).disabled,false);await p.role("offset-edit-"+lens).click();
+    assert.equal(p.role("offset-edit-"+lens+"-x").value,String(initial.calibration.offset.positions[lens].position_rotations.x));
+    p.role("offset-edit-"+lens+"-x").type("4.125");p.role("offset-edit-"+lens+"-y").type("8.25");
+    assert.deepEqual(p.calls,[]);await p.role("offset-apply-"+lens).click();
+    assert.deepEqual(p.calls.map(call=>call.slice(0,2)),[["offset/position-edit",{objective:lens,position_rotations:{x:4.125,y:8.25}}]]);
+    assert.equal(p.role("offset-editor-"+lens),undefined);assert.match(p.role("offset-position-"+lens).textContent,/Operator-edited.*4.1250 \/ 8.2500/);
+    assert.match(p.role("draft-state").textContent,/Unsaved changes/);assert.equal(p.role("save").disabled,false);
+  }
+});
+
+test("offset edit inputs survive polls language and tabs while Cancel restores saved values locally",async()=>{
+  const initial=editableOffsets(),p=setup(initial);p.role("tab-offset").click();p.role("offset-edit-20x").click();
+  p.role("offset-edit-20x-x").type("-");p.role("offset-edit-20x-y").type("8.");
+  p.ui._test.apply(structuredClone(initial));p.lang("zh");p.role("tab-xy").click();p.role("tab-offset").click();
+  assert.equal(p.role("offset-edit-20x-x").value,"-");assert.equal(p.role("offset-edit-20x-y").value,"8.");
+  await p.role("offset-cancel-20x").click();assert.equal(p.role("offset-editor-20x"),undefined);
+  p.role("offset-edit-20x").click();assert.equal(p.role("offset-edit-20x-x").value,"4.1");assert.equal(p.role("offset-edit-20x-y").value,"8.2");assert.deepEqual(p.calls,[]);
+});
+
+test("invalid offset coordinate edits report a clear local error and preserve the typed values",async()=>{
+  const p=setup(editableOffsets());p.role("tab-offset").click();p.role("offset-edit-5x").click();
+  for(const value of ["", "-", "NaN", "Infinity", "1e999"]){
+    p.role("offset-edit-5x-x").type(value);await p.role("offset-apply-5x").click();
+    assert.match(p.role("error-message").textContent,/finite X and Y coordinates/);assert.equal(p.role("offset-edit-5x-x").value,value);
+    await p.role("dismiss").click();assert.equal(p.role("error").hidden,true);
+  }
+  assert.deepEqual(p.calls,[]);
+});
+
+test("offset metadata editing respects busy state and does not infer missing or ambiguous historical positions",async()=>{
+  const p=setup(editableOffsets());p.role("tab-offset").click();p.role("offset-edit-20x").click();
+  for(const change of [{scan_busy:true},{operation:{status:"running",action:"capture"}}]){
+    p.ui._test.apply({...editableOffsets(),...change});
+    assert.equal(p.role("offset-edit-20x-x").disabled,true);assert.equal(p.role("offset-apply-20x").disabled,true);assert.equal(p.role("offset-edit-50x").disabled,true);assert.equal(p.role("stop").disabled,false);
+  }
+  const missing=editableOffsets();missing.calibration.offset.positions["50x"]=null;missing.calibration.offset.positions["5x"].position_rotations.x=null;
+  p.ui._test.apply(missing);assert.equal(p.role("offset-edit-50x").disabled,true);assert.equal(p.role("offset-edit-5x").disabled,true);
+  assert.match(p.role("offset-position-50x").textContent,/Not recorded.*Offset from 20x.*0.1000/);assert.deepEqual(p.calls,[]);
+});
+
+test("loading or creating an offset draft clears stale numeric edits even if a profile ID is reused",async()=>{
+  const initial=editableOffsets(),p=setup(initial);p.role("tab-offset").click();p.role("offset-edit-20x").click();p.role("offset-edit-20x-x").type("99.");
+  await p.role("edit-profile-offset1").click();assert.equal(p.role("offset-editor-20x"),undefined);
+  p.role("offset-edit-20x").click();assert.equal(p.role("offset-edit-20x-x").value,"4.1");p.role("offset-edit-20x-x").type("88.");
+  const next=editableOffsets();next.calibration.offset.draft.id="another-profile";p.ui._test.apply(next);assert.equal(p.role("offset-editor-20x"),undefined);
+  p.role("offset-edit-20x").click();p.role("offset-edit-20x-x").type("77.");await p.role("new").click();assert.equal(p.role("offset-editor-20x"),undefined);
+  assert.deepEqual(p.calls.map(call=>call[0]),["profile/load","profile/new"]);
+});
+
+test("failed offset edit retains input and reports the server error without another mutation",async()=>{
+  const p=setup(editableOffsets(),path=>{if(path==="offset/position-edit")throw Error("Invalid rotation value.");return editableOffsets();});p.role("tab-offset").click();p.role("offset-edit-50x").click();p.role("offset-edit-50x-x").type("99.123");
+  await p.role("offset-apply-50x").click();assert.equal(p.role("offset-edit-50x-x").value,"99.123");assert.match(p.role("error-message").textContent,/Invalid rotation value/);
+  assert.deepEqual(p.calls.map(call=>call[0]),["offset/position-edit"]);
+});
+
+test("20x and 50x edit signed offsets directly while 5x remains the fixed zero reference",async()=>{
+  for(const lens of ["20x","50x"]){
+    const initial=editableOffsets(),updated=structuredClone(initial);
+    const reference=lens==="20x"?"5x":"20x",base=initial.calibration.offset.positions[reference].position_rotations;
+    updated.calibration.offset.positions[lens]={position_rotations:{x:base.x-.025,y:base.y+.05},source:"operator_edit"};
+    updated.calibration.offset.progress[lens]={ready:true,reference_objective:reference,offset_rotations:[-.025,.05]};
+    const p=setup(initial,()=>updated);p.role("tab-offset").click();
+    assert.equal(p.role("offset-value-edit-5x"),undefined);assert.equal(p.role("offset-value-edit-"+lens).disabled,false);
+    p.role("offset-value-edit-"+lens).click();
+    assert.equal(p.role("offset-edit-"+lens+"-x").value,String(initial.calibration.offset.progress[lens].offset_rotations[0]));
+    assert.match(p.role("offset-editor-"+lens).textContent,/Offset X \(rot\).*Offset Y \(rot\)/);assert.ok(p.role("offset-editor-"+lens).textContent.includes("relative to "+reference));
+    p.role("offset-edit-"+lens+"-x").type("-0.025");p.role("offset-edit-"+lens+"-y").type("0.05");
+    assert.deepEqual(p.calls,[]);await p.role("offset-apply-"+lens).click();
+    assert.deepEqual(p.calls.map(call=>call.slice(0,2)),[["offset/value-edit",{objective:lens,reference_objective:reference,offset_rotations:[-.025,.05]}]]);
+    assert.equal(p.role("offset-editor-"+lens),undefined);assert.match(p.role("offset-position-"+lens).textContent,/Operator-edited.*-0.0250 \/ 0.0500/);
+    assert.ok(p.role("offset-position-"+lens).textContent.includes((base.x-.025).toFixed(4)+" / "+(base.y+.05).toFixed(4)));
+    assert.match(p.role("draft-state").textContent,/Unsaved changes/);assert.equal(p.role("save").disabled,false);
+  }
+});
+
+test("relative offset drafts retain partial input and mode across polls language and tabs and Cancel sends nothing",async()=>{
+  const initial=editableOffsets(),p=setup(initial);p.role("tab-offset").click();p.role("offset-value-edit-20x").click();
+  p.role("offset-edit-20x-x").type("-");p.role("offset-edit-20x-y").type("0.");
+  p.ui._test.apply(structuredClone(initial));p.lang("zh");p.role("tab-xy").click();p.role("tab-offset").click();
+  assert.equal(p.role("offset-edit-20x-x").value,"-");assert.equal(p.role("offset-edit-20x-y").value,"0.");
+  p.lang("en");assert.match(p.role("offset-editor-20x").textContent,/Offset X \(rot\)/);
+  await p.role("offset-apply-20x").click();assert.match(p.role("error-message").textContent,/finite X and Y offsets/);assert.deepEqual(p.calls,[]);
+  p.role("offset-cancel-20x").click();p.role("offset-edit-20x").click();
+  assert.equal(p.role("offset-edit-20x-x").value,"4.1");assert.doesNotMatch(p.role("offset-editor-20x").textContent,/Offset X/);assert.deepEqual(p.calls,[]);
+});
+
+test("relative offset editing needs both recorded positions and retains busy exclusion without requiring hardware control",async()=>{
+  const initial=editableOffsets(),p=setup(initial);p.role("tab-offset").click();
+  for(const lens of ["20x","50x"]){
+    const missing=editableOffsets();missing.calibration.offset.positions[lens]=null;p.ui._test.apply(missing);
+    assert.equal(p.role("offset-value-edit-50x").disabled,true);assert.match(p.role("offset-value-edit-50x").getAttribute("title"),/Record both/);
+  }
+  p.ui._test.apply(initial);p.role("offset-value-edit-50x").click();
+  for(const change of [{scan_busy:true},{operation:{status:"running",action:"capture"}}]){
+    p.ui._test.apply({...editableOffsets(),...change});assert.equal(p.role("offset-edit-50x-x").disabled,true);assert.equal(p.role("offset-apply-50x").disabled,true);assert.equal(p.role("stop").disabled,false);
+  }
+  const missingBase=editableOffsets();missingBase.calibration.offset.positions["20x"]=null;p.ui._test.apply(missingBase);assert.equal(p.role("offset-apply-50x").disabled,true);
+  p.ui._test.apply(initial);assert.equal(p.role("offset-apply-50x").disabled,false);assert.deepEqual(p.calls,[]);
+});
+
+test("50x offset editing follows its 20x reference even when 5x is absent and prefers normalized legacy progress",async()=>{
+  const initial=editableOffsets();initial.calibration.offset.draft.schema_version=4;
+  initial.calibration.offset.progress["50x"].fit={offset_rotations:[.2,.3]};
+  initial.calibration.offset.positions["5x"]=null;
+  const p=setup(initial);p.role("tab-offset").click();
+  assert.equal(p.role("offset-value-edit-20x").disabled,true);assert.equal(p.role("offset-value-edit-50x").disabled,false);
+  assert.match(p.role("offset-position-50x").textContent,/Offset from 20x.*0.1000 \/ 0.1000/);
+  p.role("offset-value-edit-50x").click();assert.equal(p.role("offset-edit-50x-x").value,"0.1");assert.equal(p.role("offset-edit-50x-y").value,"0.1");
+  assert.match(p.role("offset-editor-50x").textContent,/relative to 20x/);assert.deepEqual(p.calls,[]);
+});
+
+test("Lens Offsets layout keeps live actions and compact device controls above full-width profiles and lens cards",()=>{
+  const p=setup(editableOffsets());p.role("tab-offset").click();
+  const contains=(root,node)=>walk(root).includes(node);
+  assert.equal(contains(p.role("equipment"),p.role("live-panel")),true);
+  assert.equal(contains(p.role("live-panel"),p.role("center")),true);assert.equal(contains(p.role("live-panel"),p.role("offset-record")),true);
+  assert.equal(contains(p.role("microscope-controls"),p.role("jog-panel")),true);
+  assert.equal(contains(p.role("equipment"),p.role("profile-card")),false);
+  assert.equal(contains(p.role("equipment"),p.role("offset-positions")),false);
+  assert.equal(contains(p.role("offset-details"),p.role("profile-card")),true);assert.equal(contains(p.role("offset-details"),p.role("offset-positions")),true);
+  assert.equal(contains(p.role("offset-evidence"),p.role("raw-panel")),true);
+  for(const tab of ["xy","offset","acquisition","offset"]){
+    p.role("tab-"+tab).click();
+    assert.equal(walk(p.root).filter(node=>node.getAttribute("data-role")==="ss-jog-panel").length,1);
+    assert.equal(walk(p.root).filter(node=>node.getAttribute("data-role")==="ss-profile-card").length,1);
+    assert.equal(p.role("offset-details").hidden,tab!=="offset");
+    assert.equal(contains(p.role(tab==="offset"?"microscope-controls":"live-panel"),p.role("jog-panel")),true);
+  }
+  assert.deepEqual(p.calls,[]);
 });
 test("Stop stays enabled and late command response cannot replace stopped state",async()=>{
   let resolve;const deferred=new Promise(done=>{resolve=done;});
@@ -312,11 +553,31 @@ test("copied profiles do not share unsaved landmark edit buffers",async()=>{
 test("a frame from another calibration tab must be recaptured before recording",()=>{const p=setup();p.role("tab-offset").click();p.role("pixel-x").type("500");p.role("pixel-y").type("400");assert.equal(p.role("center").disabled,true);assert.match(p.role("point-note").textContent,/Capture a new frame/);p.ui._test.apply(state({observation:{...observation(),capture_kind:null}}));p.role("tab-xy").click();assert.equal(p.role("record").disabled,true);});
 
 function liveFixture(width=1000,height=800) {
-  const media={tagName:"VIDEO",videoWidth:width,videoHeight:height,readyState:4,getBoundingClientRect:()=>({left:0,top:0,width:500,height:500})};
-  const tile=el("figure");tile.querySelector=()=>media;let created=0,stops=0;
+  const media=el("video");Object.assign(media,{videoWidth:width,videoHeight:height,readyState:4,getBoundingClientRect:()=>({left:0,top:0,width:500,height:500})});
+  const stage=el("div",{class:"lcam-stage"},media),tile=el("figure",{},stage);tile.querySelector=selector=>selector===".lcam-stage"?stage:media;let created=0,stops=0;
   tile.labCameras={stop:()=>stops++};
   return {tile,media,environment:{LabCameras:{tile:(view,options)=>{assert.equal(view,"microscope");assert.equal(options.preferH264,true);created++;return tile;}}},created:()=>created,stops:()=>stops};
 }
+test("Lens Offsets shows fixed center guides and marks only image content without starting a move", async () => {
+  let accept;
+  const response = new Promise(resolve => { accept = resolve; }), live = liveFixture();
+  const initial = offsetState(), p = setup(initial, path => path === "capture" ? response : initial, {environment:live.environment});
+  await p.ui.show(); p.calls.length = 0; p.role("tab-offset").click();
+  assert.equal(p.role("live-center").hidden, false); assert.equal(p.role("image-center").hidden, false);
+  assert.equal(p.role("live-center").getAttribute("aria-hidden"), "true");
+  await p.ui._test.liveClick({clientX:250,clientY:20,target:{}}); assert.equal(p.calls.length, 0);
+  const capture = p.ui._test.liveClick({clientX:150,clientY:150,target:{}});
+  assert.equal(p.role("live-marker").hidden, false); assert.equal(p.role("live-marker").getAttribute("style"), "left:30%;top:30%");
+  accept(offsetState({observation:{...observation("marked"),capture_kind:"offset"}})); await capture;
+  assert.equal(p.role("landmark-marker").hidden, false); assert.equal(p.role("landmark-marker").getAttribute("style"), "left:30%;top:25%");
+  assert.equal(p.role("live-marker").hidden, true); assert.equal(p.role("center").disabled, false);
+  assert.deepEqual(p.calls.map(call => call[0]), ["capture"]);
+  p.role("tab-xy").click(); assert.equal(p.role("image-center").hidden, true); assert.equal(p.role("live-center").hidden, true);
+  p.role("tab-offset").click(); p.lang("zh");
+  assert.equal(walk(p.root).filter(node => node.getAttribute("data-role") === "ss-live-center").length, 1);
+  assert.equal(p.role("center").textContent, "居中特征"); assert.deepEqual(p.calls.map(call => call[0]), ["capture"]);
+  p.ui.hide();
+});
 test("live tile stays mounted across tabs, polls, language and fresh evidence capture",async()=>{
   const live=liveFixture();const p=setup(state(),path=>path==="capture"?state({observation:observation("fresh")}):state(),{environment:live.environment});
   await p.ui.show();p.role("tab-xy").click();const click=p.ui._test.liveClick({clientX:250,clientY:250,target:{}});await click;

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 import time
 from uuid import uuid4
 
@@ -153,8 +154,16 @@ class PreviewAcquisition:
             )
         check()
         microscope = self.microscope()
+        scan_id = (context or {}).get("scan_id")
+        if scan_id is not None and (
+            not isinstance(scan_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", scan_id)
+            or (context or {}).get("assumed_objective") not in ("5x", "20x", "50x")
+        ):
+            raise ValueError("The search capture context is invalid.")
         self.frame += 1
         ident = uuid4().hex
+        objective = context["assumed_objective"] if scan_id else self.objective
         scale = {"5x": 1, "20x": 4, "50x": 10}[self.objective]
         if self.origin is None:
             self.origin = dict(measured)
@@ -176,11 +185,12 @@ class PreviewAcquisition:
             (190, 190, 190),
             1,
         )
-        self.root.mkdir(parents=True, exist_ok=True)
+        folder = self.root / "scans" / scan_id / "captures" if scan_id else self.root
+        folder.mkdir(parents=True, exist_ok=True)
         ok, encoded = cv2.imencode(".png", pixels)
         if not ok:
             raise ValueError("The simulated image could not be encoded.")
-        (self.root / f"{ident}.png").write_bytes(encoded.tobytes())
+        (folder / f"{ident}.png").write_bytes(encoded.tobytes())
         after = self.stage()
         unchanged(stage, after)
         check()
@@ -215,7 +225,7 @@ class PreviewAcquisition:
             "width": 640,
             "height": 480,
             "image_space": "raw",
-            "objective": self.objective,
+            "objective": objective,
             "bindings": bindings,
             "camera_settings": copy.deepcopy(settings),
             "camera_settings_before": copy.deepcopy(settings),
@@ -230,7 +240,14 @@ class PreviewAcquisition:
             "demo": True,
         }
         finish_record(result, context, microscope, self.microscope())
-        (self.root / f"{ident}.json").write_text(json.dumps(result), encoding="utf-8")
+        if scan_id:
+            result.update(
+                scan_id=scan_id,
+                objective_basis="operator_prepared",
+                reported_objective=self.objective,
+                reported_objective_id=microscope.get("objective_id"),
+            )
+        (folder / f"{ident}.json").write_text(json.dumps(result), encoding="utf-8")
         return result
 
     def stop(self):

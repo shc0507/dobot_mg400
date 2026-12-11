@@ -194,7 +194,7 @@ def test_pause_during_first_positioning_settles_then_resumes_without_repeating_t
     assert run["status"] == "paused" and run["reason"] == "operator_pause", run["message"]
     assert run["grid"]["completed"] == 0 and run["can_resume"]
     assert len(adapter.moves) == 1
-    assert run["planned_step"]["arrival_status"] == "within_tolerance"
+    assert run["planned_step"]["arrival_status"] == "native_completed"
     target = adapter.moves[0]
     manager.resume("page", run["id"])
     resumed = wait(manager, manager.active)

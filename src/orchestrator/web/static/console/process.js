@@ -61,15 +61,13 @@
       "obj.offsetUnknown": "Turret offset unknown. Select another objective first.",
       "focus.title": "Focus", "focus.jog": "Jog pulses", "focus.down": "Jog focus −", "focus.up": "Jog focus +",
       "focus.local": "Autofocus",
-      "scope.operate": "Operate", "scope.calibration": "Calibration", "scope.tabs": "Microscope sections",
-      "scope.profileRequired": "Select a turret profile with a 5× starting point to use lens switching and focus.",
-      "scope.profileLegacy": "Load this profile in Calibration, then record its 5× starting point.",
-      "scope.rough5x": "Rough position 5×", "scope.sequence": "Focus 5× → 50×", "scope.sequenceHint": "Select any lens directly. The optional autofocus sequence runs 5× → 10× → 20× → 50×.",
-      "focus.travel": "Manual / rough travel limit", "focus.travelUnit": "quarter-step pulses", "focus.travelPresets": "Preset", "focus.travelCustom": "Custom",
+      "scope.operate": "Operation", "scope.calibration": "Calibration", "scope.tabs": "Microscope sections",
+      "scope.profileRequired": "Select a complete turret X calibration profile to use lens switching and focus.",
+      "scope.sequence": "Focus 5× → 50×", "scope.sequenceHint": "Select any lens directly. The optional autofocus sequence runs 5× → 10× → 20× → 50×.",
+      "focus.travel": "Manual travel limit", "focus.travelUnit": "quarter-step pulses", "focus.travelPresets": "Preset", "focus.travelCustom": "Custom",
       "focus.travelApply": "Apply", "focus.travelSaved": "Max focus travel saved.", "focus.travelInvalid": "Enter a whole number from 1 to 2147483647 pulses.",
-      "focus.travelHelp": "Total focus movement allowed for manual jogs and rough 5× positioning. Autofocus uses its own search budget. Neither setting is an absolute position limit.",
+      "focus.travelHelp": "Total focus movement allowed for manual jogs. Autofocus uses its own search budget. Neither setting is an absolute position limit.",
       "focus.travelCurrent": "Saved limit: {pulses} pulses", "focus.travelUnknown": "Saved limit unavailable",
-      "scope.visual": "5× rough reference · last Y {current} px · target {target} px", "scope.phase": "{phase}",
       "af.title": "Autofocus status", "af.idle": "Not started", "af.waiting": "Waiting", "af.running": "Running", "af.verified": "Verified", "af.failed": "Failed", "af.stopped": "Stopped",
       "af.score": "Scan score {score}", "af.noScore": "No scan score", "af.phase": "{lens} · {phase}", "af.travel": "Total movement budget · {used} used / {limit} allowed pulses",
       "af.range": "Search half-range", "af.rangeLens": "Lens", "af.rangeSaved": "{lens} search range saved.", "af.rangeInvalid": "Enter a whole number from 4 to 1000000 pulses.",
@@ -77,11 +75,18 @@
       "af.rangeCurrent": "Saved ranges · quarter-step pulses", "af.rangeUnknown": "Search range unavailable", "af.rangeDirty": "Unsaved value for {lens}",
       "af.scanRange": "Scan half-range ±{range} pulses · {span} total span",
       "power.objective": "Turret", "power.focus": "Focus", "power.sleeping": "Asleep", "power.enabled": "Enabled", "power.disabled": "Released", "power.unknown": "Unknown",
-      "focus.visualReady": "5× starting reference", "focus.visualIdle": "Camera Y is used only for rough 5× positioning.",
       "rec.title": "Recording", "rec.off": "off", "rec.snapshot": "Save snapshot", "rec.start": "Start recording", "rec.stop": "Stop recording",
       "rec.arm": "Record next furnace sequence", "rec.disarm": "Cancel sequence recording",
       "rec.stabOn": "Turn stabilization on", "rec.stabOff": "Turn stabilization off",
       "rec.stabilization": "Image stabilization", "rec.stabEnabled": "On", "rec.stabDisabled": "Off", "rec.stabUnknown": "Unavailable",
+      "camera.title": "Camera settings", "camera.auto": "Auto exposure", "camera.exposure": "Exposure (ms)", "camera.gain": "Gain (%)",
+      "camera.apply": "Apply", "camera.white": "Auto white balance", "camera.refresh": "Refresh", "camera.read": "Open or refresh to read the camera settings.",
+      "camera.help": "Apply changes the exposure settings. Auto white balance sends one request.", "camera.dirty": "Unapplied changes", "camera.loading": "Reading camera settings…",
+      "camera.range": "Range: {min}–{max}", "camera.unsupported": "Unavailable on this camera", "camera.manual": "Turn Auto exposure off to edit exposure and gain.",
+      "camera.readback": "Last read · Auto exposure: {auto} · Exposure: {exposure} ms · Gain: {gain} %", "camera.on": "On", "camera.off": "Off",
+      "camera.invalid": "Enter a value within the camera range. Exposure must use whole microseconds; gain must be an integer.", "camera.control": "Take microscope control to change camera settings.",
+      "camera.stale": "Camera session changed. Refresh before applying settings.", "camera.pending": "Request accepted. Waiting for the camera service.",
+      "camera.applied": "Camera settings applied.", "camera.whiteRequested": "White balance requested.", "camera.unknown": "Command completion is unknown. Refresh the readback before another request.",
       "rec.state": "Recording: {status} · {frames} frames", "rec.armed": "Armed for the next furnace sequence.",
       "rec.path": "Snapshot path", "rec.pathInvalid": "Use a relative snapshot path without empty, . or .. parts.",
       "rec.name": "Run name", "rec.mode": "Mode", "rec.timeLapse": "Time lapse", "rec.live": "Live",
@@ -91,7 +96,7 @@
       "act.apply_setpoint": "Apply and run", "act.connect": "Connect furnace", "act.connect_flow": "Connect gas flow",
       "act.set_gas_flow": "Send flow", "act.set_sequence": "Save sequence", "act.start_sequence": "Start sequence",
       "act.autofocus": "Autofocus", "act.focus_move": "Focus jog", "act.objective_nudge": "Turret nudge",
-      "act.record_with_sequence": "Record next furnace sequence", "act.select_objective": "Objective", "act.rough_focus_5x": "Rough position 5×", "act.autofocus_sequence": "Focus 5× → 50×",
+      "act.record_with_sequence": "Record next furnace sequence", "act.select_objective": "Objective", "act.autofocus_sequence": "Focus 5× → 50×",
       "act.set_stabilization": "Stabilization", "act.snapshot": "Save snapshot", "act.start_recording": "Start recording",
       "act.stop_recording": "Stop recording", "refused": "Refused: {error}", "unknown": "The outcome is unknown. Check the device before you send it again.",
       "stop.result": "{device} stop: {outcome}",
@@ -145,14 +150,12 @@
       "focus.title": "对焦", "focus.jog": "点动脉冲", "focus.down": "对焦点动 −", "focus.up": "对焦点动 +",
       "focus.local": "自动对焦",
       "scope.operate": "操作", "scope.calibration": "校准", "scope.tabs": "显微镜分区",
-      "scope.profileRequired": "选择包含 5× 起点的转盘配置后，才能切换物镜和对焦。",
-      "scope.profileLegacy": "在校准页加载此配置，再记录 5× 起点。",
-      "scope.rough5x": "5× 粗定位", "scope.sequence": "对焦 5× → 50×", "scope.sequenceHint": "可以直接选择任意物镜。也可以按 5× → 10× → 20× → 50× 运行自动对焦序列。",
-      "focus.travel": "手动 / 粗定位行程上限", "focus.travelUnit": "四分之一步脉冲", "focus.travelPresets": "预设", "focus.travelCustom": "自定义",
+      "scope.profileRequired": "选择完整的转盘 X 校准配置后，才能切换物镜和对焦。",
+      "scope.sequence": "对焦 5× → 50×", "scope.sequenceHint": "可以直接选择任意物镜。也可以按 5× → 10× → 20× → 50× 运行自动对焦序列。",
+      "focus.travel": "手动行程上限", "focus.travelUnit": "四分之一步脉冲", "focus.travelPresets": "预设", "focus.travelCustom": "自定义",
       "focus.travelApply": "应用", "focus.travelSaved": "已保存最大对焦行程。", "focus.travelInvalid": "请输入 1 到 2147483647 之间的整数脉冲。",
-      "focus.travelHelp": "手动点动和 5× 粗定位允许的对焦总移动量。自动对焦使用独立搜索预算。两种设置都不是绝对位置上限。",
+      "focus.travelHelp": "手动点动允许的对焦总移动量。自动对焦使用独立搜索预算。两种设置都不是绝对位置上限。",
       "focus.travelCurrent": "已存上限：{pulses} 脉冲", "focus.travelUnknown": "已存上限不可用",
-      "scope.visual": "5× 粗定位参考 · 最后 Y {current} px · 目标 {target} px", "scope.phase": "{phase}",
       "af.title": "自动对焦状态", "af.idle": "尚未开始", "af.waiting": "等待", "af.running": "运行中", "af.verified": "已验证", "af.failed": "失败", "af.stopped": "已停止",
       "af.score": "扫描评分 {score}", "af.noScore": "暂无扫描评分", "af.phase": "{lens} · {phase}", "af.travel": "累计移动预算 · 已用 {used} / 允许 {limit} 脉冲",
       "af.range": "搜索半范围", "af.rangeLens": "物镜", "af.rangeSaved": "已保存 {lens} 搜索范围。", "af.rangeInvalid": "请输入 4 到 1000000 之间的整数脉冲。",
@@ -160,11 +163,18 @@
       "af.rangeCurrent": "已存范围 · 四分之一步脉冲", "af.rangeUnknown": "搜索范围不可用", "af.rangeDirty": "{lens} 有未保存的值",
       "af.scanRange": "扫描半范围 ±{range} 脉冲 · 总跨度 {span}",
       "power.objective": "转盘", "power.focus": "对焦", "power.sleeping": "休眠", "power.enabled": "已启用", "power.disabled": "已释放", "power.unknown": "未知",
-      "focus.visualReady": "5× 起点参考", "focus.visualIdle": "相机 Y 仅用于 5× 粗定位。",
       "rec.title": "录制", "rec.off": "关", "rec.snapshot": "保存快照", "rec.start": "开始录制", "rec.stop": "停止录制",
       "rec.arm": "录制下一次炉子程序", "rec.disarm": "取消程序录制",
       "rec.stabOn": "开启防抖", "rec.stabOff": "关闭防抖",
       "rec.stabilization": "图像防抖", "rec.stabEnabled": "开", "rec.stabDisabled": "关", "rec.stabUnknown": "不可用",
+      "camera.title": "相机设置", "camera.auto": "自动曝光", "camera.exposure": "曝光时间（毫秒）", "camera.gain": "增益（%）",
+      "camera.apply": "应用", "camera.white": "自动白平衡", "camera.refresh": "刷新", "camera.read": "展开或刷新以读取相机设置。",
+      "camera.help": "点击应用以设置曝光。自动白平衡只发送一次请求。", "camera.dirty": "有未应用的修改", "camera.loading": "正在读取相机设置…",
+      "camera.range": "范围：{min}–{max}", "camera.unsupported": "此相机不支持", "camera.manual": "关闭自动曝光后可编辑曝光时间和增益。",
+      "camera.readback": "上次读取 · 自动曝光：{auto} · 曝光：{exposure} 毫秒 · 增益：{gain} %", "camera.on": "开", "camera.off": "关",
+      "camera.invalid": "请输入相机范围内的值。曝光时间须对应整数微秒，增益须为整数。", "camera.control": "修改相机设置前请取得显微镜控制权。",
+      "camera.stale": "相机会话已改变。应用设置前请刷新。", "camera.pending": "请求已接受，等待相机服务完成。",
+      "camera.applied": "相机设置已应用。", "camera.whiteRequested": "已请求白平衡。", "camera.unknown": "无法确认指令是否完成。再次请求前请刷新读数。",
       "rec.state": "录制：{status} · {frames} 帧", "rec.armed": "已准备录制下一次炉子程序。",
       "rec.path": "快照路径", "rec.pathInvalid": "快照路径必须是相对路径，不能有空段、. 或 ..。",
       "rec.name": "运行名称", "rec.mode": "模式", "rec.timeLapse": "延时", "rec.live": "实时",
@@ -174,7 +184,7 @@
       "act.apply_setpoint": "应用并运行", "act.connect": "连接炉子", "act.connect_flow": "连接气体流量计",
       "act.set_gas_flow": "发送流量", "act.set_sequence": "保存程序", "act.start_sequence": "启动程序",
       "act.autofocus": "自动对焦", "act.focus_move": "对焦点动", "act.objective_nudge": "转盘微调",
-      "act.record_with_sequence": "录制下一次炉子程序", "act.select_objective": "物镜", "act.rough_focus_5x": "5× 粗定位", "act.autofocus_sequence": "对焦 5× → 50×",
+      "act.record_with_sequence": "录制下一次炉子程序", "act.select_objective": "物镜", "act.autofocus_sequence": "对焦 5× → 50×",
       "act.set_stabilization": "防抖", "act.snapshot": "保存快照", "act.start_recording": "开始录制",
       "act.stop_recording": "停止录制", "refused": "已拒绝：{error}", "unknown": "结果未知。再次发送前先检查设备。",
       "stop.result": "{device}停止：{outcome}",
@@ -196,6 +206,26 @@
   function degrees(value) { return finite(value) === null ? "—" : fmt(value) + " °C"; }
 
   function finite(value) { return typeof value === "number" && Number.isFinite(value) ? value : null; }
+
+  function cameraRange(settings, key) {
+    const range = settings?.ranges?.[key];
+    return range && Number.isSafeInteger(range.min) && Number.isSafeInteger(range.max) && range.min >= 0 && range.max >= range.min ? range : null;
+  }
+
+  function cameraParameters(snapshot, draft, dirty) {
+    const settings = snapshot?.settings, supported = settings?.supported || {}, params = {};
+    if (dirty.has("auto_exposure") && supported.auto_exposure && typeof draft.auto_exposure === "boolean") params.auto_exposure = draft.auto_exposure;
+    if (draft.auto_exposure === false) {
+      for (const [field, key, factor] of [["exposure_ms", "exposure_us", 1000], ["gain", "gain", 1]]) {
+        if (!dirty.has(field)) continue;
+        const range = cameraRange(settings, key), raw = Number(draft[field]) * factor, value = Math.round(raw);
+        if (!supported[key] || !range || !String(draft[field]).trim() || !Number.isSafeInteger(value) || Math.abs(raw - value) > 1e-7 || value < range.min || value > range.max) return null;
+        params[key] = value;
+        if (supported.auto_exposure) params.auto_exposure = false;
+      }
+    }
+    return Object.keys(params).length ? params : null;
+  }
 
   function fmt(value, digits = 1) {
     const number = finite(value);
@@ -362,6 +392,8 @@
     endGas: { 0: "0", 1: "0", 2: "0" }, endUntil: "", target: "200", ramp: "10", jog: "100", flows: { 0: "0", 1: "0", 2: "0" },
     confirm: null, busy: new Set(), tiles: {}, nodes: {}, open: {}, scopeView: "microscope", scopeTab: "operate", turretCalibration: null,
     focusTravel: "20000", focusTravelDirty: false, focusTravelSaved: null, focusTravelRead: false,
+    cameraSettings: null, cameraDraft: { auto_exposure: null, exposure_ms: "", gain: "" }, cameraDirty: new Set(), cameraReadAttempted: false,
+    cameraReading: false, cameraReadEpoch: 0, cameraDraftEpoch: 0, cameraPending: null, cameraError: "", cameraMessage: "", cameraUnknown: false,
     afLens: 0, afDrafts: {}, afDirty: new Set(), afSettings: null, afSettingsRead: false, afSettingsEpoch: 0, afSettingsPending: false, afPollSequence: 0, afAcceptedSequence: 0,
     messages: {}, snapPath: "", rec: { name: "", mode: "time_lapse", interval: "30", fps: "1" } };
 
@@ -425,6 +457,7 @@
         }
       }
       syncAutofocusDrafts();
+      await trackCameraCommand();
     } finally { view.polling = false; }
     // Read each description once; retry a missing one at most every DESCRIBE_RETRY_MS.
     const at = Date.now();
@@ -545,6 +578,37 @@
     }
     view.tiles[name] = tile;
     return tile;
+  }
+
+  function buildCameraSettings() {
+    const { el, t } = view.api, n = view.nodes;
+    const edit = (key, value) => { view.cameraDraft[key] = value; view.cameraDirty.add(key); view.cameraDraftEpoch++; update(); };
+    n.cameraAuto = el("input", { type: "checkbox", "data-role": "camera-auto", onchange: event => edit("auto_exposure", event.target.checked) });
+    n.cameraExposure = input({ type: "number", class: "pr-input", step: "0.001", "data-role": "camera-exposure" }, view.cameraDraft.exposure_ms, value => edit("exposure_ms", value));
+    n.cameraGain = input({ type: "number", class: "pr-input", step: "1", "data-role": "camera-gain" }, view.cameraDraft.gain, value => edit("gain", value));
+    n.cameraExposureRange = el("span", { class: "lc-muted", "data-role": "camera-exposure-range" });
+    n.cameraGainRange = el("span", { class: "lc-muted", "data-role": "camera-gain-range" });
+    n.cameraReadback = el("p", { class: "lc-muted pr-mono", "data-role": "camera-readback" });
+    n.cameraHint = el("p", { class: "lc-muted", "data-role": "camera-hint" });
+    n.cameraDirty = el("span", { class: "pr-summary-state", "data-role": "camera-dirty" });
+    n.cameraResult = el("p", { class: "lc-muted", role: "status", "data-role": "camera-result" });
+    n.cameraApply = button(t("camera.apply"), () => sendCameraSettings(), { class: "lc-button pr-primary", "data-role": "camera-apply" });
+    n.cameraWhite = button(t("camera.white"), () => sendCameraSettings(true), { "data-role": "camera-white" });
+    n.cameraRefresh = button(t("camera.refresh"), () => refreshCameraSettings(), { "data-role": "camera-refresh" });
+    const node = disclosure("camera-settings", t("camera.title"), n.cameraDirty,
+      el("p", { class: "lc-muted", text: t("camera.help") }),
+      el("label", { class: "pr-camera-auto" }, n.cameraAuto, el("span", { text: t("camera.auto") })),
+      el("div", { class: "pr-camera-fields" },
+        el("label", { class: "pr-field" }, el("span", { text: t("camera.exposure") }), n.cameraExposure, n.cameraExposureRange),
+        el("label", { class: "pr-field" }, el("span", { text: t("camera.gain") }), n.cameraGain, n.cameraGainRange)),
+      n.cameraHint,
+      el("div", { class: "pr-row" }, n.cameraApply, n.cameraWhite, n.cameraRefresh),
+      n.cameraReadback, n.cameraResult, messageNode("camera-error", "pr-note"));
+    node.addEventListener("toggle", () => {
+      view.open["camera-settings"] = node.open === true;
+      if (node.open) refreshCameraSettings();
+    });
+    return node;
   }
 
   /** A closed group for rarely used controls. It keeps its open state across rebuilds. */
@@ -752,8 +816,6 @@
 
     n.profileNote = el("p", { class: "pr-profile-note", "data-role": "profile-note", role: "status" });
     n.power = el("div", { class: "pr-power", "data-role": "motor-power" });
-    n.visual = el("p", { class: "pr-visual", "data-role": "visual-focus", role: "status" });
-    n.rough5x = button(t("scope.rough5x"), () => send("microscope", "rough_focus_5x", {}), { "data-role": "rough-focus-5x" });
     n.afSequence = button(t("scope.sequence"), () => send("microscope", "autofocus_sequence", {}), { "data-role": "autofocus-sequence" });
     n.afPhase = el("strong", { "data-role": "af-phase" });
     n.afScore = el("span", { class: "pr-mono", "data-role": "af-score" });
@@ -777,7 +839,7 @@
       n.scopeNote, n.power,
       el("div", { class: "pr-tabs", role: "tablist", "aria-label": t("scope.tabs") }, ...n.tabButtons),
       n.operatePanel = el("div", { class: "pr-operate", id: "pr-panel-operate", role: "tabpanel", "aria-labelledby": "pr-tab-operate", "data-role": "scope-operate" },
-      preview, el("div", { class: "pr-row pr-camera-controls" }, n.stab), n.profileNote, n.visual, afStatus,
+      preview, el("div", { class: "pr-row pr-camera-controls" }, n.stab), buildCameraSettings(), n.profileNote, afStatus,
       el("div", { class: "pr-band" },
         el("span", { class: "pr-band-label", id: "pr-obj-title", text: t("obj.title") }),
         el("div", { class: "tr-objective-controls" },
@@ -789,7 +851,7 @@
             el("div", { class: "pr-stepper" }, n.motion[0], jog, n.motion[1]),
             n.motion[2],
             el("span", { class: "pr-push" })),
-          el("div", { class: "pr-row pr-focus-actions" }, n.rough5x, n.afSequence),
+          el("div", { class: "pr-row pr-focus-actions" }, n.afSequence),
           el("p", { class: "pr-profile-note pr-af-hint", text: t("scope.sequenceHint") }),
           el("div", { class: "pr-focus-budget" },
             el("div", { class: "pr-row pr-end" }, el("label", { class: "pr-field" }, t("af.rangeLens"), n.afLens),
@@ -962,7 +1024,7 @@
     // Microscope.
     const mHolder = holder(view.api, "microscope");
     const mMine = mHolder === "mine";
-    // A profile supplies turret X and the rough 5x starting point; autofocus verifies focus.
+    // A profile supplies turret X; autofocus starts at the operator-prepared height.
     setText(n.scopeSub, mHolder === "other" ? t("control.other") : "");
     const scopeFault = scope?.locked ? scope?.fault?.message || "locked" : null;
     const failed = !scopeFault && scope?.last_command?.result === "failed" ? scope.last_command : null;
@@ -973,11 +1035,11 @@
     setDisabled("take-microscope", mMine || mHolder === "other" || busy("take-microscope"));
     setDisabled("release-microscope", !mMine || busy("release-microscope"));
     const idle = mMine && scope?.connected === true && !scope?.busy && !scope?.locked;
-    view.turretCalibration?.setMicroscopeBusy(scope?.busy || ["select_objective", "nudge", "focus_move", "autofocus", "rough_focus_5x", "autofocus_sequence"].some(key => view.busy.has(key)));
+    view.turretCalibration?.setMicroscopeBusy(scope?.busy || ["select_objective", "nudge", "focus_move", "autofocus", "autofocus_sequence"].some(key => view.busy.has(key)));
     const profileReady = scope?.turret_profile?.ready === true;
     const canMove = idle && profileReady;
     n.profileNote.hidden = profileReady;
-    setText(n.profileNote, t(scope?.turret_profile?.needs_height_calibration ? "scope.profileLegacy" : "scope.profileRequired"));
+    setText(n.profileNote, t("scope.profileRequired"));
     const power = scope?.motor_power || {};
     n.power.replaceChildren(...["objective", "focus"].map(axis => {
       const value = power[axis];
@@ -985,14 +1047,9 @@
       return view.api.el("span", { class: "pr-power-chip pr-power-" + status, text: t("power." + axis) + " · " + t("power." + status) });
     }));
     const visual = scope?.visual_focus;
-    const details = visual?.objective_id === 0 && finite(visual.y_px) !== null
-      ? t("scope.visual", { current: fmt(visual.y_px, 1), target: fmt(visual.target_y_px, 1) }) : t("focus.visualIdle");
-    const focusPhase = typeof visual?.phase === "string" ? visual.phase.replaceAll("_", " ") : "";
-    setText(n.visual, profileReady ? [focusPhase, details].filter(Boolean).join(" · ") : "");
-    n.visual.hidden = !profileReady;
     // Manual calibration can change the seated lens without updating cached objective_id.
-    // The service identifies 5x from a fresh image before these commands move.
-    n.rough5x.disabled = n.afSequence.disabled = !canMove;
+    // The service identifies 5x from a fresh image before the sequence moves.
+    n.afSequence.disabled = !canMove;
     const af = scope?.autofocus_run || {};
     const afLens = Number.isInteger(af.objective_id) ? ["5×", "10×", "20×", "50×"][af.objective_id] : "—";
     const afPhase = typeof af.phase === "string" ? af.phase.replaceAll("_", " ") : t("af.idle");
@@ -1062,6 +1119,7 @@
     n.stab.setAttribute("aria-busy", String(busy("stab")));
     n.stab.setAttribute("title", t(!stabilizationKnown ? "rec.stabUnknown" : scope.stabilization ? "rec.stabOff" : "rec.stabOn"));
     n.stab.disabled = !idle || !stabilizationKnown || busy("stab");
+    updateCameraSettings(idle);
     setText(n.recState, armed ? t("rec.armed") : recording.status && recording.status !== "idle"
       ? t("rec.state", { status: recording.status, frames: String(recording.frame_count ?? 0) }) : "");
     setText(n.recSummary, armed ? t("rec.armed") : active ? t("rec.state", { status: recording.status, frames: String(recording.frame_count ?? 0) }) : t("rec.off"));
@@ -1088,6 +1146,101 @@
   }
 
   // Actions ----------------------------------------------------------------
+
+  function cameraStale() {
+    const snapshot = view.cameraSettings, scope = view.status?.microscope;
+    return Boolean(snapshot && scope && (snapshot.instance !== scope.instance || snapshot.camera_session !== scope.camera_session));
+  }
+
+  function updateCameraSettings(idle) {
+    const { t } = view.api, n = view.nodes, settings = view.cameraSettings?.settings, supported = settings?.supported || {}, stale = cameraStale();
+    const blocked = !idle || stale || view.cameraReading || Boolean(view.cameraPending) || view.cameraUnknown || view.busy.has("camera-command");
+    n.cameraAuto.checked = view.cameraDraft.auto_exposure === true;
+    n.cameraAuto.disabled = blocked || !supported.auto_exposure;
+    const manual = view.cameraDraft.auto_exposure === false;
+    for (const [node, hint, key, factor] of [[n.cameraExposure, n.cameraExposureRange, "exposure_us", 1000], [n.cameraGain, n.cameraGainRange, "gain", 1]]) {
+      const range = cameraRange(settings, key), usable = Boolean(supported[key] && range);
+      node.disabled = blocked || !manual || !usable;
+      if (range) { node.min = String(range.min / factor); node.max = String(range.max / factor); }
+      setText(hint, usable ? t("camera.range", { min: range.min / factor, max: range.max / factor }) : t("camera.unsupported"));
+    }
+    n.cameraApply.disabled = blocked || !cameraParameters(view.cameraSettings, view.cameraDraft, view.cameraDirty);
+    n.cameraWhite.disabled = blocked || !supported.white_balance;
+    n.cameraRefresh.disabled = view.cameraReading || Boolean(view.cameraPending) || view.busy.has("camera-command");
+    setText(n.cameraDirty, view.cameraDirty.size ? t("camera.dirty") : "");
+    setText(n.cameraHint, stale ? t("camera.stale") : !view.cameraSettings ? t("camera.read") : !view.api.owns("microscope") ? t("camera.control") : !manual ? t("camera.manual") : view.cameraDirty.size && !cameraParameters(view.cameraSettings, view.cameraDraft, view.cameraDirty) ? t("camera.invalid") : "");
+    n.cameraHint.hidden = !n.cameraHint.textContent;
+    const values = settings?.values;
+    setText(n.cameraReadback, values ? t("camera.readback", {
+      auto: typeof values.auto_exposure === "boolean" ? t(values.auto_exposure ? "camera.on" : "camera.off") : "—",
+      exposure: finite(values.exposure_us) === null ? "—" : values.exposure_us / 1000,
+      gain: finite(values.gain) === null ? "—" : values.gain,
+    }) : "");
+    setText(n.cameraResult, view.cameraReading ? t("camera.loading") : view.cameraPending ? t("camera.pending") : view.cameraMessage);
+    const reported = Object.entries(settings?.errors || {}).map(([key, value]) => `${key}: ${value}`).join(" · ");
+    const error = view.cameraError || reported;
+    updateMessage("camera-error", error || null, error);
+  }
+
+  async function refreshCameraSettings() {
+    if (view.cameraReading || view.cameraPending) return;
+    view.cameraReading = view.cameraReadAttempted = true; view.cameraError = "";
+    delete view.messages["camera-error"]?.dismissed;
+    const epoch = ++view.cameraReadEpoch;
+    update();
+    try {
+      const snapshot = await view.api.request("microscope/camera-settings");
+      if (epoch !== view.cameraReadEpoch) return;
+      if (!snapshot?.instance || !snapshot?.camera_session || !snapshot.settings?.values || !snapshot.settings?.supported) throw new Error(view.api.t("camera.unsupported"));
+      view.cameraSettings = snapshot; view.cameraUnknown = false;
+      const values = snapshot.settings.values;
+      for (const [field, value] of [["auto_exposure", values.auto_exposure], ["exposure_ms", finite(values.exposure_us) === null ? "" : String(values.exposure_us / 1000)], ["gain", finite(values.gain) === null ? "" : String(values.gain)]]) {
+        if (!view.cameraDirty.has(field)) view.cameraDraft[field] = value;
+      }
+      if (view.nodes.cameraExposure) view.nodes.cameraExposure.value = view.cameraDraft.exposure_ms;
+      if (view.nodes.cameraGain) view.nodes.cameraGain.value = view.cameraDraft.gain;
+    } catch (error) {
+      view.cameraSettings = null; view.cameraError = error?.message || String(error);
+    } finally { if (epoch === view.cameraReadEpoch) { view.cameraReading = false; update(); } }
+  }
+
+  async function sendCameraSettings(white = false) {
+    const node = view.nodes[white ? "cameraWhite" : "cameraApply"];
+    if (!node || node.disabled) return;
+    const params = white ? {} : cameraParameters(view.cameraSettings, view.cameraDraft, view.cameraDirty);
+    if (!params) { view.cameraError = view.api.t("camera.invalid"); update(); return; }
+    const action = white ? "auto_white_balance" : "set_camera_settings", draftEpoch = view.cameraDraftEpoch;
+    view.cameraError = view.cameraMessage = ""; delete view.messages["camera-error"]?.dismissed;
+    return act("camera-command", async () => {
+      try {
+        const result = await view.api.relay("microscope", action, params);
+        if (result?.outcome === "accepted" && result.command_id && result.instance) {
+          view.cameraPending = { id: result.command_id, instance: result.instance, client: result.client, action, draftEpoch, started: Date.now() };
+        } else {
+          view.cameraUnknown = result?.outcome !== "refused";
+          view.cameraError = result?.error || view.api.t(view.cameraUnknown ? "camera.unknown" : "camera.invalid");
+        }
+      } catch (error) { view.cameraUnknown = true; view.cameraError = error?.message || view.api.t("camera.unknown"); }
+    });
+  }
+
+  async function trackCameraCommand() {
+    const pending = view.cameraPending, scope = view.status?.microscope;
+    if (!pending) return;
+    const command = scope?.last_command;
+    if (scope?.instance && scope.instance !== pending.instance || Date.now() - pending.started > 30000) {
+      view.cameraPending = null; view.cameraUnknown = true; view.cameraError = view.api.t("camera.unknown"); return;
+    }
+    if (scope?.instance !== pending.instance || command?.id !== pending.id || command.action !== pending.action || pending.client && command.client !== pending.client || !["ok", "failed", "rejected", "stopped"].includes(command.result)) return;
+    view.cameraPending = null;
+    if (command.result === "ok") {
+      view.cameraMessage = view.api.t(pending.action === "auto_white_balance" ? "camera.whiteRequested" : "camera.applied");
+      if (pending.action === "set_camera_settings" && view.cameraDraftEpoch === pending.draftEpoch) view.cameraDirty.clear();
+    } else view.cameraError = command.message || view.api.t("camera.unknown");
+    const error = view.cameraError;
+    await refreshCameraSettings();
+    if (error) view.cameraError = error;
+  }
 
   async function act(key, work) {
     if (view.busy.has(key)) return undefined;

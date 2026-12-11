@@ -38,7 +38,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-power-enabled { background: var(--lc-action-soft); color: var(--lc-action); }
 #ws-process .pr-power-sleeping { opacity: .75; }
 #ws-process .pr-profile-note { padding: 10px 12px; border-radius: 10px; background: var(--lc-warn-soft); color: var(--lc-warn); font-size: 13px; line-height: 1.5; margin: 0; }
-#ws-process .pr-visual { color: var(--lc-text-2); font-size: 13px; font-variant-numeric: tabular-nums; margin: 0; }
 #ws-process .pr-focus-actions { padding-top: 8px; }
 #ws-process .pr-scope [hidden] { display: none !important; }
 #ws-process .pr-furnace { flex: 649 1 420px; }
@@ -48,6 +47,12 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-end { align-items: flex-end; }
 #ws-process .pr-push { flex: 1 1 0; }
 #ws-process .pr-camera-controls { margin-top: -4px; }
+#ws-process .pr-camera-fields { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 12px; max-width: 560px; }
+#ws-process .pr-camera-fields .pr-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#ws-process .pr-camera-fields .pr-input { width: 100%; box-sizing: border-box; }
+#ws-process .pr-camera-auto { display: inline-flex; align-items: center; gap: 8px; }
+#ws-process .pr-camera-auto input { width: 18px; height: 18px; accent-color: var(--pr-action); }
+#ws-process [data-role="camera-readback"] { overflow-wrap: anywhere; }
 #ws-process .pr-stabilization { display: inline-flex; align-items: center; gap: 10px; }
 #ws-process .pr-stab-state { min-width: 2ch; color: var(--pr-text-2); font-weight: 400; }
 #ws-process .pr-stab-track { position: relative; width: 36px; height: 22px; flex: 0 0 36px; border-radius: 12px; background: var(--pr-count); transition: background-color 120ms ease-out; }

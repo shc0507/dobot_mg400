@@ -249,13 +249,13 @@ def test_service_construction_is_inert(monkeypatch):
     assert service._motor is service._camera is service._side is None
 
 
-def test_discovery_advertises_visual_height_without_public_zero():
+def test_discovery_advertises_current_height_focus_without_rough_or_public_zero():
     from microscope.service import MicroscopeService
 
     service = MicroscopeService(demo=True)
     commands = service.describe()["commands"]
     assert "set_focus_zero" not in commands and "home_focus" not in commands
-    assert commands["rough_focus_5x"]["any_client"] is False
+    assert "rough_focus_5x" not in commands
     assert commands["autofocus_sequence"]["any_client"] is False
     response = (
         create_app(service)
@@ -344,9 +344,9 @@ def wait_command(rig, command_id, *, timeout=8):
 
 def install_visual_profile(rig):
     """Install a complete image profile without motor commands for service tests."""
-    from microscope.turret_calibration import capture, new_focus_profile
+    from microscope.turret_calibration import capture, new_alignment_profile
 
-    profile = new_focus_profile("Service test heights", "demo")
+    profile = new_alignment_profile("Service test X alignment", "demo")
     original = (rig.port.sim.objective.position, rig.port.sim.focus.position, rig.port.focus_origin)
     rig.service._side.open()
     try:
@@ -356,8 +356,6 @@ def install_visual_profile(rig):
             image = rig.service._side.get_frame_packet()[2]
             record = capture(image, objective)
             profile["captures"][str(objective)] = record
-            if objective == 0:
-                profile["initial_5x_capture"] = record
     finally:
         rig.service._side.close()
         (rig.port.sim.objective.position, rig.port.sim.focus.position, rig.port.focus_origin) = (
@@ -452,7 +450,9 @@ def test_visual_recovery_uses_operation_relative_bounds_for_lease_holder(demo_ri
     acquire_automation(rig)
     commands = rig.port.commands
     before = list(commands)
-    other = service_post(rig, "command", {"action": "rough_focus_5x"}, actor="orchestrator-step")
+    other = service_post(
+        rig, "command", {"action": "focus_move", "steps": 1}, actor="orchestrator-step"
+    )
     assert other.status_code == 409
     assert commands == before
     state = dispatch(rig, "focus_move", steps=60)
@@ -468,9 +468,6 @@ def test_visual_recovery_uses_operation_relative_bounds_for_lease_holder(demo_ri
     )
     assert state["focus_reference"] == "relative_command"
     assert not state["focus_zero_known"] and not rig.port.sim.focus.enabled
-    state = dispatch(rig, "rough_focus_5x")
-    assert state["last_command"]["result"] == "ok"
-    assert abs(state["visual_focus"]["error_px"]) <= 15
     state = dispatch(rig, "focus_move", steps=60)
     assert (
         state["last_command"]["result"] == "ok"
@@ -936,7 +933,7 @@ def test_active_release_cancels_old_job_before_same_client_can_reacquire(
 
     monkeypatch.setattr(rig.service, "_prepare_visual", delayed)
     assert service_post(rig, "heartbeat").status_code == 200
-    response = service_post(rig, "command", {"action": "rough_focus_5x"})
+    response = service_post(rig, "command", {"action": "focus_move", "steps": 1})
     assert response.status_code == 202 and entered.wait(1)
     job = rig.service._job
     try:
@@ -1331,7 +1328,7 @@ def test_autofocus_uses_a_fixed_operation_window_and_counts_all_travel(demo_rig,
     start = len(rig.port.commands)
     state = dispatch(rig, "autofocus", mode=mode)
     assert state["last_command"]["result"] == "ok", state
-    budget = 20000 + 16 * 62
+    budget = 16 * 62
     assert state["visual_focus"]["travel_limit_pulses"] == budget
     position, travelled = 0, 0
     for text in rig.port.commands[start:]:
@@ -1357,7 +1354,7 @@ def test_relative_focus_budget_counts_reversals_before_native_dispatch(demo_rig)
         def run_local(self, **options):
             self.motor.focus_move(150)
             self.motor.focus_move(-150)
-            pytest.fail("The second movement must exceed the cumulative 240-pulse budget")
+            pytest.fail("The second movement must exceed the cumulative 160-pulse budget")
 
     rig = demo_rig(autofocus_factory=ReversingFocuser)
     install_visual_profile(rig)
@@ -1375,7 +1372,7 @@ def test_relative_focus_budget_counts_reversals_before_native_dispatch(demo_rig)
     assert "FOCUS MOVE 150" in commands
     assert "FOCUS MOVE -150" not in commands
     assert commands.count("FOCUS ZERO") == 1
-    assert "FOCUS LIMIT -240 240" in commands
+    assert "FOCUS LIMIT -160 160" in commands
     assert not rig.port.sim.focus.enabled
 
 

@@ -113,33 +113,33 @@ def test_raw_snapshot_rejects_repeated_ids_and_remains_cancellable(demo_rig, mon
     assert calls[-1]["after_id"] == 10
 
 
-@pytest.mark.parametrize("current_height", [False, True])
-def test_current_height_skips_rough_only_when_explicit(demo_rig, monkeypatch, current_height):
+@pytest.mark.parametrize("current_height", [None, False, True])
+def test_autofocus_starts_at_current_height_even_with_legacy_flag(
+    demo_rig, monkeypatch, current_height
+):
     rig = demo_rig()
     service_post(rig, "heartbeat")
     install_visual_profile(rig)
     service_post(rig, "autofocus-settings", {"five_x_half_range_pulses": 62})
-    calls = []
-    rough = rig.service._rough_position_5x
+    entered = []
+    autofocus = rig.service._autofocus
+    rig.port.focus_origin = 30
 
-    def tracked(job):
-        calls.append(True)
-        return rough(job)
+    def tracked(job, motor):
+        entered.append(rig.port.focus_origin)
+        return autofocus(job, motor)
 
-    monkeypatch.setattr(rig.service, "_rough_position_5x", tracked)
-    args = (
-        {"current_height": True, "focus_roi": {"x": 0.2, "y": 0.2, "width": 0.6, "height": 0.6}}
-        if current_height
-        else {}
-    )
+    monkeypatch.setattr(rig.service, "_autofocus", tracked)
+    args = {"focus_roi": {"x": 0.2, "y": 0.2, "width": 0.6, "height": 0.6}}
+    if current_height is not None:
+        args["current_height"] = current_height
     state = dispatch(rig, "autofocus", mode="local", **args)
     assert state["last_command"]["result"] == "ok", state
-    assert bool(calls) is not current_height
+    assert entered == [30]
     assert state["autofocus_run"]["verified"]
     assert not rig.port.sim.focus.enabled
-    if current_height:
-        assert state["last_result"]["focus_evidence"]["focus_roi"] == args["focus_roi"]
-        assert state["visual_focus"]["travel_limit_pulses"] == 16 * 62
+    assert state["last_result"]["focus_evidence"]["focus_roi"] == args["focus_roi"]
+    assert state["visual_focus"]["travel_limit_pulses"] == 16 * 62
 
 
 def test_released_native_autofocus_links_to_raw_capture_without_absolute_reference(demo_rig):

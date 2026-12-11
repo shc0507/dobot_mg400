@@ -10,7 +10,7 @@ MAX_FIELDS = 10000
 COUNTS = 4096
 
 
-def create_plan(bounds, xy_profile, limits, *, step_px=200):
+def create_plan(bounds, xy_profile, limits, *, step_px=200, objective="5x"):
     """Include both rectangle boundaries and traverse alternate rows backwards.
 
     The full affine matrix converts stage-axis displacement to image displacement.
@@ -18,13 +18,15 @@ def create_plan(bounds, xy_profile, limits, *, step_px=200):
     """
     dimensions = [xy_profile["bindings"][key] for key in ("width", "height")]
     validate_step(step_px, dimensions)
-    matrix = np.asarray(xy_profile["lenses"]["5x"]["fit"]["matrix_px_per_rotation"], dtype=float)
+    matrix = np.asarray(
+        xy_profile["lenses"][objective]["fit"]["matrix_px_per_rotation"], dtype=float
+    )
     if matrix.shape != (2, 2) or not np.isfinite(matrix).all():
-        raise ValueError("The 5x calibration has no finite 2 by 2 conversion.")
+        raise ValueError(f"The {objective} calibration has no finite 2 by 2 conversion.")
     try:
         inverse = np.linalg.inv(matrix)
     except np.linalg.LinAlgError as error:
-        raise ValueError("The 5x calibration conversion is not invertible.") from error
+        raise ValueError(f"The {objective} calibration conversion is not invertible.") from error
     axes, counts = {}, {}
     for column, axis in enumerate(("x", "y")):
         low, high = bounds[axis]
@@ -36,7 +38,7 @@ def create_plan(bounds, xy_profile, limits, *, step_px=200):
             )
         weight = float(np.linalg.norm(matrix[:, column]))
         if not math.isfinite(weight) or weight <= 0:
-            raise ValueError("The 5x calibration has no defined stage-axis scale.")
+            raise ValueError(f"The {objective} calibration has no defined stage-axis scale.")
         spacing_counts = math.floor(step_px * COUNTS / weight)
         if spacing_counts < 1:
             raise ValueError(

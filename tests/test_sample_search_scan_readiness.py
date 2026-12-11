@@ -53,12 +53,12 @@ def test_post_move_recovery_reads_until_ready_and_never_replays_native_command(s
     adapter.stage, adapter.move, adapter.capture = read, moved, snap
     run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     assert run["status"] == "paused", run["message"]
-    assert len(adapter.moves) == 1 and not adapter.stops
-    assert captured[-1][0] == 1 and captured[-1][1] >= 2.5
+    assert len(adapter.moves) == 2 and not adapter.stops
+    assert captured[-1][0] == 2 and captured[-1][1] >= 2.5
     assert run["latest_observation"]["position_rotations"] == adapter.position
     codes = [entry["code"] for entry in run["log"]]
-    assert codes.count("readiness_wait") == codes.count("readiness_recovered") == 1
-    assert "stage_target_mismatch" in codes
+    assert codes.count("readiness_wait") == codes.count("readiness_recovered") == 2
+    assert "stage_target_mismatch" not in codes
     assert not run["recovery"]["active"]
     assert run["recovery"]["axes"]["x"]["telemetry_fresh"] is True
     assert not run["recovery"]["axes"]["x"]["issues"]
@@ -146,22 +146,25 @@ def test_read_contract_and_permission_errors_are_not_retried(scan, status):
     manager, _, adapter, _ = scan
     clock = clocked(scan)
     stage = adapter.stage
-    armed = False
+    armed_at = None
+    log_length_at_failure = None
 
     def read():
-        if armed:
+        if armed_at is not None:
             raise ServiceError(status, "Read denied or unsupported contract")
         return stage()
 
     def arm(*args, **kwargs):
-        nonlocal armed
-        armed = True
+        nonlocal armed_at, log_length_at_failure
+        armed_at = clock()
+        log_length_at_failure = len(manager.current["log"])
         return no_match()
 
     adapter.stage, manager.matcher = read, arm
     run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
-    assert run["status"] == "failed" and clock() == 0
-    assert not adapter.moves and "readiness_wait" not in [entry["code"] for entry in run["log"]]
+    assert run["status"] == "failed" and clock() == armed_at
+    assert len(adapter.moves) == 1
+    assert [entry["code"] for entry in run["log"][log_length_at_failure:]] == ["operation_failed"]
 
 
 @pytest.mark.parametrize("settles", [False, True])
@@ -170,13 +173,15 @@ def test_capture_recovery_and_settlement_share_deadline_without_snapshot_replay(
     clock = clocked(scan)
     stage, capture = adapter.stage, adapter.capture
     settling, snapped = False, []
+    armed_at = None
     sequence = 0
 
     def read():
         nonlocal sequence
         value = stage()
         sequence += 1
-        value.update(seq=sequence if settles else 1, sampled_at=clock() if settles else 0.0)
+        repeating = settling and not settles
+        value.update(seq=1 if repeating else sequence, sampled_at=0.0 if repeating else clock())
         for axis in value["motors"]:
             axis.update(telemetry_age_ms=0, limit_telemetry_age_ms=0)
         if settling and clock() < 3:
@@ -184,8 +189,10 @@ def test_capture_recovery_and_settlement_share_deadline_without_snapshot_replay(
         return value
 
     def snap(page, check, *, progress=None, context=None):
-        nonlocal settling
+        nonlocal settling, armed_at
         settling = True
+        if armed_at is None:
+            armed_at = clock()
         settle_stage(
             context["stage_reader"], check, progress=progress, clock=clock, sleep=clock.sleep
         )
@@ -200,14 +207,14 @@ def test_capture_recovery_and_settlement_share_deadline_without_snapshot_replay(
     run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
     if settles:
         assert run["status"] == "paused", run["message"]
-        assert len(snapped) == 3 and snapped[0] > 14
+        assert len(snapped) == 2 and snapped[0] > 14
         assert not adapter.stops
         assert [entry["code"] for entry in run["log"]].count("readiness_recovered") == 4
     else:
         assert run["reason"] == "readiness_timeout", run["message"]
-        assert clock() == pytest.approx(10)
+        assert clock() - armed_at == pytest.approx(10)
         assert not snapped and adapter.stops == ["stage", "microscope"]
-    assert len(adapter.moves) == (1 if settles else 0) and not adapter.commands
+    assert len(adapter.moves) == (2 if settles else 1) and not adapter.commands
 
 
 def test_native_command_failure_is_not_retried_as_readiness(scan):
@@ -230,22 +237,22 @@ def test_read_deadline_is_checked_before_accepting_recovered_snapshot(scan):
     manager, _, adapter, _ = scan
     clock = clocked(scan)
     stage = adapter.stage
-    armed, timeouts = False, []
+    armed_at, timeouts = None, []
 
     def read(*, timeout=None):
-        if armed:
+        if armed_at is not None:
             timeouts.append(timeout)
             clock.sleep(timeout)
-            if clock() < 9.9:
+            if clock() - armed_at < 9.9:
                 raise TimeoutError("read timed out")
         return stage()
 
     def arm(*args, **kwargs):
-        nonlocal armed
-        armed = True
+        nonlocal armed_at
+        armed_at = clock()
         return no_match()
 
     adapter.stage, manager.matcher = read, arm
     run = wait(manager, start(scan, pause_after=2, initial_autofocus=False))
-    assert run["reason"] == "readiness_timeout" and clock() == pytest.approx(10)
-    assert 0 < timeouts[-1] < 1 and not adapter.moves
+    assert run["reason"] == "readiness_timeout" and clock() - armed_at == pytest.approx(10)
+    assert 0 < timeouts[-1] < 1 and len(adapter.moves) == 1

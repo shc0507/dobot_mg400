@@ -1,10 +1,8 @@
-"""Shared calibration context checks; no automatic stage movement."""
-
-import math
+"""Shared calibration context and native stage target checks."""
 
 from orchestrator.transfer_motion import AXES, finite, motors, target_ready
 
-from .acquisition import point, stationary
+from .acquisition import stationary
 from .stage_checks import reached
 
 
@@ -60,10 +58,3 @@ def validate_targets(stage, targets):
 def same_pose(stage, position):
     stationary(stage)
     return all(reached(axis, position[AXES[name]]) for name, axis in motors(stage).items())
-
-
-def centered(observation, pixel):
-    pixel = point(pixel, observation)
-    if math.dist(pixel, [observation["width"] / 2, observation["height"] / 2]) > 10:
-        raise ValueError("Center the same landmark within 10 raw-image pixels before recording.")
-    return [observation["position_rotations"][axis] for axis in ("x", "y")]

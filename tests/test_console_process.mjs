@@ -69,6 +69,7 @@ function statusBody(overrides = {}) {
       flow: { connected: true, gas_channels: [0, 1, 2].map(i => ({ channel_index: i, gas_name: `Gas ${i + 1}` })) },
     },
     microscope: {
+      instance: "micro-1", camera_session: "camera-1",
       connected: true, busy: false, locked: false, objective_id: 2, focus_position_pulses: 1200, focus_zero_known: false, turret_profile: { ready: true, id: "a".repeat(32) }, motor_power: { objective: { enabled: false, sleeping: true }, focus: { enabled: false, sleeping: false } },
       objective_offset_steps: 0, objective_offset_limit_steps: 20,
       autofocus_run: { phase: "complete", objective_id: 2, verified: true, completed: [2], score: 42.5, error: null },
@@ -154,6 +155,155 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+function cameraSnapshot() {
+  return { instance: "micro-1", camera_session: "camera-1", settings: {
+    values: { auto_exposure: true, exposure_us: 20000, gain: 100 },
+    ranges: { exposure_us: { min: 100, max: 1000000, default: 20000 }, gain: { min: 100, max: 800, default: 100 } },
+    supported: { auto_exposure: true, exposure_us: true, gain: true, white_balance: true }, errors: {},
+  } };
+}
+
+async function openCamera(root) {
+  const details = role(root, "group-camera-settings");
+  details.open = true; details.listeners.get("toggle")(); await flush();
+}
+
+function manualCamera(root) {
+  const input = role(root, "camera-auto"); input.checked = false;
+  input.listeners.get("change")({ target: input });
+}
+
+test("camera settings read only on open or Refresh and draft controls do not write", async () => {
+  const snapshot = cameraSnapshot();
+  const { root, calls, logic } = await load({ requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined });
+  assert.equal(calls.some(call => call[1] === "microscope/camera-settings"), false);
+  await openCamera(root);
+  assert.equal(role(root, "camera-exposure").disabled, true);
+  assert.equal(role(root, "camera-gain").disabled, true);
+  manualCamera(root);
+  assert.equal(role(root, "camera-exposure").disabled, false);
+  role(root, "camera-exposure").type("1.001");
+  role(root, "camera-gain").type("200");
+  await logic._internal.poll(); await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  assert.equal(calls.filter(call => call[0] === "relay").length, 0);
+  snapshot.settings.values.exposure_us = 40000;
+  role(root, "camera-refresh").click(); await flush();
+  assert.equal(role(root, "camera-exposure").value, "1.001");
+  assert.equal(role(root, "camera-gain").value, "200");
+  assert.equal(role(root, "camera-auto").checked, false);
+  assert.match(role(root, "camera-readback").textContent, /Exposure: 40 ms/);
+});
+
+test("Apply converts milliseconds and uses matched native completion before readback", async () => {
+  const snapshot = cameraSnapshot(), state = statusBody();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "camera-command", instance: "micro-1", client: "console-client" }),
+  });
+  await openCamera(root); manualCamera(root);
+  role(root, "camera-exposure").type("1.001"); role(root, "camera-gain").type("200");
+  role(root, "camera-apply").click(); await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "set_camera_settings", { auto_exposure: false, exposure_us: 1001, gain: 200 }]]);
+  assert.equal(role(root, "camera-apply").disabled, true);
+  assert.match(role(root, "camera-result").textContent, /Waiting/);
+  state.microscope.last_command = { id: "other", action: "set_camera_settings", client: "console-client", result: "ok" };
+  await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  state.microscope.last_command.id = "camera-command";
+  state.microscope.last_command.client = "another-client";
+  await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  state.microscope.last_command.client = "console-client";
+  snapshot.settings.values = { auto_exposure: false, exposure_us: 1001, gain: 200 };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-result").textContent, /settings applied/);
+  assert.equal(role(root, "camera-dirty").textContent, "");
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 2);
+});
+
+test("camera ranges and integer units reject invalid manual drafts; auto mode omits manual values", async () => {
+  const { root, calls } = await load({ requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined });
+  await openCamera(root); manualCamera(root);
+  for (const value of ["", "0.099", "1000.001", "1.0005", "Infinity"]) {
+    role(root, "camera-exposure").type(value);
+    assert.equal(role(root, "camera-apply").disabled, true, value);
+  }
+  role(root, "camera-exposure").type("20");
+  for (const value of ["99", "801", "100.5"]) {
+    role(root, "camera-gain").type(value);
+    assert.equal(role(root, "camera-apply").disabled, true, value);
+  }
+  role(root, "camera-auto").checked = true;
+  role(root, "camera-auto").listeners.get("change")({ target: role(root, "camera-auto") });
+  role(root, "camera-apply").click(); await flush();
+  assert.deepEqual(calls.find(call => call[0] === "relay"), ["relay", "microscope", "set_camera_settings", { auto_exposure: true }]);
+});
+
+test("camera unsupported controls and read failures disable writes and clear stale readback", async () => {
+  const snapshot = cameraSnapshot(); let fail = false;
+  snapshot.settings.supported.gain = false; snapshot.settings.ranges.gain = null;
+  snapshot.settings.errors.gain = "Gain is unavailable.";
+  const { root } = await load({ requestOverride: name => {
+    if (name !== "microscope/camera-settings") return undefined;
+    if (fail) throw Error("Camera disconnected");
+    return snapshot;
+  } });
+  await openCamera(root); manualCamera(root);
+  assert.equal(role(root, "camera-gain").disabled, true);
+  assert.equal(role(root, "camera-exposure").disabled, false);
+  assert.match(role(root, "camera-error").textContent, /Gain is unavailable/);
+  fail = true; role(root, "camera-refresh").click(); await flush();
+  assert.equal(role(root, "camera-readback").textContent, "");
+  assert.equal(role(root, "camera-white").disabled, true);
+  assert.equal(role(root, "camera-apply").disabled, true);
+  assert.match(role(root, "camera-error").textContent, /Camera disconnected/);
+});
+
+test("camera observer readback needs no lease; restart blocks stale settings; white balance is one request", async () => {
+  const observer = await load({ owns: [], requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined });
+  await openCamera(observer.root);
+  assert.equal(role(observer.root, "camera-auto").disabled, true);
+  assert.equal(role(observer.root, "camera-refresh").disabled, false);
+  const state = statusBody();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "white", instance: "micro-1", client: "client" }),
+  });
+  await openCamera(root);
+  role(root, "camera-white").click(); role(root, "camera-white").click(); await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "auto_white_balance", {}]]);
+  state.microscope.last_command = { id: "white", action: "auto_white_balance", client: "client", result: "ok" };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-result").textContent, /White balance requested/);
+  state.microscope.camera_session = "restarted";
+  await logic._internal.poll();
+  assert.equal(role(root, "camera-white").disabled, true);
+  assert.match(role(root, "camera-hint").textContent, /session changed/);
+});
+
+test("camera command failure preserves draft and reports partial readback; unknown receipts do not retry", async () => {
+  const state = statusBody(), snapshot = cameraSnapshot();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "fail", instance: "micro-1" }),
+  });
+  await openCamera(root); manualCamera(root); role(root, "camera-exposure").type("10");
+  role(root, "camera-apply").click(); await flush();
+  snapshot.settings.values.auto_exposure = false;
+  state.microscope.last_command = { id: "fail", action: "set_camera_settings", result: "failed", message: "Exposure write failed" };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-error").textContent, /Exposure write failed/);
+  assert.equal(role(root, "camera-exposure").value, "10");
+  assert.match(role(root, "camera-readback").textContent, /Auto exposure: Off/);
+  role(root, "camera-apply").click(); await flush();
+  state.microscope.instance = "new-instance";
+  await logic._internal.poll();
+  assert.equal(logic.view.cameraUnknown, true);
+  assert.equal(calls.filter(call => call[0] === "relay").length, 2);
+  assert.equal(role(root, "camera-apply").disabled, true);
+});
 
 test("chart scales the last 60 minutes and grows its top above 600 °C", () => {
   const { chartModel } = require(path).logic;
@@ -572,7 +722,7 @@ test("the 4 turret nudges relay objective_nudge and stay inside the window", asy
   ]);
 });
 
-test("nudges wait for a counted turret offset and a height profile", async () => {
+test("nudges wait for a counted turret offset and an X calibration profile", async () => {
   const unknown = statusBody();
   unknown.microscope.objective_offset_steps = null;
   let { root } = await load({ status: unknown });
@@ -606,12 +756,12 @@ test("profile-guided motion does not need a user focus zero", async () => {
   assert.equal(role(root, "zero"), undefined);
   assert.equal(role(root, "focus-clearance"), undefined);
   assert.equal(role(root, "focus-saved-height"), undefined);
-  role(root, "rough-focus-5x").click();
-  await flush();
+  assert.equal(role(root, "rough-focus-5x"), undefined);
+  assert.equal(role(root, "visual-focus"), undefined);
+  assert.equal(role(root, "scope-tab-operate").textContent, "Operation");
   role(root, "autofocus-sequence").click();
   await flush();
   assert.deepEqual(calls.filter(call => call[0] === "relay"), [
-    ["relay", "microscope", "rough_focus_5x", {}],
     ["relay", "microscope", "autofocus_sequence", {}],
   ]);
 });
@@ -622,7 +772,7 @@ test("profile absence blocks motion but preserves Stop and calibration access", 
   const { root, calls } = await load({ status });
   assert.equal(role(root, "objective-0").disabled, true);
   assert.equal(role(root, "af-local").disabled, true);
-  assert.match(role(root, "profile-note").textContent, /record its 5× starting point/);
+  assert.match(role(root, "profile-note").textContent, /complete turret X calibration profile/);
   role(root, "scope-tab-calibration").click();
   assert.equal(role(root, "scope-operate").hidden, true);
   assert.equal(role(root, "scope-calibration").hidden, false);
@@ -635,14 +785,14 @@ test("profile absence blocks motion but preserves Stop and calibration access", 
   assert.match(role(root, "motor-power").textContent, /Turret.*Asleep.*Focus.*Released/);
 });
 
-test("rough position and sequence need control but do not rely on a cached lens ID", async () => {
+test("autofocus sequence needs control but does not rely on a cached lens ID", async () => {
   const { root } = await load({ owns: ["furnace"] });
-  assert.equal(role(root, "rough-focus-5x").disabled, true);
+  assert.equal(role(root, "rough-focus-5x"), undefined);
   assert.equal(role(root, "autofocus-sequence").disabled, true);
   const status = statusBody();
   status.microscope.objective_id = null;
   const controlled = await load({ status });
-  assert.equal(role(controlled.root, "rough-focus-5x").disabled, false);
+  assert.equal(role(controlled.root, "rough-focus-5x"), undefined);
   assert.equal(role(controlled.root, "autofocus-sequence").disabled, false);
 });
 
@@ -650,7 +800,9 @@ test("human focus travel setting accepts presets and custom pulses without equip
   const { root, calls, notices } = await load();
   assert.equal(role(root, "focus-travel").value, "1000");
   assert.ok(role(root, "focus-travel-preset").children.some(option => option.getAttribute("value") === "20000"));
-  assert.match(root.textContent, /manual jogs and rough 5× positioning/);
+  assert.match(root.textContent, /Manual travel limit/);
+  assert.match(root.textContent, /movement allowed for manual jogs/);
+  assert.doesNotMatch(root.textContent, /rough|5× starting point/);
   assert.doesNotMatch(root.textContent, /window side|10000 · away/);
   role(root, "focus-travel-preset").listeners.get("change")({ target: { value: "500" } });
   assert.equal(role(root, "focus-travel").value, "500");

@@ -9,6 +9,7 @@ import numpy as np
 
 from orchestrator.transfer_profiles import _fields, _identifier, _text, _timestamp
 
+from . import offset_positions
 from .calibration import INSERT_TOLERANCE, fit_points, validate_points
 from .paired_calibration import METHOD, fit_pairs, validate_paired_points
 from .profiles import (
@@ -42,7 +43,7 @@ def new_calibration(kind, name=None, bindings=None, objective="5x", method="affi
         raise ValueError("Choose 5x, 20x, or 50x for the XY profile.")
     if method not in (METHOD, "affine_least_squares"):
         raise ValueError("Unsupported XY calibration method.")
-    version = (3 if method == METHOD else 2) if kind == "xy" else 1
+    version = (3 if method == METHOD else 2) if kind == "xy" else 5
     label = f"XY Calibration {objective}" if kind == "xy" else "Lens Offsets"
     return validate_calibration(
         {
@@ -58,6 +59,7 @@ def new_calibration(kind, name=None, bindings=None, objective="5x", method="affi
             "updated_at": _now(),
             "bindings": bindings,
             "lenses": {},
+            **({"positions": {}} if kind == "offset" else {}),
         }
     )
 
@@ -105,10 +107,32 @@ def _offset_fit(pairs, lens):
         raise ValueError("Record at most 128 offset pairs.")
     clean = []
     for pair in pairs:
-        _fields(pair, ("base_5x_rotations", "lens_rotations"), "Offset pair")
-        item = {key: vector(value) for key, value in pair.items()}
+        keys = ("base_5x_rotations", "lens_rotations")
+        has_centering = isinstance(pair, dict) and "centering" in pair
+        _fields(pair, keys + (("centering",) if has_centering else ()), "Offset pair")
+        item = {key: vector(pair[key]) for key in keys}
         if any(abs(v) > 1_000_000 for values in item.values() for v in values):
             raise ValueError("Encoder coordinates exceed the supported range.")
+        if "centering" in pair:
+            _fields(pair["centering"], ("base_5x", "lens"), "Offset centering evidence")
+            item["centering"] = _json_value(pair["centering"])
+            for role, expected_lens, position in (
+                ("base_5x", "5x", item["base_5x_rotations"]),
+                ("lens", lens, item["lens_rotations"]),
+            ):
+                evidence = item["centering"][role]
+                if (
+                    not isinstance(evidence, dict)
+                    or evidence.get("objective") != expected_lens
+                    or evidence.get("centering_assumed") is not True
+                    or evidence.get("visually_verified") is not False
+                ):
+                    raise ValueError("Keep the objective and assumed-centering evidence explicit.")
+                measured = evidence.get("measured_position_rotations", {})
+                if not isinstance(measured, dict):
+                    raise ValueError("Offset centering evidence needs measured stage coordinates.")
+                if vector([measured.get(axis) for axis in ("x", "y")]) != position:
+                    raise ValueError("Offset pairs must retain the measured centering positions.")
         clean.append(item)
     if lens == "5x" and clean:
         raise ValueError("The 5x reference offset is zero and does not use pairs.")
@@ -118,14 +142,17 @@ def _offset_fit(pairs, lens):
         "repeatability_max_rotations": None,
         "sample_count": len(clean),
         "ready": lens == "5x",
-        "message": "5x reference offset." if lens == "5x" else "Record at least 2 offset trials.",
+        "message": "5x reference offset." if lens == "5x" else "Record the lens position.",
     }
     if len(clean) == 1:
         fit["offset_rotations"] = [
             clean[0]["lens_rotations"][i] - clean[0]["base_5x_rotations"][i] for i in (0, 1)
         ]
+        fit.update(ready=True, message="Recorded lens offset.")
     if len(clean) >= 2:
-        result = fit_offsets(clean)
+        result = fit_offsets(
+            [{key: pair[key] for key in ("base_5x_rotations", "lens_rotations")} for pair in clean]
+        )
         fit.update({key: value for key, value in result.items() if key != "pairs"})
         fit.update(
             ready=True,
@@ -137,6 +164,7 @@ def _offset_fit(pairs, lens):
 def validate_calibration(value):
     v2 = isinstance(value, dict) and value.get("schema_version") in (2, 3)
     paired = isinstance(value, dict) and value.get("schema_version") == 3
+    positioned = isinstance(value, dict) and value.get("schema_version") in (4, 5)
     _fields(
         value,
         (
@@ -152,15 +180,18 @@ def validate_calibration(value):
             "lenses",
         )
         + (("objective",) if v2 else ())
-        + (("method",) if paired else ()),
+        + (("method",) if paired else ())
+        + (("positions",) if positioned else ())
+        + (("legacy_profile",) if positioned and "legacy_profile" in value else ()),
         "Calibration profile",
     )
     if (
         value["format"] != FORMAT
         or type(value["schema_version"]) is not int
-        or value["schema_version"] not in (1, 2, 3)
+        or value["schema_version"] not in (1, 2, 3, 4, 5)
         or (paired and value["method"] != METHOD)
         or (v2 and value["kind"] != "xy")
+        or (positioned and value["kind"] != "offset")
     ):
         raise ValueError("Unsupported calibration profile format or version.")
     result = copy.deepcopy(value)
@@ -171,13 +202,35 @@ def validate_calibration(value):
     for key in ("created_at", "updated_at"):
         _timestamp(result[key])
     if result["bindings"] is not None:
-        result["bindings"] = validate_bindings(result["bindings"])
+        result["bindings"] = (
+            offset_positions.validate_bindings(result["bindings"])
+            if positioned
+            else validate_bindings(result["bindings"])
+        )
         if "insert_rotations" in result["bindings"]:
             result["bindings"]["insert_rotations"] = number(result["bindings"]["insert_rotations"])
     if not isinstance(result["lenses"], dict) or set(result["lenses"]) - set(LENSES):
         raise ValueError("Calibration supports 5x, 20x, and 50x objectives.")
     if v2 and (result["objective"] not in LENSES or set(result["lenses"]) - {result["objective"]}):
         raise ValueError("An XY profile contains only its selected objective.")
+    if positioned:
+        result["positions"] = offset_positions.validate_records(result["positions"])
+        if result["positions"] and result["bindings"] is None:
+            raise ValueError("Recorded positions need stage and microscope bindings.")
+        if "legacy_profile" in result:
+            old = result["legacy_profile"]
+            if (
+                not isinstance(old, dict)
+                or old.get("schema_version")
+                not in ((1, 4) if result["schema_version"] == 5 else (1,))
+                or old.get("kind") != "offset"
+            ):
+                raise ValueError("Keep the earlier offset profile unchanged as evidence.")
+            result["legacy_profile"] = validate_calibration(old)
+        result["lenses"] = offset_positions.lens_results(
+            result["positions"], sequential=result["schema_version"] == 5
+        )
+        return result
     has_data = False
     for lens, record in result["lenses"].items():
         if kind == "xy":
@@ -294,6 +347,8 @@ def separate_objective(profile, objective):
 
 def set_offset_pairs(profile, lens, pairs):
     result = validate_calibration(profile)
+    if result["schema_version"] in (4, 5):
+        raise ValueError("Update the lens position instead of adding offset pairs.")
     if result["kind"] != "offset" or lens not in LENSES:
         raise ValueError("Choose a supported objective in a lens-offset calibration.")
     clean, fit = _offset_fit(pairs, lens)
@@ -302,8 +357,55 @@ def set_offset_pairs(profile, lens, pairs):
     return validate_calibration(result)
 
 
+def set_offset_position(profile, lens, record, bindings=None):
+    result = validate_calibration(profile)
+    if result["kind"] != "offset" or lens not in LENSES:
+        raise ValueError("Choose 5x, 20x, or 50x for the recorded position.")
+    if result["schema_version"] != 5:
+        old = copy.deepcopy(result)
+        result.update(schema_version=5, positions=offset_positions.records(old), legacy_profile=old)
+        result["bindings"] = offset_positions.validate_bindings(bindings or old["bindings"])
+    if record is None:
+        result["positions"].pop(lens, None)
+    else:
+        result["positions"][lens] = copy.deepcopy(record)
+        if result["bindings"] is None:
+            result["bindings"] = copy.deepcopy(record["bindings"])
+    result["updated_at"] = _now()
+    return validate_calibration(result)
+
+
+def edit_offset_position(profile, lens, position):
+    result = validate_calibration(profile)
+    if result["kind"] != "offset" or lens not in LENSES:
+        raise ValueError("Choose 5x, 20x, or 50x for the recorded position.")
+    record = offset_positions.records(result).get(lens)
+    if record is None:
+        raise ValueError("Record this lens position before editing its X/Y values.")
+    return set_offset_position(result, lens, offset_positions.edit_record(record, position, _now()))
+
+
+def edit_offset_value(profile, lens, offset):
+    """Apply a relative offset through the existing recorded-position editor."""
+    result = validate_calibration(profile)
+    if result["kind"] != "offset" or lens not in ("20x", "50x"):
+        raise ValueError("Edit the 20x or 50x offset. The 5x offset is the zero reference.")
+    values = vector(offset)
+    reference = offset_positions.REFERENCES[lens]
+    base = offset_positions.records(result).get(reference)
+    if base is None:
+        raise ValueError(f"Record the {reference} position before editing this offset.")
+    position = {
+        axis: base["position_rotations"][axis] + value
+        for axis, value in zip(("x", "y"), values, strict=True)
+    }
+    return edit_offset_position(result, lens, position)
+
+
 def calibration_complete(profile, objective=None):
     profile = validate_calibration(profile)
+    if profile["schema_version"] in (4, 5):
+        return bool(profile["bindings"]) and set(profile["positions"]) == set(LENSES)
     required = ("20x", "50x")
     if profile["kind"] == "xy":
         lens = objective or profile.get("objective")
@@ -324,18 +426,31 @@ def calibration_complete(profile, objective=None):
 
 
 def calibration_compatibility(profile, bindings, *, allow_stage_reuse=True):
-    saved = validate_calibration(profile)["bindings"]
+    profile = validate_calibration(profile)
+    saved = profile["bindings"]
     if saved is None or bindings is None:
         return {"compatible": False, "mismatches": ["bindings"]}
-    current = validate_bindings(bindings)
+    current = (
+        offset_positions.validate_bindings(bindings)
+        if profile["schema_version"] in (4, 5)
+        else validate_bindings(bindings)
+    )
     return binding_compatibility(saved, current, allow_stage_reuse=allow_stage_reuse)
 
 
 def import_legacy(profile, kind, objective="5x"):
     old = validate_profile(profile)
     result = new_calibration(
-        kind, old["name"], old["bindings"], objective, method="affine_least_squares"
+        kind,
+        old["name"],
+        old["bindings"] if kind == "xy" else None,
+        objective,
+        method="affine_least_squares",
     )
+    if kind == "offset":
+        # Preserve the original image bindings while retaining historical pairs.
+        result.update(schema_version=1, bindings=copy.deepcopy(old["bindings"]), lenses={})
+        result.pop("positions")
     for lens, record in old["lenses"].items():
         if kind == "xy":
             if lens != objective:

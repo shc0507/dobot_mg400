@@ -6,20 +6,26 @@ import threading
 import time
 
 from orchestrator.transfer_motion import coordinates, fresh, idle, motors
-from orchestrator.transfer_profiles import _text
+from orchestrator.transfer_profiles import _fields, _text
 
+from . import offset_center, offset_positions
 from .acquisition import LENS_IDS, point, stage_binding, stationary
 from .calibration_profiles import (
     CalibrationProfileStore,
     calculate_profile,
     calibration_compatibility,
+    calibration_complete,
+    edit_offset_position,
+    edit_offset_value,
     import_legacy,
     new_calibration,
     separate_objective,
     set_offset_pairs,
+    set_offset_position,
     set_points,
 )
 from .paired_calibration import paired_progress
+from .profiles import _now
 from .records import (
     compatibility,
     evidence,
@@ -28,14 +34,15 @@ from .records import (
     selections,
 )
 from .registration import LENSES
+from .settlement import settle_stage
 from .stage_checks import reached
 from .window_profiles import WindowProfileStore
-from .wizard import centered, microscope_identity, objective, same_pose, validate_targets
+from .wizard import microscope_identity, objective, same_pose, validate_targets
 
 MAX_PAGES = 32
 MAX_CAPTURES = 128
 OPERATION_TIMEOUT = 600
-BACKGROUND = {"capture", "autofocus", "objective"}
+BACKGROUND = {"capture", "autofocus", "objective", "offset/center"}
 KINDS = ("xy", "offset")
 
 
@@ -53,6 +60,7 @@ def section(kind, draft=None, saved=False, objective="5x"):
         "loaded_revision": draft["revision"] if saved else None,
         "context": None,
         "center": None,
+        "last_centering": None,
     }
 
 
@@ -120,6 +128,7 @@ class SampleSearchManager:
             )
             for value in session["calibration"].values():
                 value["center"] = None
+                value["last_centering"] = None
             session["operation"] = {
                 "status": "cancelled",
                 "message": "Stopped. Saved calibration points are unchanged.",
@@ -165,6 +174,8 @@ class SampleSearchManager:
         try:
             stationary(stage)
             validate_targets(stage, [coordinates(stage)])
+            if stage.get("locked") or stage.get("fault"):
+                raise ValueError("Wait for the stage lock or fault to clear before recording.")
             stage_ready = True
         except ValueError:
             stage_ready = False
@@ -251,6 +262,25 @@ class SampleSearchManager:
                             )
                             for key, profile in stored["selected"].items()
                         },
+                    )
+                else:
+                    observation = session["observation"]
+                    selected_xy = saved["xy"]["selected"].get(
+                        observation.get("objective") if observation else None
+                    )
+                    calibration[kind]["centering"] = offset_center.readiness(
+                        selected_xy, observation, stage, microscope
+                    )
+                    positions = offset_positions.records(value["draft"])
+                    progress = offset_positions.sequential_progress(value["draft"])
+                    calibration[kind].update(
+                        positions={lens: positions.get(lens) for lens in LENSES},
+                        progress={
+                            lens: {**calibration[kind]["progress"].get(lens, {}), **fit, "fit": fit}
+                            for lens, fit in progress.items()
+                        },
+                        complete=calibration_complete(value["draft"]),
+                        recording=self._recording_readiness(value, stage, microscope, owned),
                     )
             return copy.deepcopy(
                 {
@@ -412,26 +442,54 @@ class SampleSearchManager:
             record["pixel"] = point(data.get("pixel"), record)
         value["draft"] = set_points(value["draft"], lens, records)
 
-    def _record_center(self, session, data, stage, microscope):
-        value, observation = self._observation(session, "offset", data, stage, microscope)
-        position, lens = centered(observation, data.get("pixel")), observation["objective"]
-        if lens == "5x":
-            if value["center"] and value["center"]["id"] == observation["id"]:
-                raise ValueError("Capture a new 5x reference for each offset trial.")
-            value["center"] = {"id": observation["id"], "position": position, "used": set()}
-        else:
-            base = value["center"]
-            if base is None or lens in base["used"]:
-                raise ValueError(
-                    "Record a new centered 5x observation for this offset trial first."
-                )
-            pairs = value["draft"]["lenses"].get(lens, {}).get("pairs", [])
-            value["draft"] = set_offset_pairs(
-                value["draft"],
-                lens,
-                [*pairs, {"base_5x_rotations": base["position"], "lens_rotations": position}],
-            )
-            base["used"].add(lens)
+    def _recording_readiness(self, value, stage, microscope, owned):
+        lens = objective(microscope)
+        try:
+            self._available(owned)
+            stationary(stage)
+            microscope_identity(microscope)
+            self._context_check(value, stage, microscope)
+            validate_targets(stage, [coordinates(stage)])
+            if stage.get("locked") or stage.get("fault"):
+                raise ValueError("Wait for the stage lock or fault to clear before recording.")
+            if lens not in LENSES:
+                raise ValueError("Select 5x, 20x, or 50x before recording its position.")
+            if microscope.get("busy") or microscope.get("locked") or microscope.get("fault"):
+                raise ValueError("Wait for the microscope operation or fault to clear.")
+        except ValueError as error:
+            return {"ready": False, "objective": lens, "message": str(error)}
+        return {
+            "ready": True,
+            "objective": lens,
+            "message": "Adjust the feature, then record its position.",
+        }
+
+    def _record_position(self, session, data, stage, microscope):
+        value = session["calibration"]["offset"]
+        ready = self._recording_readiness(value, stage, microscope, True)
+        if not ready["ready"]:
+            raise ValueError(ready["message"])
+        lens = data.get("objective")
+        if lens != ready["objective"]:
+            raise ValueError("The requested lens differs from the current microscope objective.")
+        position = stationary(stage)
+        bindings = offset_positions.current_bindings(stage, microscope, position)
+        record = {
+            "recorded_at": _now(),
+            "position_rotations": position,
+            "bindings": bindings,
+            "source": "operator_record",
+        }
+        centered = value["last_centering"]
+        if centered and centered["objective"] == lens:
+            record["centering"] = copy.deepcopy(centered)
+        value["draft"] = set_offset_position(value["draft"], lens, record, bindings)
+        if value["context"] is None:
+            value["context"] = {
+                "stage": stage_binding(stage)[:2],
+                "microscope": microscope_identity(microscope)[:-1],
+                "insert": position["insert"],
+            }
 
     def mutate(self, page, action, data):
         if action == "stop":
@@ -441,7 +499,7 @@ class SampleSearchManager:
         if not isinstance(data, dict):
             raise ValueError("Provide a JSON object.")
         token = self._token(page)
-        live = action in {"calibration/point", "offset/center"}
+        live = action in {"calibration/point", "offset/record"}
         owned = self.adapter.owns(page) if live else True
         stage, microscope = (
             (self.adapter.stage(), self.adapter.microscope()) if live else (None, None)
@@ -454,14 +512,40 @@ class SampleSearchManager:
                 self._profile_action(session, action, data)
             elif action == "calibration/point":
                 self._record_point(session, data, stage, microscope)
+            elif action == "offset/record":
+                self._record_position(session, data, stage, microscope)
+            elif action == "offset/position-delete":
+                value = session["calibration"]["offset"]
+                value["draft"] = set_offset_position(value["draft"], data.get("objective"), None)
+            elif action == "offset/position-edit":
+                _fields(data, ("objective", "position_rotations"), "Lens position edit")
+                value = session["calibration"]["offset"]
+                value["draft"] = edit_offset_position(
+                    value["draft"], data["objective"], data["position_rotations"]
+                )
+            elif action == "offset/value-edit":
+                lens = data.get("objective")
+                reference = offset_positions.REFERENCES.get(lens) if isinstance(lens, str) else None
+                if not reference or data.get("reference_objective") != reference:
+                    raise ValueError(
+                        "The offset reference does not match this editor. Refresh the page, "
+                        "then edit 20x relative to 5x or 50x relative to 20x."
+                    )
+                _fields(
+                    data,
+                    ("objective", "reference_objective", "offset_rotations"),
+                    "Lens offset edit",
+                )
+                value = session["calibration"]["offset"]
+                value["draft"] = edit_offset_value(
+                    value["draft"], data["objective"], data["offset_rotations"]
+                )
             elif action in {"calibration/point-edit", "calibration/point-delete"}:
                 self._edit_point(session, action, data)
             elif action == "calibration/fit":
                 value = session["calibration"]["xy"]
                 require_editable_xy(value["draft"])
                 value["draft"] = calculate_profile(value["draft"], data.get("objective"))
-            elif action == "offset/center":
-                self._record_center(session, data, stage, microscope)
             elif action == "offset/pair-delete":
                 value = session["calibration"]["offset"]
                 lens, index = data.get("objective"), data.get("index")
@@ -483,6 +567,9 @@ class SampleSearchManager:
                     "profile/delete": "Calibration profile deleted.",
                     "profile/upload": "Calibration profile uploaded and saved as a new copy.",
                     "profile/import-legacy": "Previous calibration imported as a new copy.",
+                    "offset/record": "Position recorded. Save the profile to keep it.",
+                    "offset/position-edit": "Values edited. Save the profile to keep them.",
+                    "offset/value-edit": "Offset edited. Save the profile to keep it.",
                 }.get(action, "Calibration updated. Save changes to keep this draft."),
             }
             if action == "calibration/fit":
@@ -504,6 +591,8 @@ class SampleSearchManager:
         if action not in BACKGROUND or not isinstance(data, dict):
             raise ValueError("Choose a supported acquisition operation.")
         kind = kind_of(data) if action == "capture" and "kind" in data else None
+        if action == "offset/center":
+            kind = "offset"
         token = self._token(page)
         owned = self.adapter.owns(page)
         stage, microscope = self.adapter.stage(), self.adapter.microscope()
@@ -539,6 +628,23 @@ class SampleSearchManager:
                     validate_targets(stage, [coordinates(stage)])
             if action == "objective" and data.get("objective") not in LENSES:
                 raise ValueError("Choose 5x, 20x, or 50x.")
+            centering = None
+            if action == "offset/center":
+                value, observation = self._observation(session, kind, data, stage, microscope)
+                lens = observation["objective"]
+                source_context = observation.get("centering_context")
+                if source_context != {
+                    "stage": stage_binding(stage),
+                    "microscope": identity,
+                    "limits": offset_center.limits(stage),
+                }:
+                    raise ValueError("The capture context changed. Capture a fresh offset image.")
+                profile = self.stores["xy"].selected(lens)
+                readiness = offset_center.readiness(profile, observation, stage, microscope)
+                if not readiness["ready"]:
+                    raise ValueError(readiness["message"])
+                centering = offset_center.plan(profile, observation, data.get("pixel"))
+                validate_targets(stage, [centering["requested_target_rotations"]])
             job = {
                 "page": page,
                 "settling": action == "capture",
@@ -554,6 +660,15 @@ class SampleSearchManager:
                 "position": coordinates(stage),
                 "token": token,
             }
+            if kind == "offset":
+                job["limits"] = offset_center.limits(stage)
+            if centering is not None:
+                job.update(
+                    centering=centering,
+                    xy_profile=copy.deepcopy(profile),
+                    limits=offset_center.limits(stage),
+                    moving_stage=True,
+                )
             worker = threading.Thread(
                 target=self._run, args=(job, action, copy.deepcopy(data)), daemon=True
             )
@@ -561,7 +676,16 @@ class SampleSearchManager:
             with self.fence:
                 self._assert_token(page, token)
                 self.active = job
-                session["operation"] = {"status": "running", "message": action}
+                session["operation"] = {
+                    "status": "running",
+                    "action": action,
+                    "message": "Centering the selected feature." if centering else action,
+                }
+                if centering is not None:
+                    # The source frame cannot authorize a second move, even after failure.
+                    session["observation"] = None
+                    session["focus_evidence"] = None
+                    session["calibration"]["offset"]["last_centering"] = None
                 worker.start()
         return self.state(page)
 
@@ -580,13 +704,26 @@ class SampleSearchManager:
         ):
             raise ValueError("A device identity, stage reference, or Stop revision changed.")
         axes = motors(stage)
+        if job["kind"] == "offset" and offset_center.limits(stage) != job["limits"]:
+            raise ValueError("The stage travel limits changed during calibration.")
+        if job.get("moving_stage"):
+            if self.stores["xy"].selected(job["objective"]) != job["xy_profile"]:
+                raise ValueError("The selected XY calibration changed during centering.")
+            if microscope.get("busy") or microscope.get("locked") or microscope.get("fault"):
+                raise ValueError("The microscope became busy, locked, or faulted during centering.")
+            if stage.get("locked") or stage.get("fault"):
+                raise ValueError("The stage became locked or faulted during centering.")
         if not all(fresh(stage, axes.get(name, {})) for name in ("top", "bottom", "insert")):
             raise ValueError("Stage measurements became unavailable or faulted.")
         if not reached(axes["insert"], job["insert"]):
             raise ValueError("Insert moved during acquisition.")
-        if not job.get("settling") and not all(
-            reached(axes[name], job["position"][axis])
-            for name, axis in (("top", "x"), ("bottom", "y"))
+        if (
+            not job.get("settling")
+            and not job.get("moving_stage")
+            and not all(
+                reached(axes[name], job["position"][axis])
+                for name, axis in (("top", "x"), ("bottom", "y"))
+            )
         ):
             raise ValueError("The stage moved during the microscope operation.")
         if not changing_objective and objective(microscope) != job["objective"]:
@@ -600,6 +737,12 @@ class SampleSearchManager:
             raise ValueError("The camera returned a missing or repeated observation identity.")
         observation = copy.deepcopy(observation)
         observation["capture_kind"] = job["kind"]
+        if job["kind"] == "offset":
+            observation["centering_context"] = {
+                "stage": job["stage"],
+                "microscope": job["microscope"],
+                "limits": copy.deepcopy(job["limits"]),
+            }
         if (
             job["kind"] == "xy"
             and observation.get("objective") != session["calibration"]["xy"]["draft"]["objective"]
@@ -611,6 +754,8 @@ class SampleSearchManager:
         if job["kind"]:
             value = session["calibration"][job["kind"]]
             bindings = bindings_for(observation)
+            if job["kind"] == "offset" and value["draft"]["schema_version"] in (4, 5):
+                bindings = offset_positions.validate_bindings(bindings)
             if value["draft"]["bindings"] is None:
                 value["draft"]["bindings"] = bindings
             elif not calibration_compatibility(value["draft"], bindings, allow_stage_reuse=False)[
@@ -642,6 +787,7 @@ class SampleSearchManager:
 
             check()
             observation = None
+            centered_result = None
             if action == "capture":
 
                 def progress(value):
@@ -667,6 +813,34 @@ class SampleSearchManager:
                     finish_record(observation, context, before_capture, self.adapter.microscope())
                 job["position"] = dict(observation["position_rotations"])
                 job["settling"] = False
+            elif action == "offset/center":
+                check.stage_operation_guard = check
+                result = copy.deepcopy(job["centering"])
+                session["operation"]["progress"] = {
+                    "phase": "centering",
+                    "objective": job["objective"],
+                    "target_rotations": result["requested_target_rotations"],
+                    "xy_profile_id": job["xy_profile"]["id"],
+                }
+                self.adapter.move(job["page"], result["requested_target_rotations"], check)
+                check()
+
+                def center_progress(value):
+                    with self.lock:
+                        self._assert_token(job["page"], job["token"])
+                        session["operation"]["progress"] = copy.deepcopy(value)
+
+                stage, settlement = settle_stage(
+                    self.adapter.stage,
+                    check,
+                    progress=center_progress,
+                    clock=getattr(self.adapter, "clock", None),
+                    sleep=getattr(self.adapter, "sleep", None),
+                )
+                position = stationary(stage)
+                validate_targets(stage, [position])
+                result.update(measured_position_rotations=position, settlement=settlement)
+                centered_result = result
             else:
                 params = (
                     {"id": LENS_IDS[data["objective"]]}
@@ -694,11 +868,20 @@ class SampleSearchManager:
                     session["focus_evidence"] = None
                 if observation:
                     self._remember(session, observation, job)
+                if centered_result is not None:
+                    session["calibration"]["offset"]["last_centering"] = copy.deepcopy(
+                        centered_result
+                    )
                 session["operation"] = {
                     "status": "completed",
+                    "action": action,
                     "message": "Image captured. Mark the same feature."
                     if observation and job["kind"]
+                    else "Centering move completed. Adjust the position manually, "
+                    "then select Record position."
+                    if centered_result is not None
                     else "Operation completed.",
+                    **({"centering": centered_result} if centered_result is not None else {}),
                 }
         except Exception as error:
             try:
@@ -709,8 +892,10 @@ class SampleSearchManager:
                 session["focus_evidence"] = None
                 for value in session["calibration"].values():
                     value["center"] = None
+                    value["last_centering"] = None
                 session["operation"] = {
                     "status": "cancelled" if job["cancel"].is_set() else "failed",
+                    "action": action,
                     "message": str(error),
                     "stop_results": results,
                 }

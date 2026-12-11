@@ -138,7 +138,7 @@ def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_s
     assert run["status"] == "paused", run
     assert run["reason"] == "operator_pause"
     assert run["views_used"] == 2
-    assert len(adapter.moves) == 1
+    assert len(adapter.moves) == 2  # Initial native no-op plus the next grid target.
     assert len(case.console.commands) >= 2
     assert case.console.commands[0] == case.console.commands[1]
     assert case.transfer.operation_state("page")["status"] == "completed"
@@ -185,10 +185,10 @@ def test_exhaustion_preserves_native_cause_after_cleanup_cancels_search(live_sca
     def after_cleanup(page):
         state = operation_state(page)
         reads.append(state["status"])
-        # The first read is start_coordinates' response. The next read belongs to
-        # acquisition: deliberately make its moving snapshot obsolete before its
-        # following context check, reproducing a concurrent completion/Stop race.
-        if len(reads) == 2:
+        # Skip the initial native already-at-target request. While a real axis
+        # command is pending, make acquisition's moving snapshot obsolete before
+        # its next context check to reproduce a concurrent completion/Stop race.
+        if case.console.commands and not polling.is_set():
             assert state["status"] == "moving"
             polling.set()
             assert case.console.cleaned_up.wait(2), "Exercise cleanup before acquisition polling"
@@ -206,7 +206,7 @@ def test_exhaustion_preserves_native_cause_after_cleanup_cancels_search(live_sca
     assert NATIVE_MISS in run["message"]
     assert "11 attempts (10 retries)" in run["message"]
     assert "cancelled" not in run["message"].lower()
-    assert run["views_used"] == 1 and len(adapter.moves) == 1
+    assert run["views_used"] == 1 and len(adapter.moves) == 2
     assert not run.get("selection")
     failure = next(row for row in run["log"] if row["code"] == "stage_retry_exhausted")
     assert failure["details"]["stage_operation"]["failure"]["attempts"] == 11
@@ -221,7 +221,7 @@ def test_search_does_not_retry_stop_fault_or_unknown_command(live_scan, outcome)
     run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
 
     assert len(case.console.commands) == 1
-    assert len(adapter.moves) == 1 and run["views_used"] == 1
+    assert len(adapter.moves) == 2 and run["views_used"] == 1
     assert run["status"] in {"cancelled", "failed"}
     assert not run.get("selection") and not adapter.commands
     assert not any(row["code"] == "stage_move_retry" for row in run["log"])
@@ -293,6 +293,7 @@ def test_retry_pixel_bound_allows_only_native_encoder_noise(scan, noise_counts):
         check=check,
         run={
             "settings": {"step_px": 200},
+            "grid": {"mapping": matrix},
             "pinned": {"xy": {"lenses": {"5x": {"fit": {"matrix_px_per_rotation": matrix}}}}},
         },
     )

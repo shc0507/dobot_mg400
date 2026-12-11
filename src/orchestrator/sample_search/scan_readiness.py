@@ -155,8 +155,22 @@ class ScanReadiness:
             self.runtime.positioning_leg(current, target, direct["purpose"])
             return
         run = self.runtime.run
-        matrix = run["pinned"]["xy"]["lenses"]["5x"]["fit"]["matrix_px_per_rotation"]
+        matrix = run["grid"]["mapping"]
         step = motion_step(run)
+        planned = getattr(self.runtime, "scan_motion", None)
+        if planned is not None:
+            if target != planned["target"]:
+                raise ValueError("The scan positioning request changed during movement.")
+            grid = run["grid"]
+            if planned["destination"] != grid["points"][grid["next_index"]]:
+                raise ValueError("The scan destination does not match the saved grid position.")
+            leg = next_leg(planned["origin"], planned["destination"], matrix, step_px=step)
+            if leg["target_rotations"] != target:
+                raise ValueError("The scan request does not match its bounded planned segment.")
+            # Native success advances this planned segment, even if a later
+            # settled encoder sample differs. Do not reconstruct a correction
+            # move from that sample before dispatching the next planned target.
+            return
         leg = next_leg(
             current,
             target,

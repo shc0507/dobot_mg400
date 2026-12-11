@@ -6,6 +6,7 @@
 })(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
   const LENSES = ["5x", "20x", "50x"];
+  const OFFSET_REFERENCES = { "5x": "5x", "20x": "5x", "50x": "20x" };
   const MAX_UPLOAD = 256 * 1024;
   const i18n = {
   "en": {
@@ -55,11 +56,16 @@
     "progress": "Objective progress",
     "fit": "Mapping",
     "verification": "Check",
-    "offsets": "Offset pairs",
+    "offsets": "Lens positions",
     "ready": "Ready",
     "pending": "Pending",
-    "center": "Record center",
-    "centerTolerance": "Record only when the landmark is within 10 px of the raw image center.",
+    "center": "Center feature",
+    "centerHelp": "Uses the selected {lens} XY calibration for rough centering. Adjust manually, then record the position.",
+    "centerMapping": "For automatic centering, select a saved {lens} XY calibration. You can still center manually and record.",
+    "centerLiveHelp": "Click a feature for optional automatic centering. Align the same feature with the crosshair at each lens, then record.",
+    "crosshairOpacity": "Crosshair opacity",
+    "centerConsumed": "Adjust the feature manually, then record its position. Click the live image again only if you want another centering move.",
+    "centering": "Moving the selected landmark toward the image center…",
     "name": "Profile name",
     "new": "New profile",
     "save": "Save changes",
@@ -103,17 +109,10 @@
     "pixel": "Landmark (px)",
     "motion": "Open Motion · Full stage controls",
     "motionNote": "Use XY jog beside the live image. Hold an arrow to move, then release and wait for the stage to settle. Keep the same chip landmark visible. Motion provides optional full stage controls.",
-    "offsetGuide": "Use XY jog to center the same chip landmark at 5x, 20x, and 50x. Release and wait for the stage to settle. Click the landmark in the live image. Review the new captured frame, then select Record center. Repeat at least 2 trials, each starting with a fresh 5x center.",
-    "offsetBase": "Select 5x and autofocus. Use XY jog to center the landmark. Release and wait for the stage to settle. Click it in the live image, review the new captured frame, then select Record center.",
-    "offsetLens": "The 5x reference is recorded. Use XY jog to center the same landmark at the remaining objectives: {lenses}. Release and wait. Click the live image, review the new captured frame, then select Record center.",
-    "offsetAgain": "This trial is complete. Start another trial with a fresh centered 5x frame, or save the completed profile.",
-    "pendingCenter": "Current 5x reference",
+    "offsetGuide": "Center the same feature at each lens: 5× → 20× → 50×. Adjust manually, then record once per lens. Keep Insert fixed.",
+    "offsetComplete": "All 3 lens positions are recorded. Save the profile.",
     "none": "None",
-    "pairs": "Offset pairs",
-    "offsetMean": "Mean offset X / Y (rot)",
-    "repeatability": "Repeatability RMS (rot)",
-    "deletePair": "Delete pair",
-    "noPairs": "No offset pairs recorded for this objective.",
+    "offsetMean": "Offset from {reference} · X / Y (rot)",
     "xyProfiles": "XY calibration profiles",
     "offsetProfiles": "Lens offset profiles",
     "xySelect": "XY calibration profile",
@@ -135,6 +134,7 @@
     "importOffset": "Import lens offsets"
   },
   "zh": {
+    "crosshairOpacity": "中心标记不透明度",
     "microscopeControls": "显微镜控制",
     "selectedProfiles": "所选校准配置",
     "acquisition": "样品搜索",
@@ -181,11 +181,15 @@
     "progress": "物镜进度",
     "fit": "映射",
     "verification": "检查",
-    "offsets": "偏移配对",
+    "offsets": "物镜位置",
     "ready": "就绪",
     "pending": "待完成",
-    "center": "记录中心",
-    "centerTolerance": "特征点距原始图像中心不超过 10 px 时才能记录。",
+    "center": "居中特征",
+    "centerHelp": "使用已选的 {lens} XY 校准粗略居中。手动调整后，再记录位置。",
+    "centerMapping": "自动居中需要选择 {lens} XY 校准。仍可手动居中并记录位置。",
+    "centerLiveHelp": "点击特征可使用自动居中。在各物镜下将同一特征对准十字线，再记录位置。",
+    "centerConsumed": "手动调整特征后记录位置。如需再次自动居中，请重新点击实时画面。",
+    "centering": "正在将所选特征点移向图像中心…",
     "name": "配置名称",
     "new": "新建配置",
     "save": "保存修改",
@@ -229,17 +233,10 @@
     "pixel": "特征点 (px)",
     "motion": "打开 Motion · 完整位移台控制",
     "motionNote": "使用实时画面旁的 XY 点动。按住箭头移动，松开后等待位移台稳定。保持同一芯片特征点可见。需要完整位移台控制时，可打开 Motion。",
-    "offsetGuide": "用 XY 点动，在 5x、20x、50x 下居中同一芯片特征点。松开后等待位移台稳定。点击实时画面中的特征点。检查新采集图像，再点击记录中心。至少重复 2 次，每次先记录新的 5x 中心。",
-    "offsetBase": "切换到 5x 并对焦。用 XY 点动居中特征点。松开后等待位移台稳定。点击实时画面中的特征点，检查新采集图像，再点击记录中心。",
-    "offsetLens": "已记录 5x 参考。用 XY 点动，在其他物镜下居中同一特征点：{lenses}。松开后等待稳定。点击实时画面，检查新采集图像，再点击记录中心。",
-    "offsetAgain": "本次测量完成。用新的 5x 居中帧开始下一次，或保存已完成配置。",
-    "pendingCenter": "当前 5x 参考",
+    "offsetGuide": "按 5× → 20× → 50× 居中同一特征。手动调整后，每个物镜记录一次。保持 Insert 不动。",
+    "offsetComplete": "已记录全部 3 个物镜的位置。请保存配置。",
     "none": "无",
-    "pairs": "偏移配对",
-    "offsetMean": "平均偏移 X / Y (rot)",
-    "repeatability": "重复性均方根 (rot)",
-    "deletePair": "删除配对",
-    "noPairs": "此物镜尚无偏移配对。",
+    "offsetMean": "相对 {reference} 的偏移 · X / Y (rot)",
     "xyProfiles": "XY 校准配置",
     "offsetProfiles": "物镜偏移配置",
     "xySelect": "XY 校准配置",
@@ -261,8 +258,8 @@
     "importOffset": "导入物镜偏移"
   }
 };
-  Object.assign(i18n.en, { live: "Live microscope", liveHelp: "Click the live image after the stage stops. A new raw frame is captured for review; it is not the displayed video frame.", reviewHint: "Tentative point on a newly captured frame. Check or adjust it below, then select Mark point or Record center.", reviewMismatch: "The live image and raw frame have different geometry. Click the landmark on the captured frame below.", liveWaiting: "Capturing a new frame for review…", liveUnavailable: "Live microscope view is unavailable.", jog: "XY jog", jogHelp: "Hold an arrow to move. Release to stop. Wait for the stage to settle before selecting a landmark.", speed: "Jog speed (rot/s)", left: "← X", right: "X →", up: "Y ↑", down: "Y ↓", jogUnavailable: "XY jog needs stage control and fresh, ready encoder feedback." });
-  Object.assign(i18n.zh, { live: "显微镜实时画面", liveHelp: "位移台停止后点击实时画面。系统会另采一张原始图像供检查，不是刚才显示的视频帧。", reviewHint: "标记暂放在新采集的图像上。请检查或调整，再点击标记点或记录中心。", reviewMismatch: "实时画面与原始图像的几何尺寸不同。请在下方采集图像上点击特征点。", liveWaiting: "正在采集图像供检查…", liveUnavailable: "显微镜实时画面不可用。", jog: "XY 点动", jogHelp: "按住箭头移动，松开停止。位移台稳定后再选择特征点。", speed: "点动速度（rot/s）", left: "← X", right: "X →", up: "Y ↑", down: "Y ↓", jogUnavailable: "XY 点动需要位移台控制权和新鲜、就绪的编码器反馈。" });
+  Object.assign(i18n.en, { live: "Live microscope", liveHelp: "Click the live image after the stage stops. A new raw frame is captured for review; it is not the displayed video frame.", reviewHint: "Tentative point on a newly captured frame. Check or adjust it below, then select Mark point or Center feature.", reviewMismatch: "The live image and raw frame have different geometry. Click the landmark on the captured frame below.", liveWaiting: "Capturing a new frame for review…", liveUnavailable: "Live microscope view is unavailable.", jog: "XY jog", jogHelp: "Hold an arrow to move. Release to stop. Wait for the stage to settle before selecting a landmark.", speed: "Jog speed (rot/s)", left: "← X", right: "X →", up: "Y ↑", down: "Y ↓", jogUnavailable: "XY jog needs stage control and fresh, ready encoder feedback." });
+  Object.assign(i18n.zh, { live: "显微镜实时画面", liveHelp: "位移台停止后点击实时画面。系统会另采一张原始图像供检查，不是刚才显示的视频帧。", reviewHint: "标记暂放在新采集的图像上。请检查或调整，再点击标记点或居中特征。", reviewMismatch: "实时画面与原始图像的几何尺寸不同。请在下方采集图像上点击特征点。", liveWaiting: "正在采集图像供检查…", liveUnavailable: "显微镜实时画面不可用。", jog: "XY 点动", jogHelp: "按住箭头移动，松开停止。位移台稳定后再选择特征点。", speed: "点动速度（rot/s）", left: "← X", right: "X →", up: "Y ↑", down: "Y ↓", jogUnavailable: "XY 点动需要位移台控制权和新鲜、就绪的编码器反馈。" });
   Object.assign(i18n.en, { takeStage: "Take stage control", jogTake: "Take stage control before using the arrows. Use the control button above or Motion.", jogWait: "Wait for the current operation or image capture to finish.", jogAxisUnavailable: "{axes} is not ready. Check its feedback and fault status in Motion." });
   Object.assign(i18n.zh, { takeStage: "获取位移台控制权", jogTake: "使用箭头前，请用上方控制按钮或运动页获取位移台控制权。", jogWait: "等待当前操作或图像采集完成。", jogAxisUnavailable: "{axes} 未就绪。请到运动页检查反馈和故障状态。" });
   Object.assign(i18n.en, { independent: "Each objective has its own profiles and draft. Choosing one here does not move the lens or stage.", collect: "1. Collect landmark points", calculate: "2. Calculate calibration", manage: "3. Save and manage profiles", calibrate: "Calibrate", result: "Calibration result", notCalculated: "Not calculated", calculateNext: "The points are collected. Select Calibrate to calculate and check this objective's mapping.", calculated: "Calibration passed", calculationFailed: "Calibration needs correction", minimumPoints: "Collect at least 4 points before calibration. Spread them in both X and Y.", calculationNote: "Uses all recorded points. Adding, editing, or deleting a point clears the result. Calculate again before using the profile.", errorType: "Error type", recovery: "How to fix", matrix: "Pixel-to-stage conversion", matrixHelp: "Rows: stage X, Y. Columns: image X, Y. Units: rotations per pixel.", residual: "Error (px)", pendingCalculation: "Calculate to check the mapping.", profileObjective: "Calibration objective", selectedObjective: "{lens} XY profile", savedProfiles: "Saved profiles", profileIndependent: "Save this objective independently. Incomplete drafts can be saved, but cannot be selected for Sample Search.", mismatchObjective: "This draft is for {lens}. Select that lens in Microscope controls before recording points.", combined: "Previous combined profile", combinedHelp: "Edit extracts this objective into a new profile. The original combined profile is preserved.", needRerun: "Points changed. Select Calibrate again." });
@@ -283,10 +280,36 @@
     meanConversion: "平均换算 · 转/像素", pairConversion: "本组换算 X / Y（转/像素）", stageDelta: "位移台 ΔX / ΔY（转）", pixelDelta: "图像 ΔX / ΔY（像素）", pairError: "位移误差（像素）",
     approximation: "此方法分别将图像 X 对应位移台 X、图像 Y 对应位移台 Y，不能修正相机旋转造成的轴向混合。"
   });
+  Object.assign(i18n.en, {
+    recordPosition: "Record position", recordLens: "Record {lens} position", updateLens: "Update {lens} position",
+    offsetMissing: "Not recorded", offsetCurrent: "Current lens: {lens}", offsetPosition: "X / Y (rot)",
+    offsetRecordHelp: "Recording saves the current coordinates without moving the stage.",
+    offsetEarlier: "Earlier profile: saved offsets are retained. Record new positions to replace its measurements.",
+    offsetReady: "Ready to save", offsetEdit: "Edit values", offsetApply: "Apply", offsetCancel: "Cancel",
+    offsetX: "X (rot)", offsetY: "Y (rot)", offsetEdited: "Operator-edited",
+    offsetEditHelp: "Apply updates this draft. Select Save changes to save the profile.",
+    offsetEditInvalid: "Enter finite X and Y coordinates in rotations.", offsetEditMissing: "Record this lens position before editing its values.",
+    offsetEditValue: "Edit offset", offsetValueX: "Offset X (rot)", offsetValueY: "Offset Y (rot)",
+    offsetValueHelp: "Offsets are relative to {reference}. Apply updates this draft. Select Save changes to save the profile.",
+    offsetValueInvalid: "Enter finite X and Y offsets in rotations.", offsetValueMissing: "Record both the {reference} position and this lens position before editing its offset."
+  });
+  Object.assign(i18n.zh, {
+    recordPosition: "记录位置", recordLens: "记录 {lens} 位置", updateLens: "更新 {lens} 位置",
+    offsetMissing: "未记录", offsetCurrent: "当前物镜：{lens}", offsetPosition: "X / Y (rot)",
+    offsetRecordHelp: "记录只保存当前坐标，不移动位移台。",
+    offsetEarlier: "旧配置：保留已存偏移。记录新位置可替换测量数据。",
+    offsetReady: "可以保存", offsetEdit: "编辑数值", offsetApply: "应用", offsetCancel: "取消",
+    offsetX: "X（转）", offsetY: "Y（转）", offsetEdited: "操作员已编辑",
+    offsetEditHelp: "应用只更新草稿。点击保存更改以保存配置。",
+    offsetEditInvalid: "请输入有限的 X、Y 坐标，单位为转。", offsetEditMissing: "请先记录此物镜的位置，再编辑数值。",
+    offsetEditValue: "编辑偏移", offsetValueX: "X 偏移（转）", offsetValueY: "Y 偏移（转）",
+    offsetValueHelp: "偏移以 {reference} 位置为基准。应用只更新草稿。点击保存更改以保存配置。",
+    offsetValueInvalid: "请输入有限的 X、Y 偏移，单位为转。", offsetValueMissing: "请先记录 {reference} 和此物镜的位置，再编辑偏移。"
+  });
   Object.assign(i18n.en, { deleteCombined: "Delete combined profile", combinedScope: "Includes {lenses}. Deleting this combined profile removes it for all these objectives." });
   Object.assign(i18n.zh, { deleteCombined: "删除合并配置", combinedScope: "包含 {lenses}。删除此合并配置会同时移除这些物镜的配置。" });
-  Object.assign(i18n.en, { references: "Reference images", matching: "Test matching" });
-  Object.assign(i18n.zh, { references: "参考图像", matching: "匹配测试" });
+  Object.assign(i18n.en, { acquisition: "Operation", calibrationTab: "Calibration", references: "Test Images", matching: "Test matching" });
+  Object.assign(i18n.zh, { acquisition: "操作", calibrationTab: "校准", references: "测试图像", matching: "匹配测试" });
   Object.assign(i18n.en, {
     waiting: "Waiting for the stage to stop…", settling: "Waiting for the stage to settle…", capturing: "Capturing a raw frame…",
     binding_stage_instance: "Stage service identity changed or is unavailable.", binding_stage_reference_revision: "Stage reference changed or is unavailable.",
@@ -331,12 +354,14 @@
   function workspace(environment = root) {
     let api, host, nodes = {}, state = null, section = "acquisition", selectedLens = "5x", reviewLens = "5x", historical = null;
     let visible = false, timer = null, pending = false, polling = false, available = false, error = "", generation = 0, stopResults = null, followCapture = false;
-    let tableSignature = "", profileSignature = "", progressSignature = "", selectionSignature = "", resultSignature = "", failedImage = null;
+    let tableSignature = "", profileSignature = "", selectionSignature = "", resultSignature = "", failedImage = null;
     let dismissedPollError = "", dismissedOperation = "", availabilityKnown = false;
     const emptyName = () => ({ value: "", dirty: false, initialized: false, dataDirty: false });
     const xyNames = Object.fromEntries(LENSES.map(lens => [lens, emptyName()]));
     const names = { get xy() { return xyNames[state?.calibration?.xy?.objective || "5x"]; }, offset: emptyName() }, marks = new Map();
-    let liveTile = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null, scan = null, windowEditor = null;
+    let liveTile = null, liveCenter = null, liveMarker = null, jog = null, stage = null, stagePolling = false, stageTimer = null, liveSelection = null, liveEpoch = 0, reviewNote = "", matching = null, scan = null, windowEditor = null, imageProfiles = null, lastCalibration = "window";
+    const consumedCenters = new Set(), offsetEdits = new Map();
+    let crosshairOpacity = 60;
     const imageOnly = () => section === "references" || section === "matching";
     const calibrationTab = () => section === "xy" || section === "offset" || section === "window";
     const jogSpeed = { x: "0.01", y: "0.01" };
@@ -356,6 +381,9 @@
     const metadataWritable = () => available && !busy();
     const kind = () => section === "offset" ? "offset" : "xy";
     const calibration = value => state?.calibration?.[value] || {};
+    const editableOffsetPosition = lens => Boolean(calibration("offset").draft && ["x", "y"].every(axis => Number.isFinite(calibration("offset").positions?.[lens]?.position_rotations?.[axis])));
+    const offsetReference = lens => calibration("offset").progress?.[lens]?.reference_objective || OFFSET_REFERENCES[lens];
+    const editableOffsetValue = lens => ["20x", "50x"].includes(lens) && editableOffsetPosition(offsetReference(lens)) && editableOffsetPosition(lens);
     const xyObjective = () => calibration("xy").objective || "5x";
     const matchingObjective = () => section !== "xy" || state?.objective === xyObjective();
     const profileDefault = value => value === "xy" ? state?.defaults?.xy_by_objective?.[xyObjective()] || `XY Calibration ${xyObjective()} ${defaultName("xy").slice(15)}` : state?.defaults?.offset || defaultName("offset");
@@ -370,7 +398,11 @@
     });
     const conversion = value => typeof value === "number" && Number.isFinite(value) ? value.toPrecision(6) : "—";
     const axisValues = (value, formatter = number) => ["x", "y"].map(axis => formatter(value?.[axis])).join(" / ");
-    const shown = () => historical ? { ...historical.point, id: historical.point.observation_id, objective: historical.objective } : state?.observation;
+    const shown = () => historical ? { ...historical.point, id: historical.point.observation_id, objective: historical.objective } : consumedCenters.has(state?.observation?.id) ? null : state?.observation;
+    const canCenter = () => section === "offset" && !historical && !consumedCenters.has(state?.observation?.id) && state?.observation?.capture_kind === "offset"
+      && calibration("offset").centering?.ready === true && validPixel(pixel(), state?.observation) && stageIdle() && writable() && state?.stage_ready !== false;
+    const canRecordPosition = lens => section === "offset" && writable() && stageIdle() && state?.stage_ready !== false
+      && calibration("offset").recording?.ready === true && calibration("offset").recording?.objective === lens && state?.objective === lens;
     const markKey = () => historical ? "sample:" + calibration("xy").draft?.id + ":" + historical.objective + ":" + historical.point.id : "frame:" + state?.observation?.id;
     const mark = () => { const key = markKey(); if (!marks.has(key)) marks.set(key, historical ? historical.point.pixel.map(String) : ["", ""]); return marks.get(key); };
     const pixel = () => mark().map(numeric);
@@ -381,6 +413,14 @@
     function clearMessage() { dismissedPollError = error; error = ""; dismissedOperation = operationFailure(); render(); }
     function beginAttempt() { error = ""; dismissedPollError = dismissedOperation = ""; }
     const input = (role, value, handler) => h("input", { type: "text", inputmode: "decimal", value, "data-role": "ss-" + role, oninput: event => handler(event.target.value) });
+    const centerGuide = role => h("span", { class: "ss-center-crosshair", "aria-hidden": "true", "data-role": "ss-" + role }, h("span", { class: "ss-center-dot" }));
+    function renderCenterOpacity() {
+      for (const marker of [liveCenter, nodes.imageCenter]) marker?.setAttribute("style", `opacity:${crosshairOpacity / 100}`);
+      nodes.centerOpacityControl.hidden = section !== "offset";
+      nodes.centerOpacity.value = String(crosshairOpacity);
+      nodes.centerOpacity.setAttribute("aria-valuetext", `${crosshairOpacity}%`);
+      text(nodes.centerOpacityValue, `${crosshairOpacity}%`);
+    }
     function syncName(value, force = false) {
       const form = names[value];
       if (force || !form.initialized) {
@@ -391,8 +431,10 @@
     }
     function apply(value) {
       const previousMark = markKey(), newFrame = state?.observation?.id !== value?.observation?.id, changedLens = state?.objective !== value?.objective, changedDraft = calibration("xy").draft?.id !== value?.calibration?.xy?.draft?.id;
+      if (calibration("offset").draft?.id !== value?.calibration?.offset?.draft?.id) offsetEdits.clear();
       if (changedLens || (state?.has_control && !value?.has_control)) invalidateLive();
       state = value; available = availabilityKnown = true; dismissedPollError = "";
+      if (state?.operation?.action === "offset/center" && state?.observation == null) { invalidateLive(); historical = null; }
       if (operationFailure() !== dismissedOperation) dismissedOperation = "";
       if (changedDraft) historical = null;
       for (const value of KINDS) syncName(value);
@@ -411,18 +453,18 @@
       if (previousMark !== markKey()) syncMarkInputs();
       render();
     }
-    function changeSection(value) { invalidateLive(); jog?.stop(); section = value; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (!calibrationTab()) liveTile?.labCameras?.stop?.(); if (imageOnly()) matching?.show(section); else matching?.hide(); if (visible && section === "acquisition") scan?.show(); if (visible && section === "window") windowEditor?.show(); else windowEditor?.hide(); historical = null; tableSignature = profileSignature = progressSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
+    function changeSection(value) { invalidateLive(); jog?.stop(); section = value === "calibrationTab" ? (windowEditor ? lastCalibration : "xy") : value; if (section !== "acquisition") lastCalibration = section; if (kind() === "xy") reviewLens = xyObjective(); jog?.setVisible(visible && calibrationTab()); if (!calibrationTab()) liveTile?.labCameras?.stop?.(); if (imageOnly()) matching?.show(section); else matching?.hide(); if (visible && section === "acquisition") { scan?.show(); imageProfiles?.show(); } else imageProfiles?.hide(); if (visible && section === "window") windowEditor?.show(); else windowEditor?.hide(); historical = null; tableSignature = profileSignature = ""; if (nodes.name) nodes.name.value = names[kind()].value; syncMarkInputs(); render(); }
     async function reviewObjective(lens) {
       if (!metadataWritable()) return;
       invalidateLive(); jog?.stop(); historical = null;
       if (kind() === "xy") await command("profile/objective", { kind: "xy", objective: lens }, false);
       else reviewLens = lens;
       syncMarkInputs(); if (nodes.name) nodes.name.value = names[kind()].value;
-      tableSignature = profileSignature = progressSignature = ""; render();
+      tableSignature = profileSignature = ""; render();
     }
     function build() {
-      nodes = {}; tableSignature = profileSignature = progressSignature = selectionSignature = resultSignature = "";
-      nodes.tabs = Object.fromEntries(["acquisition", ...(windowEditor ? ["window"] : []), "xy", "offset", ...(matching ? ["references", "matching"] : [])].map(key => [key, button(key, () => changeSection(key), "tab-" + key)]));
+      nodes = {}; tableSignature = profileSignature = selectionSignature = resultSignature = "";
+      nodes.tabs = Object.fromEntries(["acquisition", "calibrationTab", ...(windowEditor ? ["window"] : []), "xy", "offset", ...(matching ? ["references", "matching"] : [])].map(key => [key, button(key, () => changeSection(key), "tab-" + key)]));
       for (const [key, node] of Object.entries(nodes.tabs)) { node.setAttribute("role", "tab"); node.setAttribute("aria-controls", "ss-panel-" + key); node.setAttribute("id", "ss-tab-" + key); }
       nodes.control = button("take", control); nodes.demo = h("span", { class: "ss-badge", text: t("demo") });
       nodes.statusText = h("span", { "data-role": "ss-status-text" });
@@ -438,8 +480,9 @@
         const selected = pixelAt(event, nodes.image.getBoundingClientRect(), image.width, image.height);
         if (selected) { marks.set(markKey(), selected.map(value => String(Math.round(value * 100) / 100))); syncMarkInputs(); renderPoint(); }
       } });
-      nodes.marker = h("span", { class: "ss-marker", "aria-hidden": "true" });
-      nodes.imageWrap = h("div", { class: "ss-image-wrap" }, nodes.image, nodes.marker);
+      nodes.marker = h("span", { class: "ss-marker", "aria-hidden": "true", "data-role": "ss-landmark-marker" });
+      nodes.imageCenter = centerGuide("image-center");
+      nodes.imageWrap = h("div", { class: "ss-image-wrap" }, nodes.image, nodes.imageCenter, nodes.marker);
       nodes.empty = h("p", { class: "ss-empty", text: t("empty") });
       nodes.historyNote = h("p", { class: "ss-status ss-error", text: t("historical"), "data-role": "ss-historical" });
       nodes.latest = button("latest", () => { historical = null; syncMarkInputs(); tableSignature = ""; render(); });
@@ -447,18 +490,26 @@
       nodes.details = h("dl", { class: "ss-details" });
       nodes.pixelX = input("pixel-x", mark()[0], value => { mark()[0] = value; renderPoint(); });
       nodes.pixelY = input("pixel-y", mark()[1], value => { mark()[1] = value; renderPoint(); });
-      nodes.record = button("record", recordPoint, "record", "ss-primary"); nodes.savePoint = button("savePoint", savePoint); nodes.center = button("center", recordCenter, "center", "ss-primary");
+      nodes.record = button("record", recordPoint, "record", "ss-primary"); nodes.savePoint = button("savePoint", savePoint); nodes.center = button("center", centerFeature, "center");
+      nodes.offsetRecord = button("recordPosition", () => recordPosition(state?.objective), "offset-record", "ss-primary");
+      nodes.offsetActions = h("div", { class: "ss-offset-actions", "data-role": "ss-offset-actions" }, h("div", { class: "ss-row" }, nodes.center, nodes.offsetRecord));
       nodes.pointNote = h("p", { class: "ss-muted", "data-role": "ss-point-note" });
       nodes.reviewNote = h("p", { class: "ss-status", "data-role": "ss-review-note" });
       const evidence = h("section", { class: "ss-card ss-evidence-card", "data-role": "ss-raw-panel" }, h("h2", { text: t("raw") }), nodes.reviewNote, nodes.historyNote, nodes.latest,
         h("div", { class: "ss-evidence" }, nodes.imageWrap, nodes.empty),
         h("div", { class: "ss-readings" }, ...Object.entries(nodes.position).map(([key, node]) => h("div", { class: "ss-reading" }, h("span", { class: "ss-muted", text: key === "insert" ? "Insert" : key.toUpperCase() }), node, h("small", { class: "ss-muted", text: "rot" })))),
         nodes.details, h("p", { class: "ss-muted", text: t("pointHint") }), h("div", { class: "ss-fields" }, field("pixelX", nodes.pixelX), field("pixelY", nodes.pixelY)),
-        h("div", { class: "ss-row" }, nodes.record, nodes.savePoint, nodes.center), nodes.pointNote);
+        h("div", { class: "ss-row" }, nodes.record, nodes.savePoint), nodes.pointNote);
       const liveFactory = environment.LabCameras?.tile || environment.LabCameraTiles?.tile;
       if (!liveTile && liveFactory) {
         liveTile = liveFactory("microscope", { api, large: true, preferH264: true });
         liveTile.addEventListener("click", liveClick);
+        const mediaStage = liveTile.querySelector?.(".lcam-stage");
+        if (mediaStage?.append) {
+          liveCenter = centerGuide("live-center");
+          liveMarker = h("span", { class: "ss-marker", "aria-hidden": "true", "data-role": "ss-live-marker" });
+          mediaStage.append(liveCenter, liveMarker);
+        }
       }
       nodes.jogButtons = {}; nodes.jogLimits = {};
       const jogFields = ["x", "y"].map(axis => {
@@ -472,14 +523,22 @@
       nodes.jogHelp = h("p", { class: "ss-muted" });
       nodes.jogPanel = h("section", { class: "ss-stack ss-divider", "data-role": "ss-jog-panel" }, h("h3", { text: t("jog") }), h("div", { class: "ss-fields" }, ...jogFields), h("div", { class: "ss-row ss-jog" }, ...Object.values(nodes.jogButtons)), nodes.jogHelp);
       nodes.liveHelp = h("p", { class: "ss-muted" });
-      const live = h("section", { class: "ss-card ss-live-card", "data-role": "ss-live-panel" }, h("h2", { text: t("live") }), liveTile || h("p", { text: t("liveUnavailable") }), nodes.liveHelp,
-        nodes.jogPanel);
+      nodes.centerOpacity = h("input", { type: "range", min: 0, max: 100, step: 1, value: crosshairOpacity, "aria-label": t("crosshairOpacity"), "aria-orientation": "vertical", "data-role": "ss-center-opacity", oninput: event => {
+        crosshairOpacity = Math.max(0, Math.min(100, Number(event.target.value))); renderCenterOpacity();
+      } });
+      nodes.centerOpacityValue = h("output", { "data-role": "ss-center-opacity-value" });
+      nodes.centerOpacityControl = h("label", { class: "ss-center-opacity", "data-role": "ss-center-opacity-control" }, h("span", { text: t("crosshairOpacity") }), nodes.centerOpacity, nodes.centerOpacityValue);
+      const liveView = h("div", { class: "ss-live-view" }, liveTile || h("p", { text: t("liveUnavailable") }), nodes.centerOpacityControl);
+      nodes.liveJogSlot = h("div", { "data-role": "ss-live-jog-slot" }, nodes.jogPanel);
+      const live = h("section", { class: "ss-card ss-live-card", "data-role": "ss-live-panel" }, h("h2", { text: t("live") }), liveView, nodes.liveHelp, nodes.offsetActions,
+        nodes.liveJogSlot);
       nodes.lens = h("select", { value: selectedLens, "data-role": "ss-objective", onchange: event => { invalidateLive(); selectedLens = event.target.value; } }, ...LENSES.map(lens => h("option", { value: lens, text: lens })));
       nodes.selectLens = button("selectObjective", () => command("objective", { objective: selectedLens }));
       nodes.focus = button("autofocus", autofocus); nodes.capture = button("capture", capture, "capture", "ss-primary");
       const roiFields = Object.entries(focusROI).map(([key, value]) => field("roi" + key[0].toUpperCase() + key.slice(1), input("roi-" + key, value, next => { focusROI[key] = next; })));
+      nodes.deviceJogSlot = h("div", { "data-role": "ss-device-jog-slot" });
       const acquisition = h("section", { class: "ss-card ss-device-controls", "data-role": "ss-microscope-controls" }, h("h2", { text: t("microscopeControls") }), h("div", { class: "ss-objective-control" }, field("objective", nodes.lens), nodes.selectLens), h("div", { class: "ss-row" }, nodes.focus, nodes.capture),
-        h("details", {}, h("summary", { text: t("focusRegion") }), h("p", { class: "ss-muted", text: t("roiNote") }), h("div", { class: "ss-fields" }, ...roiFields)), h("p", { class: "ss-muted", text: t("focusNote") }));
+        h("details", {}, h("summary", { text: t("focusRegion") }), h("p", { class: "ss-muted", text: t("roiNote") }), h("div", { class: "ss-fields" }, ...roiFields)), h("p", { class: "ss-muted", text: t("focusNote") }), nodes.deviceJogSlot);
       nodes.selects = {}; nodes.selectionInfo = {};
       nodes.acquisition = h("section", { class: "ss-card", "data-role": "ss-selected-profiles" }, h("h2", { text: t("selectedProfiles") }), ...[...LENSES, "offset"].map(key => {
         const value = key === "offset" ? "offset" : "xy", lens = value === "xy" ? key : null;
@@ -488,6 +547,8 @@
         return h("div", { class: "ss-selection" }, h("label", { class: "ss-field" }, h("span", { text: lens ? t("selectedObjective", { lens }) : t("offsetSelect") }), nodes.selects[key]), nodes.selectionInfo[key]);
       }), h("p", { class: "ss-muted", text: t("selectedHelp") }));
       nodes.next = h("p", { "data-role": "ss-next" }); nodes.count = h("strong", { "data-role": "ss-point-count" }); nodes.guide = h("p", { class: "ss-muted" });
+      nodes.offsetRecordHelp = h("p", { class: "ss-muted", "data-role": "ss-offset-record-help" });
+      nodes.offsetLegacyHelp = h("p", { class: "ss-muted", text: t("offsetEarlier"), "data-role": "ss-offset-legacy-help" });
       nodes.lensTabs = Object.fromEntries(LENSES.map(lens => [lens, h("button", { type: "button", class: "ss-button", text: lens, "data-role": "ss-review-" + lens, onclick: () => reviewObjective(lens) })]));
       nodes.calibrate = button("calibrate", () => command("calibration/fit", { objective: xyObjective() }, false), "calibrate", "ss-primary");
       nodes.fit = h("div", { class: "ss-status", role: "status", "aria-live": "polite", "data-role": "ss-fit" });
@@ -500,23 +561,32 @@
       nodes.newFourPoint = button("newFourPoint", () => profileAction("profile/new"), "new-four-point", "ss-primary");
       nodes.legacyMethod = h("section", { class: "ss-next", "data-role": "ss-legacy-method" }, h("h3", { text: t("legacyMethod") }), h("p", { text: t("legacyMethodHelp") }), nodes.newFourPoint);
       nodes.collectTitle = h("h3", { text: t("collect") });
-      nodes.calibration = h("section", { class: "ss-card" }, h("div", { class: "ss-next" }, h("div", { class: "ss-toolbar-inline" }, nodes.collectTitle, nodes.count), nodes.next),
-        nodes.legacyMethod, nodes.objectiveHelp, nodes.draftCompatibility, nodes.table, nodes.resultCard, nodes.progress,
+      nodes.calibration = h("section", { class: "ss-card" }, h("div", { class: "ss-next" }, h("div", { class: "ss-toolbar-inline" }, nodes.collectTitle, nodes.count), nodes.next, nodes.offsetRecordHelp),
+        nodes.legacyMethod, nodes.objectiveHelp, nodes.draftCompatibility, nodes.offsetLegacyHelp, nodes.table, nodes.resultCard, nodes.progress,
         h("details", {}, h("summary", { text: t("motion") }), h("p", { class: "ss-muted", text: t("motionNote") }), h("a", { class: "ss-button ss-motion-link", href: "#motion", text: t("motion"), "data-role": "ss-motion" })));
       nodes.name = h("input", { type: "text", value: names[kind()].value, maxlength: 120, "data-role": "ss-name", oninput: event => { names[kind()].value = event.target.value; names[kind()].dirty = true; renderDraftState(); } });
       nodes.newProfile = button("new", () => profileAction("profile/new")); nodes.save = button("save", () => saveProfile(false), "save", "ss-primary"); nodes.copy = button("copy", () => saveProfile(true));
       nodes.draftState = h("span", { class: "ss-muted", "data-role": "ss-draft-state" });
       nodes.upload = h("input", { type: "file", accept: "application/json,.json", "data-role": "ss-upload", onchange: upload }); nodes.profiles = h("ul", { class: "ss-profiles", "data-role": "ss-profiles" }); nodes.profileTitle = h("h2");
       nodes.profileHelp = h("p", { class: "ss-muted" });
-      nodes.profileCard = h("section", { class: "ss-card ss-profile-card" }, nodes.profileTitle, nodes.draftState, field("name", nodes.name), h("div", { class: "ss-row" }, nodes.newProfile, nodes.save, nodes.copy), nodes.profileHelp, h("details", {}, h("summary", { text: t("upload") }), field("upload", nodes.upload)), h("h3", { text: t("savedProfiles") }), nodes.profiles);
+      nodes.profileCard = h("section", { class: "ss-card ss-profile-card", "data-role": "ss-profile-card" }, h("div", { class: "ss-stack ss-profile-form" }, nodes.profileTitle, nodes.draftState, field("name", nodes.name), h("div", { class: "ss-row" }, nodes.newProfile, nodes.save, nodes.copy), nodes.profileHelp, h("details", {}, h("summary", { text: t("upload") }), field("upload", nodes.upload))), h("div", { class: "ss-stack ss-saved-profiles" }, h("h3", { text: t("savedProfiles") }), nodes.profiles));
       nodes.legacyList = h("ul", { class: "ss-profiles" }); nodes.legacy = h("details", { class: "ss-card" }, h("summary", { text: t("legacy") }), h("p", { class: "ss-muted", text: t("legacyHelp") }), nodes.legacyList);
-      nodes.evidence = evidence; nodes.deviceControls = acquisition;
+      nodes.evidence = evidence; nodes.deviceControls = acquisition; nodes.live = live;
       nodes.window = h("section", { class: "ss-stack", role: "tabpanel", id: "ss-panel-window", "aria-labelledby": "ss-tab-window", "data-role": "ss-window" }); windowEditor?.mount(nodes.window);
-      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, h("div", { class: "ss-stack" }, live, evidence), h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard, nodes.window));
+      nodes.controlsColumn = h("div", { class: "ss-stack" }, acquisition, nodes.acquisition, nodes.calibration, nodes.profileCard, nodes.window);
+      nodes.offsetLayout = false;
+      nodes.mediaColumn = h("div", { class: "ss-stack" }, live, evidence);
+      nodes.equipment = h("div", { class: "ss-grid", "data-role": "ss-equipment" }, nodes.mediaColumn, nodes.controlsColumn);
+      nodes.offsetEvidence = h("div", { class: "ss-grid ss-offset-evidence", "data-role": "ss-offset-evidence" });
+      nodes.offsetDetails = h("div", { class: "ss-stack ss-offset-details", hidden: true, "data-role": "ss-offset-details" });
       nodes.matching = h("div", { class: "ss-stack", "data-role": "ss-image-tools" }); matching?.mount(nodes.matching);
-      nodes.scan = h("div", { class: "ss-stack", role: "tabpanel", id: "ss-panel-acquisition", "aria-labelledby": "ss-tab-acquisition", "data-role": "ss-automatic-search" }); scan?.mount(nodes.scan);
-      host.replaceChildren(h("div", { class: "ss-toolbar" }, h("div", { class: "ss-tabs", role: "tablist", "aria-label": t("title") }, ...Object.values(nodes.tabs)), h("div", { class: "ss-row" }, nodes.demo, nodes.control, button("stop", stop, "stop", "ss-stop"))),
-        nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.calibrationHeading, nodes.scan, nodes.equipment, nodes.legacy, nodes.matching);
+      nodes.scan = h("div", { class: "ss-stack", "data-role": "ss-automatic-search" }); scan?.mount(nodes.scan);
+      nodes.imageProfiles = h("div", { class: "ss-stack", "data-role": "ss-search-images" }); imageProfiles?.mount(nodes.imageProfiles);
+      nodes.operation = h("section", { class: "ss-stack", role: "tabpanel", id: "ss-panel-acquisition", "aria-labelledby": "ss-tab-acquisition", "data-role": "ss-operation" }, nodes.imageProfiles, nodes.scan);
+      nodes.calibrationTabs = h("div", { class: "ss-tabs ss-calibration-tabs", role: "tablist", "aria-label": t("calibrationTab"), "data-role": "ss-calibration-tabs" }, ...Object.entries(nodes.tabs).filter(([key]) => !["acquisition", "calibrationTab"].includes(key)).map(([, node]) => node));
+      nodes.calibrationArea = h("section", { class: "ss-stack", role: "tabpanel", id: "ss-panel-calibrationTab", "aria-labelledby": "ss-tab-calibrationTab", "data-role": "ss-calibration-area" }, nodes.calibrationTabs, nodes.calibrationHeading, nodes.equipment, nodes.offsetDetails, nodes.legacy, nodes.matching);
+      host.replaceChildren(h("div", { class: "ss-toolbar" }, h("div", { class: "ss-tabs", role: "tablist", "aria-label": t("title") }, nodes.tabs.acquisition, nodes.tabs.calibrationTab), h("div", { class: "ss-row" }, nodes.demo, nodes.control, button("stop", stop, "stop", "ss-stop"))),
+        nodes.status, nodes.error, nodes.stageHelp, nodes.stops, nodes.operation, nodes.calibrationArea);
       render();
     }
     function syncMarkInputs() { if (nodes.pixelX) { nodes.pixelX.value = mark()[0]; nodes.pixelY.value = mark()[1]; } }
@@ -524,13 +594,21 @@
       if (!nodes.record) return;
       const image = shown(), values = pixel(), valid = validPixel(values, image);
       nodes.marker.hidden = !valid;
+      nodes.imageCenter.hidden = section !== "offset" || !image;
       if (valid) nodes.marker.setAttribute("style", `left:${values[0] / image.width * 100}%;top:${values[1] / image.height * 100}%`);
       const recorded = points(image?.objective).some(point => point.observation_id === image?.id);
       nodes.record.hidden = section !== "xy" || Boolean(historical); nodes.savePoint.hidden = section !== "xy" || !historical; nodes.center.hidden = section !== "offset";
       nodes.record.disabled = paired() || !matchingObjective() || image?.objective !== xyObjective() || !stageIdle() || !writable() || state?.stage_ready === false || !valid || recorded || state?.observation?.capture_kind !== "xy";
       nodes.savePoint.disabled = paired() || !stageIdle() || !metadataWritable() || !valid || !historical;
-      nodes.center.disabled = !stageIdle() || !writable() || state?.stage_ready === false || !valid || Boolean(historical) || state?.observation?.capture_kind !== "offset" || Math.hypot(values[0] - image.width / 2, values[1] - image.height / 2) > 10;
-      text(nodes.pointNote, section !== "acquisition" && !historical && state?.observation?.capture_kind !== kind() ? t("captureHere") : section === "offset" ? t("centerTolerance") : section === "xy" && recorded && !historical ? t("alreadyRecorded") : "");
+      nodes.center.disabled = !canCenter();
+      nodes.offsetActions.hidden = section !== "offset";
+      nodes.offsetRecord.disabled = !canRecordPosition(state?.objective);
+      text(nodes.offsetRecord, LENSES.includes(state?.objective) ? t(calibration("offset").positions?.[state.objective] ? "updateLens" : "recordLens", { lens: state.objective }) : t("recordPosition"));
+      const centering = calibration("offset").centering, lens = image?.objective || state?.objective || "5x";
+      text(nodes.pointNote, section === "offset" && (consumedCenters.has(state?.observation?.id) || !image && state?.operation?.action === "offset/center") ? t("centerConsumed")
+        : section !== "acquisition" && !historical && state?.observation?.capture_kind !== kind() ? t("captureHere")
+        : section === "offset" ? centering?.ready ? t("centerHelp", { lens }) : t("centerMapping", { lens }) + (centering?.message ? " " + centering.message : "")
+        : section === "xy" && recorded && !historical ? t("alreadyRecorded") : "");
     }
     function bindingMessage(value, lens) {
       if (!value) return t("unknown"); if (value.compatible) return t("compatible");
@@ -572,7 +650,7 @@
     }
     function inspectPoint(lens, point) { historical = { objective: lens, point }; reviewLens = lens; syncMarkInputs(); tableSignature = ""; render(); }
     function renderTable() {
-      const current = lensProgress(), signature = JSON.stringify([kind(), reviewLens, paired(), current, historical?.point.id, available, busy()]);
+      const current = lensProgress(), signature = JSON.stringify([kind(), reviewLens, paired(), current, historical?.point.id, available, busy(), kind() === "offset" ? [calibration("offset").draft?.id, calibration("offset").positions, calibration("offset").progress, calibration("offset").recording, [...offsetEdits.keys()], state?.objective, writable(), stageIdle(), state?.stage_ready] : null]);
       if (signature === tableSignature) return; tableSignature = signature;
       if (kind() === "xy") {
         const records = current.points || [];
@@ -586,13 +664,33 @@
           return h("tr", {}, h("td", {}, h("strong", { text: String(index + 1) }), h("small", { text: timestamp(point.captured_at) })), h("td", { text: `${number(point.position_rotations?.x)} / ${number(point.position_rotations?.y)}` }), h("td", { text: `${number(point.pixel?.[0])} / ${number(point.pixel?.[1])}` }), h("td", { text: number(current.fit?.residuals_px?.[index]) }), h("td", {}, h("div", { class: "ss-row" }, edit, remove)));
         }))));
       } else {
-        const records = current.pairs || current.fit?.pairs || [];
-        nodes.table.replaceChildren(...(records.length ? records.map((pair, index) => {
-          const remove = button("deletePair", () => command("offset/pair-delete", { objective: reviewLens, index }, false), "delete-pair-" + index); remove.disabled = !metadataWritable();
-          return h("div", { class: "ss-profile" }, h("span", { text: `${index + 1} · 5x: ${number(pair.base_5x_rotations?.[0])} / ${number(pair.base_5x_rotations?.[1])} → ${reviewLens}: ${number(pair.lens_rotations?.[0])} / ${number(pair.lens_rotations?.[1])} rot` }), remove);
-        }) : [h("p", { class: "ss-muted", text: t("noPairs") })]));
+        const offset = calibration("offset"), positions = offset.positions || {};
+        nodes.table.replaceChildren(h("div", { class: "ss-offset-positions", "data-role": "ss-offset-positions" }, ...LENSES.map(lens => {
+          const saved = positions[lens], data = lensProgress("offset", lens), values = Array.isArray(data.offset_rotations) ? data : data.fit || data, reference = offsetReference(lens), editing = offsetEdits.get(lens), relative = editing?.mode === "offset", editable = editableOffsetPosition(lens), relativeEditable = editableOffsetValue(lens);
+          const offsetValue = lens === "5x" && editable ? [0, 0].map(number).join(" / ") : Array.isArray(values.offset_rotations) ? values.offset_rotations.map(number).join(" / ") : "—";
+          const edit = button("offsetEdit", () => editOffsetPosition(lens), "offset-edit-" + lens); edit.disabled = !metadataWritable() || !editable;
+          if (!editable) edit.setAttribute("title", t("offsetEditMissing"));
+          const editValue = lens === "5x" ? null : button("offsetEditValue", () => editOffsetPosition(lens, "offset"), "offset-value-edit-" + lens);
+          if (editValue) { editValue.disabled = !metadataWritable() || !relativeEditable; if (!relativeEditable) editValue.setAttribute("title", t("offsetValueMissing", { reference })); }
+          let editor = null;
+          if (editing) {
+            const coordinates = ["x", "y"].map(axis => {
+              const node = input("offset-edit-" + lens + "-" + axis, editing[axis], value => { editing[axis] = value; });
+              node.disabled = !metadataWritable() || !(relative ? relativeEditable : editable);
+              return field(relative ? axis === "x" ? "offsetValueX" : "offsetValueY" : axis === "x" ? "offsetX" : "offsetY", node);
+            });
+            const applyEdit = button("offsetApply", () => saveOffsetPosition(lens), "offset-apply-" + lens, "ss-primary"); applyEdit.disabled = !metadataWritable() || !(relative ? relativeEditable : editable);
+            const cancel = button("offsetCancel", () => { offsetEdits.delete(lens); render(); }, "offset-cancel-" + lens); cancel.disabled = busy();
+            editor = h("div", { class: "ss-offset-editor", "data-role": "ss-offset-editor-" + lens }, h("div", { class: "ss-fields" }, ...coordinates), h("div", { class: "ss-row" }, applyEdit, cancel), h("p", { class: "ss-muted", text: t(relative ? "offsetValueHelp" : "offsetEditHelp", { reference }) }));
+          }
+          return h("div", { class: "ss-offset-position" + (state?.objective === lens ? " ss-offset-current" : ""), "data-role": "ss-offset-position-" + lens },
+            h("div", { class: "ss-toolbar-inline" }, h("strong", { text: lens }), h("span", { class: saved && saved.source !== "operator_edit" ? "ss-muted ss-success" : "ss-muted", text: t(saved?.source === "operator_edit" ? "offsetEdited" : saved ? "recorded" : "offsetMissing") })),
+            h("div", { class: "ss-offset-values" }, h("span", { class: "ss-muted", text: t("offsetPosition") }), h("strong", { text: saved ? axisValues(saved.position_rotations) : "—" })),
+            h("p", { class: "ss-muted ss-offset-value", text: t("offsetMean", { reference }) + ": " + offsetValue }), editing ? editor : h("div", { class: "ss-row" }, edit, editValue));
+        })));
       }
     }
+
     function renderPairs(current) {
       nodes.table.replaceChildren(...pairs().map((pair, index) => {
         const result = current.fit?.pair_results?.find(row => row.id === pair.id);
@@ -611,7 +709,7 @@
     }
     function renderCalibration() {
       const current = lensProgress(), count = (current.points || []).length, fit = current.fit, xy = kind() === "xy";
-      nodes.calibration.hidden = nodes.calibrationHeading.hidden = !calibrationTab(); nodes.calibration.setAttribute("id", "ss-panel-" + kind()); nodes.calibration.setAttribute("role", "tabpanel"); nodes.calibration.setAttribute("aria-labelledby", "ss-tab-" + kind());
+      nodes.calibration.hidden = !calibrationTab(); nodes.calibrationHeading.hidden = !calibrationTab() || !xy; nodes.calibration.setAttribute("id", "ss-panel-" + kind()); nodes.calibration.setAttribute("role", "tabpanel"); nodes.calibration.setAttribute("aria-labelledby", "ss-tab-" + kind());
       text(nodes.guide, xy ? t("independent") + " " + t(paired() ? "legacyMethodHelp" : "xyGuide") : t("offsetGuide"));
       text(nodes.collectTitle, t(xy ? paired() ? "legacyMethod" : "collect" : "offsets"));
       for (const [lens, node] of Object.entries(nodes.lensTabs)) { node.setAttribute("aria-pressed", String(lens === reviewLens)); node.disabled = !metadataWritable(); }
@@ -619,7 +717,8 @@
       nodes.legacyMethod.hidden = !xy || !paired();
       nodes.newFourPoint.disabled = !metadataWritable(); text(nodes.resultTitle, t(paired() ? "result" : "calculate"));
       text(nodes.calculationNote, t(paired() ? "legacyMethodHelp" : "calculationNote"));
-      nodes.resultCard.hidden = !xy; nodes.progress.hidden = xy; nodes.resultDetails.hidden = !xy || !fit;
+      nodes.resultCard.hidden = !xy; nodes.progress.hidden = true; nodes.resultDetails.hidden = !xy || !fit;
+      nodes.offsetRecordHelp.hidden = xy; nodes.offsetLegacyHelp.hidden = xy;
       nodes.objectiveHelp.hidden = !xy || matchingObjective(); text(nodes.objectiveHelp, t("mismatchObjective", { lens: xyObjective() }));
       if (xy) {
         const warning = fit?.severity === "warning";
@@ -636,27 +735,22 @@
           matrix ? h("details", {}, h("summary", { text: t("matrix") }), h("p", { class: "ss-muted", text: t("matrixHelp") }), h("pre", { class: "ss-matrix", text: matrix.map(row => row.map(value => Number(value).toPrecision(6)).join("    ")).join("\n") })) : null,
         ].filter(Boolean) : [])); }
       } else {
-        const base = calibration("offset").pending_center, missing = ["20x", "50x"].filter(lens => !base?.used?.includes(lens));
-        text(nodes.count, t("pendingCenter") + ": " + (base ? base.position.map(number).join(" / ") + " rot" : t("none")));
-        text(nodes.next, t(!base ? "offsetBase" : missing.length ? "offsetLens" : "offsetAgain", { lenses: missing.join(", ") }));
+        const offset = calibration("offset"), recorded = LENSES.filter(lens => offset.positions?.[lens]);
+        text(nodes.count, offset.complete ? t("offsetReady") : t("offsetCurrent", { lens: state?.objective || t("unknown") }));
+        text(nodes.next, offset.complete ? t("offsetComplete") : t("offsetGuide"));
+        text(nodes.offsetRecordHelp, offset.recording?.ready === false && offset.recording?.message ? offset.recording.message : t("offsetRecordHelp"));
+        nodes.offsetLegacyHelp.hidden = offset.draft?.schema_version !== 1 || recorded.length === LENSES.length || !Object.values(offset.progress || {}).some(lens => lens.offset_count > 0 || lens.pairs?.length);
       }
-      nodes.draftCompatibility.hidden = !calibration(kind()).draft || calibration(kind()).draft_compatibility?.compatible !== false;
+      nodes.draftCompatibility.hidden = !xy || !calibration(kind()).draft || calibration(kind()).draft_compatibility?.compatible !== false;
       text(nodes.draftCompatibility, bindingMessage(calibration(kind()).draft_compatibility));
       renderTable();
-      const signature = JSON.stringify([kind(), calibration(kind()).progress]);
-      if (signature !== progressSignature) {
-        progressSignature = signature;
-        nodes.progress.replaceChildren(...["20x", "50x"].map(lens => {
-          const data = lensProgress("offset", lens), values = data.fit || data;
-          return h("li", {}, h("strong", { text: `${lens} · ${readiness(data)}` }), h("span", { class: "ss-muted", text: `${t("pairs")}: ${data.offset_count ?? 0} · ${t("offsetMean")}: ${(values.offset_rotations || []).map(number).join(" / ") || "—"} · ${t("repeatability")}: ${number(values.repeatability_rms_rotations)}` }));
-        }));
-      }
     }
+
     function render() {
       if (!nodes.status) return;
       nodes.demo.hidden = !state?.demo; text(nodes.control, t(state?.has_control ? "release" : state?.demo === true ? "takeStage" : "take")); nodes.control.disabled = !available || busy();
       const failure = operationFailure(), operationMessage = failure && failure === dismissedOperation ? "" : state?.operation?.message;
-      const progress = state?.operation?.progress, progressMessage = !failure && progress ? (["waiting", "settling", "capturing"].includes(progress.phase) ? t(progress.phase) : progress.message) : "";
+      const progress = state?.operation?.progress, progressMessage = !failure && progress ? (["waiting", "settling", "capturing", "centering"].includes(progress.phase) ? t(progress.phase) : progress.message) : "";
       text(nodes.statusText, !available ? t(availabilityKnown ? "unavailable" : "loading") : progressMessage || operationMessage || (busy() ? t("busy") : t(state?.operation?.status || "idle")));
       nodes.operationDismiss.hidden = !available || !failure || !operationMessage;
       nodes.status.hidden = imageOnly() || section === "acquisition";
@@ -664,14 +758,31 @@
       nodes.stageHelp.hidden = !calibrationTab() || state?.stage_ready !== false;
       text(nodes.stageHelp, state?.stage_message || t("motionNote"));
       if (stopResults) text(nodes.stops, [t("stopResults"), ...["stage", "microscope"].map(key => t(key) + ": " + (stopResults[key]?.outcome || stopResults[key]?.stop || stopResults[key] || "unknown"))].join(" · "));
-      for (const [key, tab] of Object.entries(nodes.tabs)) tab.setAttribute("aria-selected", String(key === section));
+      for (const [key, tab] of Object.entries(nodes.tabs)) tab.setAttribute("aria-selected", String(key === section || key === "calibrationTab" && section !== "acquisition"));
+      nodes.operation.hidden = section !== "acquisition"; nodes.calibrationArea.hidden = nodes.calibrationTabs.hidden = section === "acquisition"; imageProfiles?.update();
+      if (nodes.offsetLayout !== (section === "offset")) {
+        nodes.offsetLayout = section === "offset";
+        nodes.mediaColumn.replaceChildren(); nodes.controlsColumn.replaceChildren(); nodes.offsetEvidence.replaceChildren(); nodes.offsetDetails.replaceChildren();
+        nodes.liveJogSlot.replaceChildren(); nodes.deviceJogSlot.replaceChildren();
+        if (nodes.offsetLayout) {
+          nodes.mediaColumn.append(nodes.live); nodes.controlsColumn.append(nodes.deviceControls); nodes.deviceJogSlot.append(nodes.jogPanel);
+          nodes.offsetEvidence.append(nodes.evidence, nodes.acquisition);
+          nodes.offsetDetails.append(nodes.profileCard, nodes.calibration, nodes.offsetEvidence);
+        } else {
+          nodes.mediaColumn.append(nodes.live, nodes.evidence); nodes.liveJogSlot.append(nodes.jogPanel);
+          nodes.controlsColumn.append(nodes.deviceControls, nodes.acquisition, nodes.calibration, nodes.profileCard, nodes.window);
+        }
+        nodes.equipment.className = "ss-grid" + (nodes.offsetLayout ? " ss-offset-equipment" : "");
+      }
+      nodes.offsetDetails.hidden = section !== "offset";
       nodes.equipment.hidden = !calibrationTab(); nodes.matching.hidden = !imageOnly(); matching?.update(state);
       nodes.scan.hidden = section !== "acquisition" || !scan; scan?.update(state);
       nodes.jogPanel.hidden = !calibrationTab();
       nodes.acquisition.hidden = !["xy", "offset"].includes(section); nodes.profileCard.hidden = section === "acquisition" || section === "window";
       nodes.window.hidden = section !== "window"; windowEditor?.update();
-      nodes.evidence.hidden = section === "window"; nodes.deviceControls.hidden = !calibrationTab(); nodes.capture.hidden = section === "window";
-      text(nodes.liveHelp, t(section === "window" ? "windowLiveHelp" : "liveHelp"));
+      nodes.evidence.hidden = section === "window" || section === "offset" && !shown(); nodes.deviceControls.hidden = !calibrationTab(); nodes.capture.hidden = section === "window";
+      text(nodes.liveHelp, t(section === "window" ? "windowLiveHelp" : section === "offset" ? "centerLiveHelp" : "liveHelp"));
+      renderLiveGuides();
       for (const node of [nodes.focus, nodes.capture, nodes.selectLens]) node.disabled = !writable();
       nodes.lens.disabled = busy(); nodes.pixelX.disabled = nodes.pixelY.disabled = busy() || section === "xy" && paired();
       if (section === "xy" && paired() || !matchingObjective() || !captureReady()) nodes.capture.disabled = true;
@@ -702,6 +813,20 @@
       text(nodes.jogHelp, t(!owned ? "jogTake" : busy() || liveSelection ? "jogWait" : jog?.active ? "jogHelp"
         : unavailableAxes.length ? "jogAxisUnavailable" : "jogHelp", { axes: unavailableAxes.join(" / ") }));
     }
+    function renderLiveGuides() {
+      renderCenterOpacity();
+      if (!liveCenter || !liveMarker) return;
+      const media = liveTile.querySelector?.("video:not([hidden])") || liveTile.querySelector?.("img:not([hidden])");
+      const width = media?.videoWidth || media?.naturalWidth, height = media?.videoHeight || media?.naturalHeight;
+      liveCenter.hidden = section !== "offset" || !(width > 0 && height > 0);
+      liveMarker.hidden = liveCenter.hidden || !liveSelection;
+      if (!liveMarker.hidden) {
+        const bounds = media.getBoundingClientRect(), scale = Math.min(bounds.width / width, bounds.height / height);
+        const x = ((bounds.width - width * scale) / 2 + liveSelection.point[0] * width * scale) / bounds.width;
+        const y = ((bounds.height - height * scale) / 2 + liveSelection.point[1] * height * scale) / bounds.height;
+        liveMarker.setAttribute("style", `left:${x * 100}%;top:${y * 100}%`);
+      }
+    }
     async function refreshStage() {
       if (!api.consoleRequest || stagePolling) return;
       stagePolling = true;
@@ -728,7 +853,7 @@
     async function command(path, data, equipment = true, after) {
       if (equipment ? !writable() : !metadataWritable()) return;
       pending = true; beginAttempt(); const version = ++generation; render();
-      try { const value = await api.request(path, data, { timeout: 45000 }); if (version === generation) { if (path.startsWith("calibration/")) names.xy.dataDirty = true; if (path.startsWith("offset/")) names.offset.dataDirty = true; apply(value); after?.(); } return true; }
+      try { const value = await api.request(path, data, { timeout: 45000 }); if (version === generation) { if (path.startsWith("calibration/")) names.xy.dataDirty = true; if (["offset/record", "offset/position-edit", "offset/value-edit", "offset/position-delete", "offset/pair-delete"].includes(path)) names.offset.dataDirty = true; apply(value); after?.(); } return true; }
       catch (failure) { if (version === generation) { error = failure.message; available = false; } return false; }
       finally { pending = false; render(); }
     }
@@ -758,11 +883,37 @@
       if (paired() || !stageIdle() || !historical || !validPixel(pixel(), shown())) return;
       return command("calibration/point-edit", { objective: historical.objective, id: historical.point.id, pixel: pixel() }, false);
     }
-    function recordCenter() { if (!stageIdle() || state?.stage_ready === false || !validPixel(pixel(), state?.observation)) return; return command("offset/center", { observation_id: state.observation.id, pixel: pixel() }); }
+    function centerFeature() {
+      if (!canCenter()) return;
+      const data = { observation_id: state.observation.id, pixel: pixel() };
+      invalidateLive(); historical = null; consumedCenters.add(data.observation_id); marks.delete(markKey()); syncMarkInputs();
+      return command("offset/center", data);
+    }
+    function recordPosition(lens) {
+      if (!canRecordPosition(lens)) return;
+      invalidateLive();
+      return command("offset/record", { objective: lens });
+    }
+    function editOffsetPosition(lens, mode = "position") {
+      if (!metadataWritable() || !(mode === "offset" ? editableOffsetValue(lens) : editableOffsetPosition(lens))) return;
+      const position = calibration("offset").positions[lens].position_rotations, base = calibration("offset").positions[offsetReference(lens)]?.position_rotations;
+      const data = lensProgress("offset", lens), savedOffset = (Array.isArray(data.offset_rotations) ? data : data.fit || data).offset_rotations;
+      const relative = Array.isArray(savedOffset) && savedOffset.length === 2 && savedOffset.every(Number.isFinite) ? { x: savedOffset[0], y: savedOffset[1] } : base ? { x: position.x - base.x, y: position.y - base.y } : null;
+      const values = mode === "offset" ? relative : position;
+      offsetEdits.set(lens, { mode, x: String(values.x), y: String(values.y) }); render();
+    }
+    function saveOffsetPosition(lens) {
+      const edit = offsetEdits.get(lens); if (!edit) return;
+      const relative = edit.mode === "offset";
+      if (!metadataWritable() || !(relative ? editableOffsetValue(lens) : editableOffsetPosition(lens))) return;
+      const position = { x: numeric(edit.x), y: numeric(edit.y) };
+      if (position.x === null || position.y === null) { error = t(relative ? "offsetValueInvalid" : "offsetEditInvalid"); render(); return; }
+      return command(relative ? "offset/value-edit" : "offset/position-edit", { objective: lens, ...(relative ? { reference_objective: offsetReference(lens), offset_rotations: [position.x, position.y] } : { position_rotations: position }) }, false, () => { offsetEdits.delete(lens); });
+    }
     function profileAction(path, extra = {}, value = kind()) {
       const data = { kind: value, ...(value === "xy" ? { objective: xyObjective() } : {}), ...extra }, deletingCurrent = path === "profile/delete" && extra.id === calibration(value).draft?.id;
       if (path === "profile/new") data.name = names[value].dirty && names[value].value.trim() ? names[value].value.trim() : profileDefault(value);
-      return command(path, data, false, () => { if (path !== "profile/delete" || deletingCurrent) { if (value === "xy") for (const key of marks.keys()) if (key.startsWith("sample:")) marks.delete(key); syncName(value, true); historical = null; syncMarkInputs(); } });
+      return command(path, data, false, () => { if (path !== "profile/delete" || deletingCurrent) { if (value === "xy") for (const key of marks.keys()) if (key.startsWith("sample:")) marks.delete(key); if (value === "offset") offsetEdits.clear(); syncName(value, true); historical = null; syncMarkInputs(); } });
     }
     function saveProfile(asNew) {
       const value = kind(), name = names[value].value.trim();
@@ -789,14 +940,15 @@
       id: "sample-search", i18n: {},
       mount(node, shellApi) { host = node; api = shellApi;
         matching = environment.SampleSearchMatching?.create({ api, environment, canCapture: () => writable() && captureReady(), captureCurrent: () => { invalidateLive(); if (captureReady()) return command("capture", {}); } });
-        scan = environment.SampleSearchScan?.create({ api, environment, canStart: writable, onChange: render, onSelectProfile: id => command("profile/select", { kind: "xy", objective: "5x", id: id || null }, false) });
+        imageProfiles = environment.SampleSearchProfiles?.create({ api, environment, isBusy: busy, onChange: value => { scan?.setReferenceProfiles(value); render(); } });
+        scan = environment.SampleSearchScan?.create({ api, environment, externalProfiles: Boolean(imageProfiles), canStart: () => writable() && !imageProfiles?.dirty() && !imageProfiles?.busy(), onChange: render, onSelectProfile: (id, objective = "5x") => command("profile/select", { kind: "xy", objective, id: id || null }, false), onSelectOffsetProfile: id => command("profile/select", { kind: "offset", id: id || null }, false) });
         windowEditor = environment.SampleSearchWindow?.create({ api, environment, canRecord: () => writable() && stageIdle() && state?.stage_ready !== false, isBusy: busy });
         jog = environment.SampleSearchJog?.create({ api, getStage: () => stage, onChange: () => { invalidateLive(); render(); }, onError: message => { error = message; render(); } });
         api.onState?.(() => { if (!ownsDevices()) { invalidateLive(); jog?.update(); render(); } });
         environment.document?.addEventListener?.("visibilitychange", () => { if (environment.document.hidden) { invalidateLive(); jog?.setVisible(false); } else jog?.setVisible(visible && calibrationTab()); });
         build(); api.onLanguage?.(() => { jog?.stop(); invalidateLive(); build(); }); },
-      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); if (section === "window") windowEditor?.show(); await Promise.all([refresh(), refreshStage(), scan?.show()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
-      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); scan?.hide(); windowEditor?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
+      async show() { visible = true; jog?.setVisible(calibrationTab()); if (imageOnly()) matching?.show(section); if (section === "window") windowEditor?.show(); await Promise.all([refresh(), refreshStage(), scan?.show(), section === "acquisition" ? imageProfiles?.show() : null]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); if (visible && !stageTimer && api.consoleRequest) stageTimer = environment.setInterval(() => { if (!environment.document?.hidden) refreshStage(); }, 250); },
+      hide() { visible = false; invalidateLive(); jog?.setVisible(false); matching?.hide(); imageProfiles?.hide(); scan?.hide(); windowEditor?.hide(); liveTile?.labCameras?.stop?.(); ++generation; environment.clearInterval(timer); environment.clearInterval(stageTimer); timer = stageTimer = null; },
       _test: { apply, refresh, refreshStage, liveClick, state: () => state, shown },
     };
   }

@@ -4,6 +4,7 @@ import copy
 import inspect
 import json
 import math
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -67,12 +68,16 @@ def stationary(stage):
     return coordinates(stage)
 
 
-def unchanged(before, after):
+def unchanged(before, after, *, check_xy=True):
     stationary(after)
     if stage_binding(before) != stage_binding(after):
         raise ValueError("The stage reference or Stop revision changed. Capture again.")
     old = coordinates(before)
-    if not all(reached(axis, old[AXES[name]]) for name, axis in motors(after).items()):
+    if not all(
+        reached(axis, old[AXES[name]])
+        for name, axis in motors(after).items()
+        if check_xy or name == "insert"
+    ):
         raise ValueError("The stage moved during acquisition. Capture again.")
 
 
@@ -177,6 +182,13 @@ class LiveAcquisition:
         options = {}
         guard_failure = []
 
+        def operation_guard():
+            try:
+                return check.stage_operation_guard()
+            except Exception as error:
+                guard_failure.append(error)
+                raise
+
         def retry_guard():
             try:
                 return check.stage_retry_guard(target)
@@ -217,6 +229,13 @@ class LiveAcquisition:
                 if "fault_recovery" not in parameters:
                     raise ValueError("Update Sample Transfer to support stage fault recovery.")
                 options["fault_recovery"] = fault_recovery
+        if callable(getattr(check, "stage_operation_guard", None)):
+            if not {"operation_guard", "native_completion"}.issubset(
+                inspect.signature(transfer.start_coordinates).parameters
+            ):
+                raise ValueError("Update Sample Transfer to support the calibration context guard.")
+            options["operation_guard"] = operation_guard
+            options["native_completion"] = True
         check()
         before = getattr(check, "stage_reader", self.stage)()
         if callable(getattr(check, "stage_fault_recovery", None)) and (
@@ -265,6 +284,13 @@ class LiveAcquisition:
         from .records import finish_record
         from .settlement import settle_stage
 
+        scan_id = (context or {}).get("scan_id")
+        if scan_id is not None and (
+            not isinstance(scan_id, str)
+            or not re.fullmatch(r"[0-9a-f]{32}", scan_id)
+            or (context or {}).get("assumed_objective") not in ("5x", "20x", "50x")
+        ):
+            raise ValueError("The search capture context is invalid.")
         read_stage = (context or {}).get("stage_reader", self.stage)
         read_microscope = getattr(check, "microscope_reader", self.microscope)
         check()
@@ -283,11 +309,13 @@ class LiveAcquisition:
             )
         check()
         # Frames are received after settlement, not hardware exposure timestamps.
-        unchanged(before, read_stage())
+        unchanged(before, read_stage(), check_xy=scan_id is None)
         microscope = read_microscope()
-        objective = next(
+        reported_id = microscope.get("objective_id")
+        reported_objective = next(
             (k for k, v in LENS_IDS.items() if v == microscope.get("objective_id")), None
         )
+        objective = context["assumed_objective"] if scan_id else reported_objective
         if objective is None:
             raise ValueError("Select the 5x, 20x, or 50x objective before capturing.")
         instance, session = microscope.get("instance"), microscope.get("camera_session")
@@ -298,7 +326,8 @@ class LiveAcquisition:
             isinstance(initial_profile.get(k), str) and initial_profile[k] for k in ("id", "digest")
         ):
             raise ValueError("Select a complete turret calibration profile first.")
-        relative = f"sample-search/{uuid4().hex}.png"
+        folder = f"sample-search/scans/{scan_id}/captures" if scan_id else "sample-search"
+        relative = f"{folder}/{uuid4().hex}.png"
         result, completed = self.command(
             page,
             "snapshot",
@@ -312,8 +341,8 @@ class LiveAcquisition:
         )
         check()
         after = read_stage()
-        unchanged(before, after)
-        if result.get("image_space") != "raw" or result.get("objective_id") != LENS_IDS[objective]:
+        unchanged(before, after, check_xy=scan_id is None)
+        if result.get("image_space") != "raw" or result.get("objective_id") != reported_id:
             raise ValueError("The snapshot objective or raw coordinate space changed.")
         if any(
             state.get("instance") != instance or state.get("camera_session") != session
@@ -321,8 +350,8 @@ class LiveAcquisition:
         ):
             raise ValueError("The microscope process or camera session changed during acquisition.")
         if (
-            completed.get("objective_id") != LENS_IDS[objective]
-            or result.get("objective_id_after") != LENS_IDS[objective]
+            completed.get("objective_id") != reported_id
+            or result.get("objective_id_after") != reported_id
         ):
             raise ValueError("The objective changed during acquisition.")
         frame_id, fence = result.get("frame_id"), result.get("sequence_fence")
@@ -374,6 +403,19 @@ class LiveAcquisition:
             "image_url": f"/api/console/ws/sample-search/image/{ident}",
         }
         finish_record(observation, context, microscope, completed)
+        if scan_id:
+            observation.update(
+                scan_id=scan_id,
+                objective_basis="operator_prepared",
+                reported_objective=reported_objective,
+                reported_objective_id=reported_id,
+            )
+            observation["focus"] = {
+                "status": "height_retained",
+                "verified": False,
+                "source": "operator_prepared",
+                "message": "Operator-prepared focus height retained; focus was not checked.",
+            }
         from microscope.paths import private_open, run_path
 
         with private_open(run_path(relative).with_suffix(".json"), "xb") as handle:

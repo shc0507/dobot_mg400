@@ -320,6 +320,12 @@ class SampleTransfer:
 
     def _stage(self, operation):
         self._check(operation)
+        # Internal callers can fence each stage read and the next axis dispatch.
+        # Run outside the transfer lock: the guard can read other services.
+        guard = operation.get("operation_guard")
+        if guard is not None:
+            guard()
+            self._check(operation)
         stage = self.adapter.stage_state(operation["page"])
         self._check(operation)
         self._stage_context(operation, stage)
@@ -412,7 +418,9 @@ class SampleTransfer:
             if idle(axis) and axis.get("cooldown", 0) <= 0:
                 # The command result must be known before accepting even a near target.
                 if last.get("id") == command_id and last.get("result") == "ok":
-                    if not reached(axis, target, slack_counts):
+                    if not operation.get("native_completion") and not reached(
+                        axis, target, slack_counts
+                    ):
                         if receipt is not None:
                             raise PositionMiss(
                                 "The motor stopped before reaching its encoder target.",
@@ -448,6 +456,10 @@ class SampleTransfer:
                     position_with_retries(self, operation, motor, target, stage)
                 elif not reached(axis, target):
                     self._check(operation)
+                    guard = operation.get("operation_guard")
+                    if guard is not None:
+                        guard()
+                        self._check(operation)
                     params = {
                         "motor": motor,
                         "speed": min(SPEED, axis.get("max_speed", SPEED)),
@@ -471,7 +483,25 @@ class SampleTransfer:
                         raise ValueError(result.get("error") or "The stage command was refused.")
                     # A jog is relative: it starts from the firmware's own encoder sample.
                     slack = 0 if jog is None else ENCODER_NOISE_COUNTS
-                    self._wait(operation, motor, target, result.get("command_id"), slack)
+                    receipt = None
+                    if operation.get("native_completion"):
+                        from orchestrator.transfer_retry import _receipt
+
+                        _receipt(result, operation)
+                        receipt = result
+                    self._wait(
+                        operation,
+                        motor,
+                        target,
+                        result.get("command_id"),
+                        slack,
+                        receipt=receipt,
+                        fixed_positions={
+                            name: item.get("position_rotations")
+                            for name, item in motors(stage).items()
+                        },
+                        previous_command=stage.get("last_command"),
+                    )
                 self._check(operation)
                 with self.lock:
                     operation["completed_axes"] += 1
@@ -525,8 +555,19 @@ class SampleTransfer:
         retry_guard=None,
         feedback_guard=None,
         fault_recovery=None,
+        operation_guard=None,
+        native_completion=False,
     ):
         operation = self._begin(page, label, stage.get("stop_epoch"), len(targets), stage=stage)
+        if operation_guard is not None:
+            operation["operation_guard"] = operation_guard
+            operation["feedback_guard"] = lambda stage: operation_guard()
+        if native_completion:
+            operation["native_completion"] = True
+            operation["retry_limits"] = {
+                name: [axis.get("lower_limit_rotations"), axis.get("upper_limit_rotations")]
+                for name, axis in motors(stage).items()
+            }
         if position_retries:
             operation.update(
                 position_retries=position_retries,
@@ -553,6 +594,8 @@ class SampleTransfer:
         retry_guard=None,
         feedback_guard=None,
         fault_recovery=None,
+        operation_guard=None,
+        native_completion=False,
     ):
         """Move X/Y or Insert to rotations without creating or selecting a profile.
 
@@ -567,6 +610,10 @@ class SampleTransfer:
             raise ValueError("The internal feedback guard must be callable.")
         if fault_recovery is not None and not callable(fault_recovery):
             raise ValueError("The internal stage fault recovery must be callable.")
+        if operation_guard is not None and not callable(operation_guard):
+            raise ValueError("The internal operation guard must be callable.")
+        if type(native_completion) is not bool:
+            raise ValueError("Native completion must be a boolean.")
         if not isinstance(target, dict) or set(target) not in ({"x", "y"}, {"insert"}):
             raise ValueError("Send target with x and y, or insert only.")
         if not all(finite(value) for value in target.values()):
@@ -580,12 +627,14 @@ class SampleTransfer:
             raise ServiceError(409, "The stage stopped after this target was chosen.")
         if not all(target_ready(stage, motor, value) for motor, value in targets):
             raise ValueError("Auto calibrate the stage and keep targets within its current limits.")
-        if position_retries and (
+        if (position_retries or native_completion) and (
             not isinstance(stage.get("instance"), str)
             or not stage["instance"].strip()
             or type(stage.get("reference_revision")) is not int
         ):
-            raise ValueError("Position retries require the stage process and reference identities.")
+            raise ValueError(
+                "Native position completion requires the stage process and reference identities."
+            )
         return self._launch(
             page,
             target,
@@ -595,6 +644,8 @@ class SampleTransfer:
             retry_guard=retry_guard,
             feedback_guard=feedback_guard,
             fault_recovery=fault_recovery,
+            operation_guard=operation_guard,
+            native_completion=native_completion,
         )
 
     def start(self, page, target):

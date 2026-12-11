@@ -13,12 +13,25 @@ from orchestrator.sample_search.calibration_profiles import (
     calibration_compatibility,
     calibration_complete,
     import_legacy,
-    new_calibration,
     set_offset_pairs,
     set_points,
     validate_calibration,
 )
+from orchestrator.sample_search.calibration_profiles import (
+    new_calibration as create_calibration,
+)
 from orchestrator.sample_search.profiles import new_profile, set_lens
+
+
+def new_calibration(kind, *args, **kwargs):
+    """Keep historical paired-profile fixtures explicit after new position profiles."""
+    if kind != "offset" or "bindings" not in kwargs:
+        return create_calibration(kind, *args, **kwargs)
+    binding = kwargs.pop("bindings")
+    result = create_calibration(kind, *args, **kwargs)
+    result.update(schema_version=1, bindings=binding, lenses={})
+    result.pop("positions")
+    return validate_calibration(result)
 
 
 def bindings():
@@ -175,7 +188,7 @@ def test_separate_profiles_readiness_bindings_and_recalculated_diagnostics():
     other = new_calibration("offset", bindings=bindings())
     assert other["name"].startswith("Lens Offsets ")
     other = set_offset_pairs(other, "20x", offsets()[:1])
-    assert not other["lenses"]["20x"]["fit"]["ready"]
+    assert other["lenses"]["20x"]["fit"]["ready"]
     for lens in ("20x", "50x"):
         other = set_offset_pairs(other, lens, offsets())
     assert calibration_complete(other)

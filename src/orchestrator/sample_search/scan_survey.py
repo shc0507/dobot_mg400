@@ -17,14 +17,14 @@ def _score(candidate):
     )
 
 
-def record_view(runtime, observation, result, index):
-    run = runtime.run
+def view_row(run, observation, result, index=None):
+    """Build image evidence without claiming that a grid field was visited."""
     candidates = [item for item in result.get("candidates", []) if _score(item) is not None]
     candidate = max(candidates, key=_score, default=None)
     score = _score(candidate) if candidate else None
-    row = {
-        "tile_id": str(index),
-        "index": index,
+    return {
+        "tile_id": str(index) if index is not None else "current_view",
+        "index": index if index is not None else -1,
         "observation_id": observation["id"],
         "artifact": observation["artifact"],
         "width": observation["width"],
@@ -32,7 +32,9 @@ def record_view(runtime, observation, result, index):
         "captured_at": observation.get("captured_at"),
         "position_rotations": copy.deepcopy(observation["position_rotations"]),
         "capture_position_rotations": copy.deepcopy(observation["position_rotations"]),
-        "target_rotations": copy.deepcopy(run["grid"]["points"][index]),
+        "target_rotations": copy.deepcopy(
+            run["grid"]["points"][index] if index is not None else observation["position_rotations"]
+        ),
         "footprint": footprint(run["grid"], observation["position_rotations"]),
         "focus": copy.deepcopy(observation.get("focus")),
         "match_status": result["status"],
@@ -47,6 +49,11 @@ def record_view(runtime, observation, result, index):
             if key != "correspondences"
         },
     }
+
+
+def record_view(runtime, observation, result, index):
+    run = runtime.run
+    row = view_row(run, observation, result, index)
     rows = [*run["tiles"], row]
     distinct = {}
     for item in rows:
@@ -59,9 +66,11 @@ def record_view(runtime, observation, result, index):
     ranked = sorted(distinct.values(), key=lambda item: (-item["confidence_score"], item["index"]))
     grid = copy.deepcopy(run["grid"])
     grid.update(completed=index + 1, next_index=index + 1, remaining=grid["total"] - index - 1)
+    extra = [item for item in run.get("observations", []) if item.get("kind")]
     runtime.update(
         tiles=rows,
-        observations=[
+        observations=extra
+        + [
             {
                 key: item[key]
                 for key in (
@@ -79,7 +88,7 @@ def record_view(runtime, observation, result, index):
         candidates=ranked[:5],
         top_candidates=copy.deepcopy(ranked[:5]),
         grid=grid,
-        views_used=len(rows),
+        views_used=len(extra) + len(rows),
     )
 
 

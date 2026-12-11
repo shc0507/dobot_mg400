@@ -86,7 +86,8 @@ RECORDING_ACTIONS = (
     "set_stabilization",
 )
 # Commands that use only the microscope camera. Their failures do not stop motors.
-CAMERA_ACTIONS = (*RECORDING_ACTIONS, "snapshot")
+CAMERA_SETTINGS_ACTIONS = ("set_camera_settings", "auto_white_balance")
+CAMERA_ACTIONS = (*RECORDING_ACTIONS, *CAMERA_SETTINGS_ACTIONS, "snapshot")
 
 
 @dataclass(frozen=True)
@@ -629,15 +630,49 @@ class _DemoCapture:
     def __init__(self, port):
         self._camera = _DemoCamera(port).open()
         self._closed = threading.Event()
+        self._settings_lock = threading.Lock()
+        self._settings = {"auto_exposure": 0, "exposure_us": 10000, "gain": 100}
+        self.white_balance_requests = 0
         self.width = self.height = 200
         self.sdk_camera = SimpleNamespace(
-            get_AutoExpoEnable=lambda: False,
-            put_AutoExpoEnable=lambda _value: None,
-            get_ExpoTime=lambda: 10000,
-            put_ExpoTime=lambda _value: None,
-            get_ExpoAGain=lambda: 100,
-            put_ExpoAGain=lambda _value: None,
+            get_AutoExpoEnable=lambda: self._settings["auto_exposure"],
+            put_AutoExpoEnable=lambda value: self._settings.update(auto_exposure=int(value)),
+            get_ExpoTime=lambda: self._settings["exposure_us"],
+            put_ExpoTime=lambda value: self._settings.update(exposure_us=value),
+            get_ExpTimeRange=lambda: (100, 1000000, 10000),
+            get_ExpoAGain=lambda: self._settings["gain"],
+            put_ExpoAGain=lambda value: self._settings.update(gain=value),
+            get_ExpoAGainRange=lambda: (100, 500, 100),
+            get_TempTint=lambda: (6503, 1000),
+            AwbOnce=self._request_white_balance,
         )
+
+    def _request_white_balance(self):
+        self.white_balance_requests += 1
+
+    def get_camera_settings(self):
+        from toupcam_camera.settings import read_settings
+
+        with self._settings_lock:
+            if self._closed.is_set():
+                raise RuntimeError("Demo camera is closed")
+            return read_settings(self.sdk_camera)
+
+    def configure_camera(self, settings, *, cancel=None):
+        from toupcam_camera.settings import configure
+
+        with self._settings_lock:
+            if self._closed.is_set():
+                raise RuntimeError("Demo camera is closed")
+            return configure(self.sdk_camera, settings, cancel=cancel)
+
+    def auto_white_balance(self, *, cancel=None):
+        from toupcam_camera.settings import white_balance_once
+
+        with self._settings_lock:
+            if self._closed.is_set():
+                raise RuntimeError("Demo camera is closed")
+            return white_balance_once(self.sdk_camera, cancel=cancel)
 
     def read(self, timeout=0.5):
         if self._closed.wait(min(0.04, timeout)):
@@ -1144,7 +1179,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             "objective_nudge": {"steps": parameter("integer", enum=list(NUDGE_STEPS))},
             "autofocus": {
                 "mode": parameter("string", enum=["full", "local"]),
-                "current_height": parameter("boolean", default=False),
+                "current_height": parameter("boolean", default=True),
                 "focus_roi": parameter(
                     "object",
                     properties={
@@ -1156,7 +1191,6 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 ),
             },
             "focus_move": {"steps": parameter("integer", minimum=-(2**31), maximum=2**31 - 1)},
-            "rough_focus_5x": {},
             "autofocus_sequence": {},
             "snapshot": {
                 "path": parameter("string", minLength=1),
@@ -1171,6 +1205,12 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 self._recording_parameters(), enabled=parameter("boolean")
             ),
             "set_stabilization": {"enabled": parameter("boolean")},
+            "set_camera_settings": {
+                "auto_exposure": parameter("boolean"),
+                "exposure_us": parameter("integer", minimum=1),
+                "gain": parameter("integer", minimum=1),
+            },
+            "auto_white_balance": {},
         }
         for name in ("select_objective", "autofocus", "snapshot"):
             specifications[name]["expected_instance"] = parameter("string", minLength=1)
@@ -1192,7 +1232,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                         properties=properties,
                         required=(
                             []
-                            if name == "snapshot"
+                            if name in ("snapshot", "set_camera_settings")
                             else ["id"]
                             if name == "select_objective"
                             else ["mode"]
@@ -1204,6 +1244,7 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                             else list(properties)
                         ),
                         additionalProperties=False,
+                        **({"minProperties": 1} if name == "set_camera_settings" else {}),
                     )
                 )
                 for name, properties in specifications.items()
@@ -1335,6 +1376,70 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             with self._frame_condition:
                 self._frame_reads -= 1
                 self._frame_condition.notify_all()
+
+    def camera_settings(self):
+        """Read capabilities on demand from the owned camera without acquiring control."""
+        with self._frame_condition:
+            if self._closed or not self._started:
+                raise ServiceError(503, "Microscope service is closed")
+            owner = self._camera
+            if owner is None or not owner.is_open:
+                raise ServiceError(503, "Microscope camera is unavailable")
+            if self._frame_reads >= 4:
+                raise ServiceError(503, "Microscope frame readers are busy")
+            self._frame_reads += 1
+            session, instance = self._camera_session, self.events.instance
+        try:
+            reader = getattr(owner, "get_camera_settings", None)
+            if not callable(reader):
+                raise ServiceError(503, "Microscope camera settings are unavailable")
+            settings = reader()
+            with self._lock:
+                self._check_camera_identity(owner, session, instance)
+                return self._camera_settings_result(settings, session, instance)
+        except ServiceError:
+            raise
+        except Exception as error:
+            raise ServiceError(503, "Microscope camera settings could not be read") from error
+        finally:
+            with self._frame_condition:
+                self._frame_reads -= 1
+                self._frame_condition.notify_all()
+
+    def _check_camera_identity(self, owner, session, instance):
+        if (
+            self._closed
+            or not self._started
+            or self._camera is not owner
+            or not owner.is_open
+            or self._camera_session != session
+            or self.events.instance != instance
+        ):
+            raise ServiceError(409, "Microscope camera changed; refresh camera settings")
+
+    def _camera_settings_result(self, settings, session, instance):
+        return {
+            "instance": instance,
+            "camera_session": session,
+            "demo": self.demo,
+            "settings": settings,
+        }
+
+    def _camera_settings_command(self, job):
+        self._check_job(job)
+        with self._lock:
+            self._check_camera_identity(job.camera_owner, job.camera_session, job.camera_instance)
+        if job.action == "set_camera_settings":
+            settings = job.camera_owner.configure_camera(job.args, cancel=job.cancel)
+        else:
+            settings = job.camera_owner.auto_white_balance(cancel=job.cancel)
+        self._check_job(job)
+        with self._lock:
+            self._check_camera_identity(job.camera_owner, job.camera_session, job.camera_instance)
+            result = self._camera_settings_result(settings, job.camera_session, job.camera_instance)
+        if job.action == "auto_white_balance":
+            result.update(status="requested", message="White balance requested.")
+        return result
 
     def read_frame(
         self, camera, *, after_id=None, timeout=0.5, preview=False, png=False, native_preview=False
@@ -1637,6 +1742,20 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
         if action in RECORDING_ACTIONS:
             self._recording_arguments(action, args)
             return
+        if action in CAMERA_SETTINGS_ACTIONS:
+            allowed = (
+                {"auto_exposure", "exposure_us", "gain"}
+                if action == "set_camera_settings"
+                else set()
+            )
+            if set(args) - allowed or (action == "set_camera_settings" and not args):
+                raise ValueError("Unexpected or missing camera settings parameters")
+            if "auto_exposure" in args and type(args["auto_exposure"]) is not bool:
+                raise ValueError("auto_exposure must be a boolean")
+            for key in ("exposure_us", "gain"):
+                if key in args and (type(args[key]) is not int or args[key] < 1):
+                    raise ValueError(f"{key} must be a positive integer")
+            return
         required = {
             "select_objective": {"id"},
             "objective_nudge": {"steps"},
@@ -1766,14 +1885,19 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
                 copy.deepcopy(args),
                 _AuthorityCancel(self._clock, deadline),
             )
+            if action in CAMERA_SETTINGS_ACTIONS:
+                if self._camera is None or not self._camera.is_open:
+                    raise ServiceError(503, "Microscope camera is unavailable")
+                job.camera_owner = self._camera
+                job.camera_session = self._camera_session
+                job.camera_instance = self.events.instance
             if profile is not None:
                 job.turret_profile = profile
                 job.focus_travel_limit = self._focus_travel_limit
                 job.focus_travel_used = 0
-                job.manual_focus_limit = self._focus_travel_limit
                 job.autofocus_half_ranges = dict(enumerate(self._autofocus_range_values().values()))
                 if action == "autofocus_sequence":
-                    job.focus_travel_limit += 16 * sum(job.autofocus_half_ranges.values())
+                    job.focus_travel_limit = 16 * sum(job.autofocus_half_ranges.values())
             self._job = job
             self._seq += 1
             thread = threading.Thread(
@@ -1955,7 +2079,6 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
         return result
 
     def _autofocus_sequence(self, job, motor):
-        self._rough_position_5x(job)
         results = []
         for objective in OBJECTIVE_ORDER:
             self._check_job(job)
@@ -2192,16 +2315,14 @@ class MicroscopeService(TurretCalibrationMixin, VisualFocusMixin, FocusTravelMix
             elif job.action == "objective_nudge":
                 result = self._nudge(job)
             elif job.action == "autofocus":
-                if self._objective_id == 0 and not job.args.get("current_height", False):
-                    self._rough_position_5x(job)
                 result = self._autofocus(job, motor)
                 self._remember_autofocus(job, result)
             elif job.action == "autofocus_sequence":
                 result = self._autofocus_sequence(job, motor)
-            elif job.action == "rough_focus_5x":
-                result = self._rough_position_5x(job)
             elif job.action == "snapshot":
                 result = self._save_snapshot(job)
+            elif job.action in CAMERA_SETTINGS_ACTIONS:
+                result = self._camera_settings_command(job)
             elif job.action in RECORDING_ACTIONS:
                 result = self._recording_command(job)
             self._check_job(job)

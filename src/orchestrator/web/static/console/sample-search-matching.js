@@ -1,4 +1,4 @@
-/* Saved reference images and image-only matching. No device commands. */
+/* Calibration Test Images and image-only matching. No device commands. */
 (function (root, factory) {
   const exported = factory(root);
   if (typeof module === "object" && module.exports) module.exports = exported;
@@ -11,49 +11,49 @@
   const i18n = {
     en: {
       threshold: "Acceptance threshold (0–100)", thresholdHelp: "Default 60. Lower values accept weaker evidence. Change this value, then select Test matching to calculate a new result.", thresholdInvalid: "Enter an acceptance threshold from 0 to 100.", thresholdChanged: "Threshold changed. Select Test matching to evaluate it. The result below still uses its saved threshold.", confidence: "Confidence score", confidenceHelp: "A combined matching-quality score, not a probability that the target is correct. Image geometry checks still apply.", accepted: "Meets threshold", belowThreshold: "Below threshold", low_confidence: "Below threshold", savedThreshold: "Result threshold", factors: "Score breakdown", agreement: "Consistent matches", support: "Number of supporting points", accuracy: "Geometric accuracy", spread: "Feature spread", weight: "weight", confidenceUnknown: "This report has no confidence score.",
-      references: "Reference images", matching: "Test matching", set: "Reference set", name: "Set name", chip: "Chip ID (optional)", clear: "Clear message",
-      newSet: "New reference set", save: "Save changes", remove: "Delete set", reload: "Reload saved set", none: "No saved reference sets", saved: "Saved", unsaved: "Unsaved changes", saving: "Saving…", revision: "Revision",
-      deleteConfirm: "Delete this reference set and all its images?", discardConfirm: "Discard unsaved changes to this reference set?", nameError: "Enter a reference set name.",
-      objective: "Objective", upload: "Upload reference image", uploadTest: "Upload test image", fileHelp: "PNG or JPEG, up to 20 MiB.", fileError: "Select a PNG or JPEG image up to 20 MiB.", decodeError: "The image cannot be opened.",
+      references: "Test Images", matching: "Test matching", set: "Test image set", name: "Set name", chip: "Chip ID (optional)", clear: "Clear message",
+      newSet: "New test image set", save: "Save changes", remove: "Delete test image set", reload: "Reload test image set", none: "No saved test image sets", saved: "Saved", unsaved: "Unsaved changes", saving: "Saving…", revision: "Revision",
+      deleteConfirm: "Delete this test image set and all its images?", discardConfirm: "Discard unsaved changes to this test image set?", nameError: "Enter a test image set name.",
+      objective: "Objective", upload: "Upload test image", uploadTest: "Upload test image", fileHelp: "PNG or JPEG, up to 20 MiB.", fileError: "Select a PNG or JPEG image up to 20 MiB.", decodeError: "The image cannot be opened.",
       pixelLimit: "Image must contain at most 40,000,000 pixels.",
-      referenceEmpty: "Upload a reference image for this objective.", testEmpty: "Upload a test image or capture a microscope image.", anchor: "Anchor", roi: "Match region", exclusion: "Exclude region", clearExclusions: "Clear exclusions", fullImage: "Use full image",
+      referenceEmpty: "Upload a test image for this objective.", testEmpty: "Upload a test image or capture a microscope image.", anchor: "Anchor", roi: "Match region", exclusion: "Exclude region", clearExclusions: "Clear exclusions", fullImage: "Use full image",
       editHelp: "Click to place the anchor. Select Match region or Exclude region, then drag a rectangle. Coordinates use raw-image pixels.", anchorX: "Anchor X (px)", anchorY: "Anchor Y (px)", left: "Left (px)", top: "Top (px)", width: "Width (px)", height: "Height (px)",
       geometryError: "Keep the anchor inside the match region and outside excluded regions. Keep all rectangles inside the image with positive width and height. Use at most 32 excluded regions.", exclusions: "Excluded regions", noExclusions: "No excluded regions.", removeRegion: "Remove", imageMissing: "Image unavailable.",
-      independent: "Each objective has its own reference image, anchor, match region, and exclusions. Save changes to make them available for matching.",
+      independent: "Each objective has its own test image, anchor, match region, and exclusions. Save changes to make them available for matching.",
       matchHelp: "Load a saved reference, then upload or capture a test image. Matching does not move equipment or verify the chip's physical position.", capture: "Capture microscope image", captureHelp: "Capture uses the current microscope objective. It does not run autofocus.",
       latestNone: "No captured raw frame is available.", lensMismatch: "The captured image uses a different objective. Select the matching objective and capture again.", selectedFrame: "Selected test image", uploaded: "Uploaded image", captured: "Captured raw frame", unknown: "Unavailable",
       start: "Test matching", cancel: "Cancel matching", idle: "Ready", running: "Matching…", complete: "Complete", failed: "Failed", cancelled: "Cancelled", noResult: "Run a test to inspect the result.",
       matched: "Matched", ambiguous: "Ambiguous", no_match: "No match", result: "Matching result", candidate: "Candidate", candidateHelp: "Candidate overlays are evidence for inspection. An ambiguous result remains ambiguous when a candidate is selected.",
       rotation: "Rotation (°)", scale: "Scale", inliers: "Inliers", error: "Reprojection error (px)", target: "Target anchor (px)", export: "Export result", rawJSON: "Result JSON", reference: "Reference", testImage: "Test image",
-      points: "Correspondences", overlayHelp: "Yellow: anchor and matched region. Blue: match region. Red: excluded regions. Numbered dots pair corresponding features.", pendingCapture: "Waiting for a new microscope image…", refresh: "Refresh references", stale: "The saved set changed. Reload it to discard these edits and use the saved version.",
-      savedSets: "Saved reference sets", drafts: "Unsaved drafts", edit: "Load / Edit", resume: "Continue editing", discard: "Remove draft", draftHelp: "Drafts exist only in this page. They are unavailable in Test matching.",
-      editorEmpty: "Load a saved set or create a new reference set.", noImages: "No images", load: "Load reference", loadFirst: "Select a saved set and objective, then click Load reference.", loaded: "Loaded saved reference", referenceChanged: "The loaded reference changed or was deleted. Load a saved reference again.",
-      savedImageMissing: "This saved set has no image for the selected objective.", captureFailed: "The microscope image was not captured. Check acquisition status and try again.", captureInvalid: "The new capture has no usable image. Capture again.", previousResult: "Previous result (earlier inputs)", exportPrevious: "Export previous result", editor: "Reference editor", updated: "Updated",
+      points: "Correspondences", overlayHelp: "Yellow: anchor and matched region. Blue: match region. Red: excluded regions. Numbered dots pair corresponding features.", pendingCapture: "Waiting for a new microscope image…", refresh: "Refresh test images", stale: "The saved set changed. Reload it to discard these edits and use the saved version.",
+      savedSets: "Saved test image sets", drafts: "Unsaved drafts", edit: "Load / Edit", resume: "Continue editing", discard: "Remove draft", draftHelp: "Drafts exist only in this page. They are unavailable in Test matching.",
+      editorEmpty: "Load a saved set or create a new test image set.", noImages: "No images", load: "Load reference", loadFirst: "Select a saved set and objective, then click Load reference.", loaded: "Loaded saved reference", referenceChanged: "The loaded reference changed or was deleted. Load a saved reference again.",
+      savedImageMissing: "This saved set has no image for the selected objective.", captureFailed: "The microscope image was not captured. Check acquisition status and try again.", captureInvalid: "The new capture has no usable image. Capture again.", previousResult: "Previous result (earlier inputs)", exportPrevious: "Export previous result", editor: "Test image editor", updated: "Updated",
     },
     zh: {
       threshold: "接受阈值（0–100）", thresholdHelp: "默认 60。降低阈值会接受较弱的证据。修改后点击测试匹配，重新计算结果。", thresholdInvalid: "请输入 0 到 100 的接受阈值。", thresholdChanged: "阈值已修改。点击测试匹配才能重算。下方结果仍使用已存阈值。", confidence: "置信分数", confidenceHelp: "这是综合匹配质量分数，不是目标正确的概率。图像几何检查仍适用。", accepted: "达到阈值", belowThreshold: "低于阈值", low_confidence: "低于阈值", savedThreshold: "结果阈值", factors: "分数明细", agreement: "一致匹配比例", support: "支持点数量", accuracy: "几何精度", spread: "特征分布", weight: "权重", confidenceUnknown: "此报告没有置信分数。",
-      references: "参考图像", matching: "匹配测试", set: "参考集", name: "参考集名称", chip: "芯片 ID（可选）", clear: "清除消息",
-      newSet: "新建参考集", save: "保存修改", remove: "删除参考集", reload: "重新加载已存参考集", none: "没有已存参考集", saved: "已保存", unsaved: "未保存", saving: "保存中…", revision: "版本",
-      deleteConfirm: "删除此参考集及其全部图像？", discardConfirm: "放弃此参考集的未存修改？", nameError: "请输入参考集名称。",
-      objective: "物镜", upload: "上传参考图像", uploadTest: "上传测试图像", fileHelp: "PNG 或 JPEG，最大 20 MiB。", fileError: "请选择不超过 20 MiB 的 PNG 或 JPEG 图像。", decodeError: "无法打开图像。",
+      references: "测试图像", matching: "匹配测试", set: "测试图像集", name: "测试图像集名称", chip: "芯片 ID（可选）", clear: "清除消息",
+      newSet: "新建测试图像集", save: "保存修改", remove: "删除测试图像集", reload: "重新加载已存测试图像集", none: "没有已存测试图像集", saved: "已保存", unsaved: "未保存", saving: "保存中…", revision: "版本",
+      deleteConfirm: "删除此测试图像集及其全部图像？", discardConfirm: "放弃此测试图像集的未存修改？", nameError: "请输入测试图像集名称。",
+      objective: "物镜", upload: "上传测试图像", uploadTest: "上传测试图像", fileHelp: "PNG 或 JPEG，最大 20 MiB。", fileError: "请选择不超过 20 MiB 的 PNG 或 JPEG 图像。", decodeError: "无法打开图像。",
       pixelLimit: "图像不得超过 40,000,000 像素。",
-      referenceEmpty: "请上传此物镜的参考图像。", testEmpty: "上传测试图像，或采集显微镜图像。", anchor: "锚点", roi: "匹配区域", exclusion: "排除区域", clearExclusions: "清除排除区域", fullImage: "使用整张图像",
+      referenceEmpty: "请上传此物镜的测试图像。", testEmpty: "上传测试图像，或采集显微镜图像。", anchor: "锚点", roi: "匹配区域", exclusion: "排除区域", clearExclusions: "清除排除区域", fullImage: "使用整张图像",
       editHelp: "点击设置锚点。选择匹配区域或排除区域后，拖动绘制矩形。坐标单位为原始图像像素。", anchorX: "锚点 X（px）", anchorY: "锚点 Y（px）", left: "左边界（px）", top: "上边界（px）", width: "宽度（px）", height: "高度（px）",
       geometryError: "锚点必须在匹配区域内，且不能在排除区域内。矩形必须在图像内，宽度和高度必须为正值。排除区域最多 32 个。", exclusions: "排除区域", noExclusions: "没有排除区域。", removeRegion: "移除", imageMissing: "图像不可用。",
-      independent: "各物镜分别保存参考图像、锚点、匹配区域和排除区域。保存后才能加载修改内容进行匹配。",
+      independent: "各物镜分别保存测试图像、锚点、匹配区域和排除区域。保存后才能加载修改内容进行匹配。",
       matchHelp: "加载已存参考图像，再上传或采集测试图像。匹配不移动设备，也不能确认芯片的实际位置。", capture: "采集显微镜图像", captureHelp: "采集使用显微镜当前物镜，不运行自动对焦。",
       latestNone: "没有已采集的原始图像。", lensMismatch: "已采集图像的物镜不同。请选择对应物镜，再重新采集。", selectedFrame: "所选测试图像", uploaded: "上传图像", captured: "已采集原始图像", unknown: "不可用",
       start: "测试匹配", cancel: "取消匹配", idle: "就绪", running: "匹配中…", complete: "已完成", failed: "失败", cancelled: "已取消", noResult: "运行测试后查看结果。",
       matched: "已匹配", ambiguous: "结果不确定", no_match: "未匹配", result: "匹配结果", candidate: "候选", candidateHelp: "可选择候选查看图像证据。选择候选不会改变不确定的结果。",
       rotation: "旋转（°）", scale: "缩放", inliers: "内点", error: "重投影误差（px）", target: "目标锚点（px）", export: "导出结果", rawJSON: "结果 JSON", reference: "参考图像", testImage: "测试图像",
-      points: "对应特征点", overlayHelp: "黄色：锚点和匹配区域。蓝色：参考匹配区域。红色：排除区域。相同编号表示对应特征点。", pendingCapture: "等待新的显微镜图像…", refresh: "刷新参考集", stale: "已存参考集已更改。重新加载会放弃当前修改，并使用已存版本。",
-      savedSets: "已存参考集", drafts: "未存草稿", edit: "加载 / 编辑", resume: "继续编辑", discard: "移除草稿", draftHelp: "草稿仅保留在当前页面，不能用于匹配测试。",
-      editorEmpty: "请加载已存参考集，或新建参考集。", noImages: "没有图像", load: "加载参考图像", loadFirst: "选择已存参考集和物镜，再点击加载参考图像。", loaded: "已加载参考图像", referenceChanged: "已加载的参考集已更改或删除。请重新加载已存参考图像。",
-      savedImageMissing: "此参考集没有所选物镜的图像。", captureFailed: "未采集到显微镜图像。请检查采集状态后重试。", captureInvalid: "新采集记录没有可用图像。请重新采集。", previousResult: "上次结果（较早的输入）", exportPrevious: "导出上次结果", editor: "参考图像编辑", updated: "更新时间",
+      points: "对应特征点", overlayHelp: "黄色：锚点和匹配区域。蓝色：参考匹配区域。红色：排除区域。相同编号表示对应特征点。", pendingCapture: "等待新的显微镜图像…", refresh: "刷新测试图像集", stale: "已存测试图像集已更改。重新加载会放弃当前修改，并使用已存版本。",
+      savedSets: "已存测试图像集", drafts: "未存草稿", edit: "加载 / 编辑", resume: "继续编辑", discard: "移除草稿", draftHelp: "草稿仅保留在当前页面，不能用于匹配测试。",
+      editorEmpty: "请加载已存测试图像集，或新建测试图像集。", noImages: "没有图像", load: "加载参考图像", loadFirst: "选择已存测试图像集和物镜，再点击加载参考图像。", loaded: "已加载参考图像", referenceChanged: "已加载的测试图像集已更改或删除。请重新加载已存参考图像。",
+      savedImageMissing: "此测试图像集没有所选物镜的图像。", captureFailed: "未采集到显微镜图像。请检查采集状态后重试。", captureInvalid: "新采集记录没有可用图像。请重新采集。", previousResult: "上次结果（较早的输入）", exportPrevious: "导出上次结果", editor: "测试图像编辑", updated: "更新时间",
     },
   };
   const copy = value => JSON.parse(JSON.stringify(value));
-  const defaultName = (date = new Date()) => "Reference " + [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+  const defaultName = (date = new Date()) => "Test Images " + [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
   const finite = value => value !== "" && value !== null && value !== undefined && Number.isFinite(Number(value));
   const pointValid = (point, image) => Array.isArray(point) && point.length === 2 && point.every(finite) && point[0] >= 0 && point[1] >= 0 && point[0] < image?.width && point[1] < image?.height;
   const rectValid = (rect, image) => Array.isArray(rect) && rect.length === 4 && rect.every(finite) && rect[0] >= 0 && rect[1] >= 0 && rect[2] > 0 && rect[3] > 0 && Number(rect[0]) + Number(rect[2]) <= image?.width && Number(rect[1]) + Number(rect[3]) <= image?.height;

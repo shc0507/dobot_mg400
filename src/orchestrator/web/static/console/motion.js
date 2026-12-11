@@ -770,6 +770,8 @@
       refs.wristUp = el("button", { type: "button", role: "switch", class: "mo-switch mo-small", "aria-checked": "false",
         onclick: () => { model.armUp = !model.armUp; drawWrist(); } },
         el("span", { class: "mo-knob", "aria-hidden": "true" }), el("span", { text: t("wrist.up") }));
+      refs.wristTwin = el("span", { class: "mo-wrist-twin", text: t("wrist.twin"), hidden: true });
+      refs.wristCup = el("b", { class: "mo-wrist-cup", role: "status", hidden: true });
       const poseReading = (axis, i) => el("div", { class: "mo-reading" }, el("span", { text: axis.toUpperCase() }),
         el("span", { class: "mo-pose-value" }, refs.pose[i], el("span", { class: "mo-unit", text: axis === "r" ? "°" : "mm" })));
       refs.joints = [0, 1, 2, 3].map(() => el("b", { class: "mo-num-small mo-deg" }));
@@ -784,7 +786,7 @@
         el("div", { class: "mo-arm-position", role: "group", "aria-label": t("pose.actual") },
           el("div", { class: "mo-xy-heading" }, el("span", { text: t("pose.xy") }), refs.armXYState),
           el("div", { class: "mo-pose" }, ...AXES.slice(0, 2).map(poseReading)),
-          refs.wristSlot, refs.wristUp,
+          refs.wristSlot, el("div", { class: "mo-wrist-row" }, refs.wristUp, refs.wristTwin, refs.wristCup),
           el("div", { class: "mo-pose mo-zr-readings" }, poseReading("z", 2), poseReading("r", 3))),
         el("div", { class: "mo-joints", role: "group", "aria-label": t("pose.joints") },
           ...refs.joints.map((node, i) => el("div", { class: "mo-reading" }, el("span", { text: "J" + (i + 1) }), node))),
@@ -1162,7 +1164,15 @@
         refs.wristUp.setAttribute("aria-checked", model.armUp ? "true" : "false");
         refs.wristUp.className = "mo-switch mo-small" + (model.armUp ? " mo-on" : "");
       }
-      refs.wrist?.update(wristView());
+      const view = wristView();
+      refs.wrist?.update(view);
+      if (refs.wristCup) {
+        const cup = refs.wrist ? view?.cup : null;
+        refs.wristCup.hidden = !cup;
+        refs.wristCup.textContent = cup ? t("wrist.cup", { mm: cup.height_mm.toFixed(1) }) : "";
+        refs.wristCup.setAttribute("data-stale", String(Boolean(view?.stale)));
+        refs.wristTwin.hidden = !(refs.wrist && view?.render);
+      }
     }
 
     function pickView(station, view) {

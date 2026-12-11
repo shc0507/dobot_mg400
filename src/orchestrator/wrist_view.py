@@ -5,7 +5,9 @@ pixel for an arm pose. This module casts those lines against the fixed parts of 
 ``twin-collision`` world (``orchestrator.collision.WORLD``), with the stage parts at their
 model joint values. It returns:
 
-- ``grid``: lines of constant arm X and Y on flat, level surfaces, in image coordinates.
+- ``grid``: lines of constant arm X and Y on the main flat, level surface in the middle of the
+  picture (the height with most flat hits), in image coordinates, and 1 ruler for each axis:
+  the ticks where those lines, on the plane of that surface, meet an image edge.
 - ``cup``: the point straight below the cup on the first surface, its pixel and the height
   of the cup tip above it.
 - ``up_deg``: the turn of the image that puts arm +X up.
@@ -34,7 +36,10 @@ RENDER = (128, 72)  # rays across and down for the picture
 LEVEL = 0.97  # |normal z| of a flat, level surface
 SAME_SURFACE_MM = 2.0  # height spread of the 4 corners of 1 grid cell on 1 surface
 RANGE_MM = 500.0  # the grid covers surfaces nearer than this to the lens
+PLANE_MM = 3.0  # the grid covers flat surfaces within this height of the main surface
 STEPS_MM = (5, 10, 20, 50, 100)
+LINES = 10  # at most this many lines of 1 axis across the image width on that surface
+EDGE_SAMPLES = 49
 POSE_ROUND = (0.5, 0.5, 0.5, 1.0)  # x, y, z mm and r deg: a smaller change uses the cache
 STAGE_ROUND_MM = 0.2
 
@@ -110,7 +115,7 @@ def _segments(x, y, values, valid, level):
 
 def _step(span):
     for step in STEPS_MM:
-        if span / step <= 12:
+        if span / step <= LINES:
             return step
     return STEPS_MM[-1]
 
@@ -221,28 +226,24 @@ class WristView:
             - np.minimum.reduce([z[:-1, :-1], z[:-1, 1:], z[1:, 1:], z[1:, :-1]])
         ) < SAME_SURFACE_MM
         ix, iy = image[:, 0].reshape(down, across), image[:, 1].reshape(down, across)
-        grid = {"step_mm": None, "lines": []}
-        if flat.any():
-            # The point of each cell, with 1 cell's height spread: only the corners of cells
-            # on 1 flat surface take part.
-            valid = flat.copy()
+        grid = {"step_mm": None, "lines": [], "rulers": []}
+        surface = self._main_surface(z, flat)
+        if surface is not None:
+            # Only the corners of cells on the flat surface at the height below the cup.
+            valid = flat & (np.abs(z - surface) < PLANE_MM)
             valid[:-1, :-1] &= spread[:-1, :-1]
-            xs, ys = hits[:, 0].reshape(down, across), hits[:, 1].reshape(down, across)
-            # The image width in mm at the distance of the middle of the picture.
-            seen = distance.reshape(down, across)
-            middle = seen[down // 3 : 2 * down // 3, across // 3 : 2 * across // 3]
-            middle = middle[np.isfinite(middle)]
-            # The nearer surfaces count: a far floor in the middle must not widen the grid.
-            near = np.percentile(middle if len(middle) else distance[np.isfinite(distance)], 25)
-            span = near * self._size[0] / self._model["camera_matrix"][0, 0]
-            step = _step(max(span, 1.0))
+            lens = origin[2] - surface
+            step = _step(max(lens * self._size[0] / self._model["camera_matrix"][0, 0], 1.0))
             grid["step_mm"] = step
-            for axis, values in (("x", xs), ("y", ys)):
-                low, high = np.nanmin(values[flat]), np.nanmax(values[flat])
-                for mm in range(int(math.ceil(low / step)) * step, int(high) + 1, step):
-                    segments = _segments(ix, iy, values, valid, mm)
-                    if segments:
-                        grid["lines"].append({"axis": axis, "mm": mm, "segments": segments})
+            xs, ys = hits[:, 0].reshape(down, across), hits[:, 1].reshape(down, across)
+            if valid.any():
+                for axis, values in (("x", xs), ("y", ys)):
+                    low, high = np.nanmin(values[valid]), np.nanmax(values[valid])
+                    for mm in range(int(math.ceil(low / step)) * step, int(high) + 1, step):
+                        segments = _segments(ix, iy, values, valid, mm)
+                        if segments:
+                            grid["lines"].append({"axis": axis, "mm": mm, "segments": segments})
+            grid["rulers"] = self._rulers(pose, surface, step)
         result = {
             "aspect": self.aspect,
             "pose": list(pose),
@@ -254,17 +255,87 @@ class WristView:
             result["render"] = self._render(pose)
         return result
 
-    def _cup(self, pose):
-        """The surface below the cup tip, its pixel and the height of the tip above it."""
+    @staticmethod
+    def _main_surface(z, flat):
+        """The height (2 mm bins) with most flat hits in the middle half of the picture."""
+        down, across = z.shape
+        middle = (slice(down // 4, 3 * down // 4), slice(across // 4, 3 * across // 4))
+        heights = z[middle][flat[middle]]
+        if not len(heights):
+            heights = z[flat]
+        if not len(heights):
+            return None
+        bins = np.round(heights / 2.0)
+        values, counts = np.unique(bins, return_counts=True)
+        mode = values[counts.argmax()]
+        return float(np.median(heights[bins == mode]))
+
+    def _surface_below(self, pose):
+        """The z of the first surface straight below the cup tip, or None."""
         tip = np.array([pose[0], pose[1], pose[2] - TIP_MM])
         distance, _ = _hit(tip, np.array([[0.0, 0.0, -1.0]]), self._shapes)
-        if not np.isfinite(distance[0]):
+        return float(tip[2] - distance[0]) if np.isfinite(distance[0]) else None
+
+    def _cup(self, pose):
+        """The surface below the cup tip, its pixel and the height of the tip above it."""
+        surface = self._surface_below(pose)
+        if surface is None:
             return None
-        surface = tip[2] - distance[0]
         pixel = self._pixel(pose, pose[:2], surface)
-        if pixel is None:
-            return None
-        return {"x": pixel[0], "y": pixel[1], "height_mm": round(float(distance[0]), 1)}
+        height = round(float(pose[2] - TIP_MM - surface), 1)
+        return {"x": pixel[0], "y": pixel[1], "height_mm": height} if pixel else None
+
+    def _rulers(self, pose, surface, step):
+        """Ticks where the grid lines on the plane z = surface meet the image edges.
+
+        Each axis gets the edge that its lines cross most often; the 2 axes get different
+        edges, 1 of top/bottom and 1 of left/right when the counts allow it.
+        """
+        width, height = self._size
+        t = np.linspace(0.0, 1.0, EDGE_SAMPLES)
+        edges = {
+            "top": np.column_stack([t * width, np.zeros_like(t)]),
+            "bottom": np.column_stack([t * width, np.full_like(t, height)]),
+            "left": np.column_stack([np.zeros_like(t), t * height]),
+            "right": np.column_stack([np.full_like(t, width), t * height]),
+        }
+        ticks = {}
+        for edge, pixels in edges.items():
+            try:
+                points = self._camera.surface_points(self._model, pixels, pose, surface + TIP_MM)
+            except ValueError:
+                continue
+            image = pixels / width
+            for index, axis in enumerate(("x", "y")):
+                values = points[:, index]
+                found = []
+                for k in range(len(values) - 1):
+                    a, b = values[k], values[k + 1]
+                    first = int(math.ceil(min(a, b) / step)) * step
+                    for mm in range(first, int(math.floor(max(a, b) / step)) * step + 1, step):
+                        if not ((a - mm) * (b - mm) < 0 or a == mm):
+                            continue
+                        f = (mm - a) / (b - a) if b != a else 0.0
+                        x, y = image[k] + f * (image[k + 1] - image[k])
+                        found.append({"x": round(float(x), 5), "y": round(float(y), 5), "mm": mm})
+                ticks[(axis, edge)] = found
+        best, chosen = -1.0, None
+        for ex in edges:
+            for ey in edges:
+                if ex == ey:
+                    continue
+                score = len(ticks.get(("x", ex), ())) + len(ticks.get(("y", ey), ()))
+                if {ex, ey} & {"top", "bottom"} and {ex, ey} & {"left", "right"}:
+                    score += 0.5
+                if score > best:
+                    best, chosen = score, (ex, ey)
+        if not chosen:
+            return []
+        return [
+            {"axis": axis, "edge": edge, "ticks": ticks.get((axis, edge), [])}
+            for axis, edge in zip(("x", "y"), chosen)
+            if ticks.get((axis, edge))
+        ]
 
     def _pixel(self, pose, point, surface_z):
         try:

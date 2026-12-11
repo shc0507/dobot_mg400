@@ -130,7 +130,19 @@
       .map(u => { const d = times(u, affine.k); return [affine.centre[0] + d[0], affine.centre[1] + d[1]]; });
   }
 
-  const logic = { inverse, validScale, pixelToStage, stageToPixel, fieldMm, clipLine, gridStep, gridLines, scaleBar, planePoint, planeToStage, tileAffine, fitBox, corners };
+  /** Rulers for the microscope grid: X lines where they meet the top edge, Y lines the left edge. */
+  function edgeRulers(grid, aspect) {
+    const digits = grid.step < 0.1 ? 2 : 1, near = 1e-6;
+    const ends = (axis, test) => grid.lines.filter(line => line.axis === axis)
+      .map(line => ({ line, end: [line.a, line.b].find(test) })).filter(item => item.end)
+      .map(({ line, end }) => ({ x: end[0], y: end[1], mm: line.mm }));
+    return [
+      { axis: "x", edge: "top", digits, ticks: ends("x", p => p[1] <= near) },
+      { axis: "y", edge: "left", digits, ticks: ends("y", p => p[0] <= near) },
+    ].filter(ruler => ruler.ticks.length);
+  }
+
+  const logic = { inverse, validScale, pixelToStage, stageToPixel, fieldMm, clipLine, gridStep, gridLines, scaleBar, planePoint, planeToStage, tileAffine, fitBox, corners, edgeRulers };
 
   // Microscope overlay ---------------------------------------------------------------
 
@@ -190,26 +202,19 @@
       const top = svg("g", {}, layer);
       if (view.scale && view.pos) {
         const grid = gridLines(view.scale, view.pos, aspect, view.mmPerRot);
-        const digits = grid.step < 0.1 ? 2 : 1;
-        for (const line of grid.lines) {
-          svg("line", { x1: line.a[0], y1: line.a[1], x2: line.b[0], y2: line.b[1], stroke: "rgba(255, 255, 255, 0.7)", "stroke-width": 1.5 * px, "stroke-dasharray": `${6 * px} ${4 * px}` }, layer);
-          const ends = [line.a, line.b];
-          if (line.axis === "x") {
-            const end = ends.reduce((p, q) => (q[1] < p[1] ? q : p));
-            if (end[1] < 0.01 && end[0] > 0.06 && end[0] < 0.94) chip(top, end[0], s * 3.7, `X ${line.mm.toFixed(digits)}`, s * 0.9, { anchor: "middle" });
-          } else {
-            const end = ends.reduce((p, q) => (q[0] < p[0] ? q : p));
-            if (end[0] < 0.01 && end[1] > s * 5 && end[1] < aspect - s * 4) chip(top, s * 0.5, end[1], `Y ${line.mm.toFixed(digits)}`, s * 0.9);
-          }
-        }
+        // Thin grid lines; the values are on 2 edge rulers: X on the top edge, Y on the left.
+        const lines = svg("g", { stroke: "#FFFFFF", "stroke-opacity": 0.35, "stroke-width": px }, layer);
+        for (const line of grid.lines) svg("line", { x1: line.a[0], y1: line.a[1], x2: line.b[0], y2: line.b[1] }, lines);
+        for (const ruler of edgeRulers(grid, aspect)) root.LabRuler?.draw(layer, ruler, { aspect, px, colour: "#FFFFFF", step: grid.step });
         const c = [0.5, aspect / 2], arm = 26 * px, gap = 7 * px;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           svg("line", { x1: c[0] + dx * gap, y1: c[1] + dy * gap, x2: c[0] + dx * arm, y2: c[1] + dy * arm, stroke: "#2E5BFF", "stroke-width": 4 * px, "stroke-linecap": "round" }, top);
         }
         svg("circle", { cx: c[0], cy: c[1], r: 3 * px, fill: "#2E5BFF" }, top);
-        const bar = scaleBar(view.scale, view.mmPerRot), y = aspect - 16 * px;
-        svg("rect", { x: 12 * px, y, width: bar.length, height: 5 * px, rx: 2 * px, fill: "#FFFFFF", stroke: "rgba(0, 0, 0, 0.6)", "stroke-width": px }, top);
-        chip(top, 12 * px, y - 14 * px, bar.um >= 1000 ? `${bar.um / 1000} mm` : `${bar.um} µm`, s * 0.8);
+        // Scale bar: top right, below the lens. The bottom stays free for the tile buttons.
+        const bar = scaleBar(view.scale, view.mmPerRot), y = (root.LabRuler?.logic.BAND_PX || 18) * px + 46 * px, right = 1 - 12 * px;
+        svg("rect", { x: right - bar.length, y, width: bar.length, height: 5 * px, rx: 2 * px, fill: "#FFFFFF", stroke: "rgba(0, 0, 0, 0.6)", "stroke-width": px }, top);
+        chip(top, right, y - 12 * px, bar.um >= 1000 ? `${bar.um / 1000} mm` : `${bar.um} µm`, s * 0.85, { anchor: "end" });
         if (view.target) {
           const u = stageToPixel(view.scale, view.pos, view.target), x = u[0] + 0.5, ty = u[1] + aspect / 2;
           if (x > -0.05 && x < 1.05 && ty > -0.05 && ty < aspect + 0.05) {
@@ -218,9 +223,10 @@
           }
         }
       }
-      // Readout and lens: loud, top left and top right.
-      if (view.readout) chip(top, 10 * px, s * 1.4, view.readout, s * 1.25, { fill: view.stale ? "#8F6200" : "rgba(23, 19, 16, 0.8)" });
-      if (view.lens) chip(top, 1 - 10 * px, s * 1.4, view.lens, s * 1.05, { anchor: "end", fill: view.warn ? "#8F6200" : "rgba(23, 19, 16, 0.8)" });
+      // Readout: loud, top left below the X ruler. Lens: top right. The bottom stays free.
+      const band = (root.LabRuler?.logic.BAND_PX || 18) * px;
+      if (view.readout) chip(top, band + 10 * px, band + 16 * px, view.readout, s * 1.25, { fill: view.stale ? "#8F6200" : "rgba(23, 19, 16, 0.8)" });
+      if (view.lens) chip(top, 1 - 10 * px, band + 16 * px, view.lens, s * 1.05, { anchor: "end", fill: view.warn ? "#8F6200" : "rgba(23, 19, 16, 0.8)" });
     }
     return { update, layer };
   }

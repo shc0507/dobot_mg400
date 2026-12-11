@@ -61,3 +61,13 @@ test("map plane, tiles and fit", () => {
   assert.equal(logic.validScale([[1, 0], [0]]), false);
   assert.equal(logic.validScale(null), false);
 });
+
+test("the microscope grid puts X values on the top ruler and Y values on the left ruler", () => {
+  const grid = logic.gridLines(FIVE, POS, 0.75, 5);
+  const rulers = logic.edgeRulers(grid, 0.75);
+  assert.deepEqual(rulers.map(r => [r.axis, r.edge]), [["x", "top"], ["y", "left"]]);
+  assert.deepEqual(rulers[0].ticks.map(t => t.mm), [7.5, 8, 8.5, 9, 9.5]);
+  assert.ok(rulers[0].ticks.every(t => Math.abs(t.y) < 1e-9 && t.x > 0 && t.x < 1));
+  assert.ok(rulers[1].ticks.every(t => Math.abs(t.x) < 1e-9 && t.y > 0 && t.y < 0.75));
+  assert.equal(rulers[0].digits, 1);
+});

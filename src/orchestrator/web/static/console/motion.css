@@ -158,7 +158,12 @@ body:has(#ws-motion:not([hidden])) { background: var(--lc-ground); }
 #ws-motion .mo-xy-state[data-stale="true"] { color: var(--mo-text-2); }
 #ws-motion .mo-wrist { position: relative; border-radius: 12px; overflow: hidden; background: #171310; }
 #ws-motion .mo-wrist .lcam-stage { overflow: hidden; }
-#ws-motion .mo-wrist .lcam-media, #ws-motion .mo-wrist-layer { transform-origin: 50% 50%; transition: transform 0.2s ease; }
+#ws-motion .mo-wrist .lcam-media, #ws-motion .mo-wrist-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#ws-motion .mo-wrist-cup { margin-left: auto; padding: 3px 10px; border-radius: 999px; background: #2E5BFF; color: #FFFFFF; font-size: 14px; font-variant-numeric: tabular-nums; }
+#ws-motion .mo-wrist-cup[data-stale="true"] { background: var(--mo-warn-soft); color: var(--mo-warn); }
+#ws-motion .mo-wrist-cup[hidden], #ws-motion .mo-wrist-twin[hidden] { display: none; }
+#ws-motion .mo-wrist-twin { padding: 2px 8px; border-radius: 999px; background: var(--mo-warn-soft); color: var(--mo-warn); font-size: 12px; font-weight: 700; }
+#ws-motion .mo-wrist-layer { transform-origin: 50% 50%; transition: transform 0.2s ease; }
 #ws-motion .mo-wrist-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; font-family: inherit; overflow: visible; }
 #ws-motion .mo-pose-value { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px; min-width: 0; }
 #ws-motion .mo-arm-position > .mo-pose:not(.mo-zr-readings) .mo-reading { flex-direction: column; align-items: flex-start; gap: 4px; border: 0; }

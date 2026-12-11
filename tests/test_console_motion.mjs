@@ -330,7 +330,7 @@ test("stage charts read live encoder rotations without loading Position Finder",
     const ui = await mounted();
     const position = ui.ws._test.refs().stagePosition;
     assert.equal(position.values.insert.textContent, "0.000");
-    assert.equal(position.state.textContent, "Live encoder position");
+    assert.equal(position.state.hidden, true);
     assert.equal(position.xyDot.hidden, true);
     assert.equal(position.insertDot.hidden, true);
     assert.ok(ui.root.textContent.includes("X/Y travel"));
@@ -357,25 +357,22 @@ test("stage charts use the position connector and clear readings when it becomes
   assert.equal(refs.insertDot.hidden, true);
 });
 
-test("XY corners show each live bound in rotations and clear unavailable bounds", async () => {
+test("XY range shows the live bounds and hides when a bound is unavailable", async () => {
   const position = { available: true, values_rotations: { x: 0, y: 0 },
     limits_rotations: { x: { min: -1.125, max: 2.375 }, y: { min: -3.25, max: 4.5 } } };
   const page = await mounted({ position });
   const refs = page.ws._test.refs().stagePosition;
-  const labels = name => refs.corners[name].values.map(node => node.textContent);
-  assert.deepEqual(labels("lower-left"), ["X min -1.125 rot", "Y min -3.250 rot"]);
-  assert.deepEqual(labels("upper-left"), ["X min -1.125 rot", "Y max 4.500 rot"]);
-  assert.deepEqual(labels("lower-right"), ["X max 2.375 rot", "Y min -3.250 rot"]);
-  assert.deepEqual(labels("upper-right"), ["X max 2.375 rot", "Y max 4.500 rot"]);
-  position.limits_rotations.x = { min: -2.625, max: 5.875 };
+  assert.equal(refs.xyRange.textContent, "X -1.1–2.4 rot · Y -3.3–4.5 rot");
+  assert.equal(refs.state.hidden, true);
   position.limits_rotations.y = { min: 10, max: 10 };
   await page.ws._test.refresh();
-  assert.deepEqual(labels("upper-left"), ["X min -2.625 rot", "Y max — rot"]);
-  assert.deepEqual(labels("lower-right"), ["X max 5.875 rot", "Y min — rot"]);
+  assert.equal(refs.xyRange.textContent, "");
   position.available = false;
   await page.ws._test.refresh();
-  assert.deepEqual(labels("lower-left"), ["X min — rot", "Y min — rot"]);
-  assert.deepEqual(labels("upper-right"), ["X max — rot", "Y max — rot"]);
+  assert.equal(refs.xyRange.textContent, "");
+  assert.equal(refs.insertRange.textContent, "");
+  assert.equal(refs.state.hidden, false);
+  assert.equal(refs.state.textContent, "Waiting for fresh encoder feedback");
 });
 
 test("stage position rejects missing measurements and invalid plot ranges", () => {
@@ -399,12 +396,12 @@ test("encoder charts map top to X and bottom to Y and never use pulse positions"
   assert.equal(refs.values.y.textContent, "1.250");
   assert.equal(refs.values.insert.textContent, "2.250");
   assert.equal(refs.xyDot.getAttribute("style"), "left:2.5%;bottom:12.5%");
-  assert.equal(refs.corners["upper-right"].values[0].textContent, "X max 10.000 rot");
+  assert.ok(refs.xyRange.textContent.startsWith("X 0.0–10.0 rot"));
   motors[0].encoder = "untrusted";
   await page.ws._test.refresh();
   assert.equal(refs.values.x.textContent, "—");
   assert.equal(refs.xyDot.hidden, true);
-  assert.equal(refs.corners["upper-right"].values[0].textContent, "X max — rot");
+  assert.equal(refs.xyRange.textContent, "");
 });
 
 test("rotation inputs reject invalid numbers and speeds above each motor maximum", async () => {
@@ -645,7 +642,7 @@ test("old pulse firmware cannot move; Stop remains available and stepping is fix
   assert.equal(page.find("Stop stage").disabled, false);
   const note = page.ws._test.refs().zeroNote;
   assert.equal(note.hidden, false);
-  assert.ok(page.root.textContent.includes("1/8 stepping"));
+  assert.ok(!page.root.textContent.includes("1/8 stepping"));
   assert.equal(page.find("Half step (1/2)"), undefined);
 });
 
@@ -828,6 +825,23 @@ test("stale encoder feedback hides measured position and disables new moves with
   assert.equal(page.find("Hold to move Insert Out").disabled, true);
   assert.ok(page.root.textContent.includes("Feedback stale"));
   assert.equal(page.find("Stop stage").disabled, false);
+});
+
+test("axis status lines stay hidden in normal operation and show only problems", async () => {
+  const stage = structuredClone(STAGE);
+  const page = await mounted({ stage });
+  const row = page.ws._test.refs().axes[stage.motors[0].id];
+  assert.equal(row.telemetry.hidden, true);
+  assert.ok(!page.root.textContent.includes("Switches"));
+  stage.motors[0].switch_mask = 1;
+  await page.ws._test.refresh();
+  assert.equal(row.telemetry.hidden, false);
+  assert.equal(row.telemetry.textContent, "Switches: upper");
+  assert.ok(row.telemetry.className.includes("mo-tone-warn"));
+  stage.motors[0].fault = "encoder_lost";
+  await page.ws._test.refresh();
+  assert.equal(row.telemetry.textContent, "Switches: upper · Fault: encoder_lost");
+  assert.ok(row.telemetry.className.includes("mo-tone-bad"));
 });
 
 /** A window and a document with listeners, and interval callbacks the test runs by hand. */

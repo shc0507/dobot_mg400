@@ -57,7 +57,7 @@ The workspaces send manual commands through the console. The console forwards ea
 
 ### Motion workspace
 
-The Motion workspace places stage controls beside **Stage position**, which shows encoder rotations: Top is X, Bottom is Y, and Insert has its own travel diagram. Motion reads broadcast positions every 250 ms. Fresh values appear without camera sampling or Position Finder. Stale or untrusted readings show **—**. Plot markers require valid lower and upper limits. The X/Y diagram labels the minimum and maximum coordinates at each corner. Unavailable bounds show **—**.
+The Motion workspace places stage controls beside **Stage position**, which shows encoder rotations: Top is X, Bottom is Y, and Insert has its own travel diagram. Motion reads broadcast positions every 250 ms. Fresh values appear without camera sampling or Position Finder. Stale or untrusted readings show **—**. Plot markers require valid lower and upper limits. The X/Y and Insert headings show the coordinate range. The range is empty while a bound is unavailable.
 
 **Stage position** retains the X/Y and Insert travel diagrams for a new position source. Without a source, readings show **—** and the diagrams show no position marker. Motion does not start Position Finder, sample camera frames or use its calibration. Motor pulse counts do not supply measured coordinates.
 

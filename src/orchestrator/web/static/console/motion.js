@@ -290,7 +290,7 @@
       "arm.title": "Robot arm", "stage.title": "Stage",
       "position.title": "Stage position",
       "position.xy": "X/Y travel", "position.insert": "Insert travel", "position.out": "Fully out", "position.in": "Fully in",
-      "position.min": "{axis} min {value} rot", "position.max": "{axis} max {value} rot",
+     
       "target.hint": "Double-click a chart to select a target.", "target.confirm": "Confirm move",
       "target.pending": "Confirm within 5 seconds.", "target.sending": "Sending move…", "target.moving": "Moving…",
       "target.completed": "Target reached", "target.stopped": "Move stopped", "target.failed": "Move failed",
@@ -364,14 +364,12 @@
       "view.camera3": "Microscope side", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
 
       "position.waiting": "Waiting for fresh encoder feedback",
-      "position.current": "Live encoder position",
       "fold.stage": "Moves, limits and calibration",
       "axis.speedLabel": "{axis} speed, rotations/s",
       "axis.step": "Move {direction}",
       "axis.stepLabel": "Move {axis} {direction} by the rotations",
       "axis.badSpeed": "Enter a speed from 0.001 to {speed} rotations/s.",
       "stage.needControl": "Take stage control to change positions or limits.",
-      "stage.fixedStep": "1/8 stepping · encoder feedback",
       "stage.encoderRequired": "Encoder firmware required. Stop and serial connection remain available.",
       "axis.rotations": "Relative rotations",
       "axis.target": "Target rotation",
@@ -386,12 +384,9 @@
       "axis.goto": "Move to target",
       "axis.calibrationHelp": "Auto calibrate clears both limits and moves to lower, upper, then center. Reset position clears both limits. Set limit records a positive upper or negative lower position.",
       "axis.limits": "Limits {lower} → {upper} rot · {calibration}",
-      "axis.live": "Live · {age} ms",
       "axis.stale": "Feedback stale",
-      "axis.polled": "Polled feedback",
-      "axis.encoder": "Encoder {encoder} · {speed} rot/s",
+      "axis.encoderState": "Encoder {encoder}",
       "axis.switches": "Switches: {switches}",
-      "axis.switchNone": "clear",
       "axis.switchUpper": "upper",
       "axis.switchLower": "lower",
       "axis.switchBoth": "both",
@@ -420,7 +415,7 @@
       "axis.encoderDetails": "原始角度 {raw} · I²C 通道 {channel} · 磁铁状态 {magnet} · 剩余 {remaining} 圈 · 容差 {tolerance} 圈",
       "position.title": "位移台位置",
       "position.xy": "X/Y 行程", "position.insert": "Insert 行程", "position.out": "完全退出", "position.in": "完全插入",
-      "position.min": "{axis} 下限 {value} 圈", "position.max": "{axis} 上限 {value} 圈",
+     
       "target.hint": "双击图表选择目标。", "target.confirm": "确认移动",
       "target.pending": "请在 5 秒内确认。", "target.sending": "正在发送移动…", "target.moving": "移动中…",
       "target.completed": "已到达目标", "target.stopped": "移动已停止", "target.failed": "移动失败",
@@ -495,14 +490,12 @@
       "view.camera3": "显微镜侧视", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
 
       "position.waiting": "等待编码器反馈",
-      "position.current": "实时编码器位置",
       "fold.stage": "移动、限位和标定",
       "axis.speedLabel": "{axis}速度，圈/秒",
       "axis.step": "向{direction}移动",
       "axis.stepLabel": "{axis}按圈数向{direction}移动",
       "axis.badSpeed": "请输入 0.001 到 {speed} 圈/秒的速度。",
       "stage.needControl": "获取位移台控制权后可移动或设置限位。",
-      "stage.fixedStep": "1/8 细分 · 编码器反馈",
       "stage.encoderRequired": "需要编码器固件。仍可停止和连接串口。",
       "axis.rotations": "相对圈数",
       "axis.target": "目标圈数",
@@ -517,12 +510,9 @@
       "axis.goto": "移到目标",
       "axis.calibrationHelp": "自动标定清除全部限位，依次移到下限、上限和中心。位置归零会清除全部限位。正位置可设为上限，负位置可设为下限。",
       "axis.limits": "限位 {lower} → {upper} 圈 · {calibration}",
-      "axis.live": "实时 · {age} 毫秒",
       "axis.stale": "反馈过期",
-      "axis.polled": "轮询反馈",
-      "axis.encoder": "编码器 {encoder} · {speed} 圈/秒",
+      "axis.encoderState": "编码器 {encoder}",
       "axis.switches": "开关：{switches}",
-      "axis.switchNone": "未触发",
       "axis.switchUpper": "上限",
       "axis.switchLower": "下限",
       "axis.switchBoth": "全部触发",
@@ -1176,8 +1166,7 @@
         row.value = el("span", { class: "mo-axval" }, row.num, row.unit);
         row.telemetry = el("p", { class: "mo-encoder-status", role: "status" });
         row.warning = el("p", { class: "mo-encoder-warning", role: "status", hidden: true });
-        row.limits = el("p", { class: "mo-muted" });
-        row.details = el("p", { class: "mo-muted" });
+        row.limits = el("p", { class: "mo-encoder-limits" });
         row.minus = el("button", { type: "button", class: "mo-btn", text: t("axis.step", { direction: directionLabel("ccw") }),
           "aria-label": t("axis.stepLabel", { axis, direction: directionLabel("ccw") }), onclick: move("ccw") });
         row.plus = el("button", { type: "button", class: "mo-btn", text: t("axis.step", { direction: directionLabel("cw") }),
@@ -1205,6 +1194,7 @@
           const speed = speedValue();
           if (speed !== null) send("stage", "calibrate", { motor: id, speed }, "ref-" + id);
         });
+        for (const node of [row.calibrate, row.reset, row.setLimit]) node.setAttribute("title", t("axis.calibrationHelp"));
         row.goto = button("axis.goto", "move_to_position", () => {
           const live = data.stage?.motors?.find(item => item.id === id);
           const position = parseRotation(model.axis[id].target, live?.lower_limit_rotations, live?.upper_limit_rotations);
@@ -1231,7 +1221,7 @@
             ...directions.map(direction => direction === "ccw" ? row.minus : row.plus)),
           el("div", { class: "mo-row" },
             el("label", { class: "mo-inline" }, t("axis.target"), input("target", axis + ": " + t("axis.target"))), row.goto),
-          row.limits, row.details,
+          row.limits,
           el("div", { class: "mo-row" }, row.calibrate, row.reset, row.setLimit, row.clearUpper, row.clearLower)));
       }
       refs.stageKb = el("button", {
@@ -1245,8 +1235,8 @@
       refs.namedBlock.replaceChildren();
       refs.poseBlock.hidden = true;
       refs.poseBlock.replaceChildren();
-      refs.stageFoot.replaceChildren(el("span", { class: "mo-muted", text: t("stage.fixedStep") }), refs.stageKb, refs.stageFoldEl);
-      refs.stageFold.replaceChildren(refs.setupNeed, el("p", { class: "mo-muted", text: t("axis.calibrationHelp") }), ...setup);
+      refs.stageFoot.replaceChildren(refs.stageKb, refs.stageFoldEl);
+      refs.stageFold.replaceChildren(refs.setupNeed, ...setup);
     }
 
     function buildStageCard() {
@@ -1261,7 +1251,7 @@
       refs.portSelect = el("select", { class: "mo-input", "aria-label": t("stage.port"), onchange: event => { model.port = event.target.value; } });
       refs.connect = el("button", { type: "button", class: "mo-btn mo-primary", text: t("stage.connect"), onclick: () => send("stage", "connect", { port: model.port }) });
       refs.connectRow = el("div", { class: "mo-row mo-connect", hidden: true }, el("label", { class: "mo-inline" }, t("stage.port"), refs.portSelect), refs.connect);
-      refs.stageLast = el("p", { class: "mo-muted mo-last", role: "status" });
+      refs.stageLast = el("p", { class: "mo-last", role: "status" });
       refs.poseBlock = el("div", { class: "mo-named", hidden: true });
       const card = el("section", { class: "mo-station mo-station-stage", "aria-labelledby": "mo-stage-title" },
         buildView("stage"),
@@ -1416,44 +1406,32 @@
         node.setAttribute("aria-disabled", String(!ready));
         node.setAttribute("title", ready ? t("target.hint") : "");
       }
-      position.targetHint.hidden = Boolean(item) || !(canSelectTarget(["x", "y"], axes) || canSelectTarget(["insert"], axes));
       position.targetPanel.hidden = !item;
       position.targetReadout.textContent = item ? t("target.readout", { coordinates: Object.entries(item.target).map(([name, value]) => `${name === "insert" ? t("axis.insert") : name.toUpperCase()} ${fixed(value, 3)} rot`).join(" · ") }) : "";
       position.targetStatus.textContent = !item ? "" : item.status === "failed" && item.message ? t("target.error", { message: item.message }) : t("target." + item.status);
-      position.targetStatus.className = "mo-target-status" + (item?.status === "failed" ? " mo-bad" : " mo-muted");
+      position.targetStatus.className = "mo-target-status" + (item?.status === "failed" ? " mo-tone-bad" : "");
       position.targetConfirm.hidden = position.targetCancel.hidden = item?.status !== "pending";
       position.targetConfirm.disabled = item?.status !== "pending";
     }
 
     function buildStagePosition() {
       const position = refs.stagePosition = { values: {} };
-      position.state = el("p", { class: "mo-muted", role: "status" });
+      position.state = el("p", { class: "mo-position-state mo-tone-warn", role: "status", text: t("position.waiting") });
       const values = el("div", { class: "mo-position-readings" }, ["x", "y", "insert"].map(axis => {
         position.values[axis] = el("strong", { text: "—" });
-        return el("div", {}, el("span", { class: "mo-muted", text: axis === "insert" ? t("axis.insert") : axis.toUpperCase() }),
+        return el("div", {}, el("span", { class: "mo-position-label", text: axis === "insert" ? t("axis.insert") : axis.toUpperCase() }),
           el("div", {}, position.values[axis], el("span", { class: "mo-unit", text: "rot" })));
       }));
       position.xyDot = el("span", { class: "mo-position-point", hidden: true });
       position.xyTarget = el("span", { class: "mo-position-target", hidden: true, "aria-hidden": "true" });
       position.xyMap = el("div", { class: "mo-position-xy", role: "img", "aria-label": t("position.xy"), ondblclick: event => selectStageTarget("xy", event) },
         position.xyDot, position.xyTarget, el("span", { class: "mo-position-x", text: "X →" }), el("span", { class: "mo-position-y", text: "Y ↑" }));
-      position.corners = {};
-      const corner = (name, x, y) => {
-        const label = el("div", { class: "mo-position-corner mo-position-corner-" + name });
-        const values = [el("span"), el("span")];
-        label.append(...values);
-        position.corners[name] = { label, x, y, values };
-        return label;
-      };
-      const xyPlot = el("div", { class: "mo-position-plot" },
-        corner("upper-left", "min", "max"), corner("upper-right", "max", "max"), position.xyMap,
-        corner("lower-left", "min", "min"), corner("lower-right", "max", "min"));
-      position.xyRange = el("span", { class: "mo-muted" });
+      const xyPlot = el("div", { class: "mo-position-plot" }, position.xyMap);
+      position.xyRange = el("span", { class: "mo-position-range" });
       position.insertDot = el("span", { class: "mo-position-point", hidden: true });
       position.insertTarget = el("span", { class: "mo-position-target", hidden: true, "aria-hidden": "true" });
       position.insertMap = el("div", { class: "mo-position-insert", role: "img", "aria-label": t("position.insert"), ondblclick: event => selectStageTarget("insert", event) }, position.insertDot, position.insertTarget);
-      position.insertRange = el("span", { class: "mo-muted" });
-      position.targetHint = el("p", { class: "mo-muted", text: t("target.hint"), hidden: true });
+      position.insertRange = el("span", { class: "mo-position-range" });
       position.targetReadout = el("p", { class: "mo-target-readout" });
       position.targetStatus = el("p", { class: "mo-target-status", role: "status" });
       position.targetConfirm = el("button", { type: "button", class: "mo-btn mo-primary mo-target-confirm", text: t("target.confirm"), onclick: confirmStageTarget });
@@ -1464,14 +1442,14 @@
         el("h2", { id: "mo-position-title", text: t("position.title") }), position.state, values,
         el("div", { class: "mo-position-heading" }, el("h3", { text: t("position.xy") }), position.xyRange), xyPlot,
         el("div", { class: "mo-position-heading" }, el("h3", { text: t("position.insert") }), position.insertRange),
-        el("div", { class: "mo-position-heading mo-muted" }, el("span", { text: t("position.out") }), el("span", { text: t("position.in") })), position.insertMap,
-        position.targetHint, position.targetPanel);
+        el("div", { class: "mo-position-heading mo-position-ends" }, el("span", { text: t("position.out") }), el("span", { text: t("position.in") })), position.insertMap,
+        position.targetPanel);
     }
 
     function updateStagePosition() {
       const position = refs.stagePosition, axes = stagePosition(data.stagePosition || encoderPosition(data.stage));
       const known = Object.values(axes).some(axis => axis.value !== null);
-      position.state.textContent = t(known ? "position.current" : "position.waiting");
+      position.state.hidden = known;
       for (const [axis, reading] of Object.entries(axes)) position.values[axis].textContent = reading.value === null ? "—" : fixed(reading.value, 3);
       const xy = axes.x.fraction !== null && axes.y.fraction !== null;
       position.xyDot.hidden = !xy;
@@ -1481,16 +1459,8 @@
       if (axes.insert.fraction !== null) position.insertDot.setAttribute("style", `left:${axes.insert.fraction * 100}%`);
       else position.insertDot.removeAttribute("style");
       const range = axis => axis.range ? `${fixed(axis.range.min, 1)}–${fixed(axis.range.max, 1)} rot` : "—";
-      position.xyRange.textContent = axes.x.range && axes.y.range ? `X ${range(axes.x)} · Y ${range(axes.y)}` : "—";
-      for (const corner of Object.values(position.corners)) {
-        ["x", "y"].forEach((axis, index) => {
-          const bound = corner[axis];
-          corner.values[index].textContent = t("position." + bound, {
-            axis: axis.toUpperCase(), value: axes[axis].range ? fixed(axes[axis].range[bound], 3) : "—",
-          });
-        });
-      }
-      position.insertRange.textContent = range(axes.insert);
+      position.xyRange.textContent = axes.x.range && axes.y.range ? `X ${range(axes.x)} · Y ${range(axes.y)}` : "";
+      position.insertRange.textContent = axes.insert.range ? range(axes.insert) : "";
       position.xyMap.setAttribute("aria-label", t("position.xy") + (xy ? `: X ${fixed(axes.x.value, 3)} rot; Y ${fixed(axes.y.value, 3)} rot` : ": " + t("pose.unknown")));
       position.insertMap.setAttribute("aria-label", t("position.insert") + (axes.insert.fraction !== null ? `: ${fixed(axes.insert.value, 3)} rot` : ": " + t("pose.unknown")));
       renderStageTarget();
@@ -1660,12 +1630,17 @@
         const elapsed = Math.max(0, Date.now() - (stage._receivedAt || Date.now()));
         const switchFresh = typeof motor.limit_telemetry_age_ms === "number" && motor.limit_telemetry_age_ms >= 0 && motor.limit_telemetry_age_ms + elapsed <= 1000;
         const mask = stage.home_switches && switchFresh && Number.isInteger(motor.switch_mask) ? motor.switch_mask : null;
-        const switches = t("axis.switch" + ({ 0: "None", 1: "Upper", 2: "Lower", 3: "Both" }[mask] || "Unknown"));
-        const telemetry = !fresh ? t("axis.stale") : stage.telemetry_streaming ? t("axis.live", { age: Math.round(motor.telemetry_age_ms) }) : t("axis.polled");
-        row.telemetry.textContent = telemetry + " · " + t("axis.encoder", { encoder: motor.encoder || "unknown", speed: fixed(motor.measured_speed, 3) })
-          + " · " + t("axis.switches", { switches })
-          + (motor.fault && motor.fault !== "none" ? " · " + t("axis.fault", { fault: motor.fault }) : "");
-        row.telemetry.className = "mo-encoder-status" + (!fresh || (motor.fault && motor.fault !== "none") ? " mo-tone-warn" : "");
+        const faulted = Boolean(motor.fault && motor.fault !== "none");
+        // Show only problems: normal feedback, encoder and switch states stay hidden.
+        const problems = [
+          !fresh ? t("axis.stale") : "",
+          fresh && motor.encoder && motor.encoder !== "ok" ? t("axis.encoderState", { encoder: motor.encoder }) : "",
+          stage.home_switches && mask !== 0 ? t("axis.switches", { switches: t("axis.switch" + ({ 1: "Upper", 2: "Lower", 3: "Both" }[mask] || "Unknown")) }) : "",
+          faulted ? t("axis.fault", { fault: motor.fault }) : "",
+        ].filter(Boolean);
+        row.telemetry.hidden = !problems.length;
+        row.telemetry.textContent = problems.join(" · ");
+        row.telemetry.className = "mo-encoder-status " + (faulted ? "mo-tone-bad" : "mo-tone-warn");
         const count = Number.isInteger(motor.direction_warning_count) ? motor.direction_warning_count : 0;
         row.warning.hidden = !(motor.warning === "direction_pause" || count > 0 || motor.recalibration_recommended);
         row.warning.textContent = t("axis.warning", { count,
@@ -1676,7 +1651,7 @@
           upper: motor.upper_limit_set ? fixed(motor.upper_limit_rotations, 3) : "—",
           calibration: t("axis.cal." + (motor.calibration || "none")),
         });
-        row.details.textContent = t("axis.encoderDetails", { raw: motor.encoder_raw ?? "—", channel: motor.encoder_channel ?? "—",
+        row.limits.title = t("axis.encoderDetails", { raw: motor.encoder_raw ?? "—", channel: motor.encoder_channel ?? "—",
           magnet: motor.magnet_status ?? "—", remaining: fixed(motor.remaining_rotations, 3), tolerance: fixed(motor.tolerance, 4) });
         const pending = model.inflight.has("stage:move-" + motor.id) || model.inflight.has("stage:ref-" + motor.id);
         const canStep = stageReady && fresh && motor.motion_ready === true && motor.mode === "idle" && !calibrating && !pending;
@@ -1697,7 +1672,9 @@
       if (refs.zeroNote) refs.zeroNote.hidden = !stage?.connected || stage.closed_loop === true;
       if (refs.setupNeed) refs.setupNeed.hidden = !stage?.connected || ownsStage;
       renderHold();
-      refs.stageLast.textContent = stage ? lastText("stage", stage.last_command) : "";
+      const stageCommand = stage?.last_command;
+      refs.stageLast.textContent = stageCommand && stageCommand.result !== "ok" ? lastText("stage", stageCommand) : "";
+      refs.stageLast.className = "mo-last" + (["failed", "refused"].includes(stageCommand?.result) ? " mo-tone-bad" : "");
       const disconnected = Boolean(stage && stage.connected !== true);
       refs.connectRow.hidden = !disconnected;
       if (disconnected) renderPorts(stage.ports || []);

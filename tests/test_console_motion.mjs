@@ -765,25 +765,33 @@ test("an arm without fresh feedback reads Not connected and greys its last pose"
   assert.equal(texts.some(text => text.startsWith("Last:")), false);
 });
 
-test("arm XY plot follows controller coordinates, marks retained poses and hides unknown positions", async () => {
+test("the wrist view shows the twin overlay, marks retained poses and turns arm +X up on request", async () => {
   const page = await mounted({ robot: { ...ROBOT, actual: [250, -100, 40, 30] } });
   const refs = page.ws._test.refs();
-  assert.equal(refs.armXYDot.getAttribute("style"), "left:75%;bottom:40%");
-  assert.equal(refs.armXYDot.getAttribute("data-stale"), "false");
-  assert.match(refs.armXYMap.getAttribute("aria-label"), /X 250.00 mm; Y -100.00 mm/);
+  assert.equal(refs.armXYState.textContent, "Current");
   assert.equal(page.root.all().find(node => node.className === "mo-pose mo-zr-readings").textContent, "Z40.00mmR30.00°");
+  // Without the camera engine there is no overlay and no request.
+  assert.equal(refs.wrist, null);
+  assert.equal(page.calls.some(call => String(call[1]).includes("wrist")), false);
+  const grid = { step_mm: 50, lines: [{ axis: "x", mm: 250, segments: [[0.1, 0.1, 0.2, 0.2]] }] };
+  page.ws._test.data.wrist = { available: true, aspect: 0.5625, grid, cup: { x: 0.5, y: 0.3, height_mm: 12.5 }, up_deg: 106.3, render: "data:image/png;base64,AA==" };
+  let view = page.ws._test.wrist();
+  assert.equal(view.up, 0);
+  assert.equal(view.stale, false);
+  assert.equal(view.render, "data:image/png;base64,AA==");
+  assert.deepEqual(view.grid, grid);
+  refs.wristUp.click();
+  assert.equal(refs.wristUp.getAttribute("aria-checked"), "true");
+  assert.equal(page.ws._test.wrist().up, 106.3);
   page.ws._test.data.robot = { ...ROBOT, actual: null, busy: true };
   page.ws._test.update();
   assert.equal(refs.armXYState.textContent, "Last known");
-  assert.equal(refs.armXYDot.hidden, false);
-  assert.equal(refs.armXYDot.getAttribute("data-stale"), "true");
-  page.ws._test.data.robot = { ...ROBOT, actual: [650, -200, 40, 30] };
-  page.ws._test.update();
-  assert.equal(refs.armXYScale.textContent, "−700 … 700 mm");
+  assert.equal(page.ws._test.wrist().stale, true);
   page.ws._test.data.robot = { ...ROBOT, actual: null };
   page.ws._test.update();
-  assert.equal(refs.armXYDot.hidden, true);
   assert.equal(refs.armXYState.textContent, "No position");
+  page.ws._test.data.wrist = { available: false, reason: "no twin" };
+  assert.equal(page.ws._test.wrist(), null);
 });
 
 test("an idle axis shows no state, a disconnected stage no position, and ports get short labels", async () => {

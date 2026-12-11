@@ -156,18 +156,12 @@ body:has(#ws-motion:not([hidden])) { background: var(--lc-ground); }
 #ws-motion .mo-xy-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 13px; font-weight: 600; }
 #ws-motion .mo-xy-state { color: var(--mo-ok); font-size: 12px; font-weight: 400; }
 #ws-motion .mo-xy-state[data-stale="true"] { color: var(--mo-text-2); }
+#ws-motion .mo-wrist { position: relative; border-radius: 12px; overflow: hidden; background: #171310; }
+#ws-motion .mo-wrist .lcam-stage { overflow: hidden; }
+#ws-motion .mo-wrist .lcam-media, #ws-motion .mo-wrist-layer { transform-origin: 50% 50%; transition: transform 0.2s ease; }
+#ws-motion .mo-wrist-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; font-family: inherit; overflow: visible; }
 #ws-motion .mo-pose-value { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px; min-width: 0; }
 #ws-motion .mo-arm-position > .mo-pose:not(.mo-zr-readings) .mo-reading { flex-direction: column; align-items: flex-start; gap: 4px; border: 0; }
-#ws-motion .mo-xy-map { position: relative; flex: none; align-self: center; margin: auto 22px; width: calc(100% - 44px); max-width: 240px; aspect-ratio: 1; border: 1px solid var(--mo-line); background-color: var(--mo-card); background-image: linear-gradient(to right, var(--mo-line) 1px, transparent 1px), linear-gradient(to top, var(--mo-line) 1px, transparent 1px); background-size: 25% 25%; }
-#ws-motion .mo-xy-map::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid var(--mo-edge); }
-#ws-motion .mo-xy-map::after { content: ""; position: absolute; bottom: 50%; left: 0; right: 0; border-bottom: 1px solid var(--mo-edge); }
-#ws-motion .mo-xy-point { position: absolute; z-index: 1; width: 12px; height: 12px; border: 2px solid var(--mo-card); border-radius: 50%; background: var(--mo-ok); transform: translate(-50%, 50%); box-shadow: 0 0 0 2px var(--mo-ok); }
-#ws-motion .mo-xy-point[data-stale="true"] { background: var(--mo-warn-soft); border-color: var(--mo-warn); box-shadow: 0 0 0 2px var(--mo-warn-soft); }
-#ws-motion .mo-xy-zero, #ws-motion .mo-xy-x, #ws-motion .mo-xy-y { position: absolute; color: var(--mo-text-2); font-size: 12px; }
-#ws-motion .mo-xy-zero { left: calc(50% - 12px); top: calc(50% + 3px); }
-#ws-motion .mo-xy-x { right: -20px; bottom: calc(50% - 18px); }
-#ws-motion .mo-xy-y { left: calc(50% + 5px); top: -18px; }
-#ws-motion .mo-xy-scale { align-self: center; color: var(--mo-text-2); font-size: 12px; }
 #ws-motion .mo-zr-readings .mo-reading { flex-wrap: wrap; }
 #ws-motion .mo-deg::after { content: "°"; }
 #ws-motion .mo-vac { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }

@@ -46,13 +46,6 @@
     return values.length === 4 && values.every(value => typeof value === "number" && Number.isFinite(value)) ? values : null;
   }
 
-  // Equal X/Y scales, centred on the origin. This is a plot scale, not a motion limit.
-  function armXY(pose) {
-    if (!Array.isArray(pose) || !pose.slice(0, 2).every(value => typeof value === "number" && Number.isFinite(value)) || pose.length < 2) return null;
-    const extent = Math.max(500, Math.ceil(Math.max(Math.abs(pose[0]), Math.abs(pose[1])) / 100) * 100);
-    return { extent, x: (pose[0] / extent + 1) / 2, y: (pose[1] / extent + 1) / 2 };
-  }
-
   /** Fresh encoder rotations only. No position is inferred from motor commands. */
   function encoderPosition(stage) {
     const result = { available: Boolean(stage?.connected && stage.closed_loop), values_rotations: {}, limits_rotations: {} };
@@ -320,6 +313,7 @@
       "pair.reach": "Out / In", "pair.j1": "J1 + / −", "pair.z": "Z up / down", "pair.j4": "J4 + / −", "pair.suction": "Suck / Drop",
       "pose.actual": "Actual pose", "pose.joints": "Joint angles", "fold.jog": "Jog buttons",
       "pose.xy": "X/Y position", "pose.current": "Current", "pose.last": "Last known", "pose.unknown": "No position",
+      "wrist.view": "Wrist camera", "wrist.up": "Arm +X up", "wrist.cup": "Cup {mm} mm above", "wrist.twin": "Twin",
       "vac.title": "Suction", "vac.suck": "Suck", "vac.release": "Drop",
       "vac.state.suck": "Sucking", "vac.state.blow": "Blowing", "vac.state.off": "Off",
       "vac.held": "Held", "vac.notHeld": "Not held", "vac.label": "Suction: {action}", "vac.pressure": "Line pressure",
@@ -447,6 +441,7 @@
       "pair.reach": "伸出 / 收回", "pair.j1": "J1 + / −", "pair.z": "Z 上 / 下", "pair.j4": "J4 + / −", "pair.suction": "吸取 / 放下",
       "pose.actual": "实际位姿", "pose.joints": "关节角度", "fold.jog": "点动按钮",
       "pose.xy": "X/Y 位置", "pose.current": "当前位置", "pose.last": "最后位置", "pose.unknown": "无位置",
+      "wrist.view": "腕部相机", "wrist.up": "机械臂 +X 朝上", "wrist.cup": "吸盘离表面 {mm} mm", "wrist.twin": "数字孪生",
       "vac.title": "吸盘", "vac.suck": "吸取", "vac.release": "放下",
       "vac.state.suck": "吸取中", "vac.state.blow": "吹气中", "vac.state.off": "已关闭",
       "vac.held": "已吸住", "vac.notHeld": "未吸住", "vac.label": "吸盘：{action}", "vac.pressure": "管路压力",
@@ -769,12 +764,12 @@
 
       // Readout: pose, joints and suction.
       refs.pose = AXES.map(() => el("b", { class: "mo-num" }));
-      refs.armXYDot = el("span", { class: "mo-xy-point", hidden: true });
       refs.armXYState = el("span", { class: "mo-xy-state" });
-      refs.armXYScale = el("span", { class: "mo-xy-scale" });
-      refs.armXYMap = el("div", { class: "mo-xy-map", role: "img", "aria-label": t("pose.xy") },
-        refs.armXYDot, el("span", { class: "mo-xy-zero", text: "0" }),
-        el("span", { class: "mo-xy-x", text: "X →" }), el("span", { class: "mo-xy-y", text: "Y ↑" }));
+      // Wrist camera with the arm X/Y grid from the twin, in place of an X/Y plot.
+      refs.wristSlot = el("div", { class: "mo-wrist", role: "img", "aria-label": t("wrist.view") });
+      refs.wristUp = el("button", { type: "button", role: "switch", class: "mo-switch mo-small", "aria-checked": "false",
+        onclick: () => { model.armUp = !model.armUp; drawWrist(); } },
+        el("span", { class: "mo-knob", "aria-hidden": "true" }), el("span", { text: t("wrist.up") }));
       const poseReading = (axis, i) => el("div", { class: "mo-reading" }, el("span", { text: axis.toUpperCase() }),
         el("span", { class: "mo-pose-value" }, refs.pose[i], el("span", { class: "mo-unit", text: axis === "r" ? "°" : "mm" })));
       refs.joints = [0, 1, 2, 3].map(() => el("b", { class: "mo-num-small mo-deg" }));
@@ -789,7 +784,7 @@
         el("div", { class: "mo-arm-position", role: "group", "aria-label": t("pose.actual") },
           el("div", { class: "mo-xy-heading" }, el("span", { text: t("pose.xy") }), refs.armXYState),
           el("div", { class: "mo-pose" }, ...AXES.slice(0, 2).map(poseReading)),
-          refs.armXYMap, refs.armXYScale,
+          refs.wristSlot, refs.wristUp,
           el("div", { class: "mo-pose mo-zr-readings" }, poseReading("z", 2), poseReading("r", 3))),
         el("div", { class: "mo-joints", role: "group", "aria-label": t("pose.joints") },
           ...refs.joints.map((node, i) => el("div", { class: "mo-reading" }, el("span", { text: "J" + (i + 1) }), node))),
@@ -1121,6 +1116,53 @@
     function renderCameras() {
       renderView("arm");
       renderView("stage");
+      renderWrist();
+    }
+
+    // Wrist camera --------------------------------------------------------------------
+
+    function renderWrist() {
+      if (!refs.wristSlot) return;
+      dropTile("wrist");
+      const node = viewTile("camera5");
+      refs.tiles.wrist = node;
+      refs.wristSlot.replaceChildren(node);
+      refs.wrist = root.LabArmView?.overlay && node.labCameras?.stage ? root.LabArmView.overlay(node.labCameras.stage, { t }) : null;
+      drawWrist();
+    }
+
+    /** Ask for the twin overlay when the pose changes, at most 1 request at a time. */
+    async function fetchWrist(pose) {
+      if (!refs.wrist || model.wristBusy || !pose) return;
+      const live = Boolean(refs.tiles?.wrist?.labCameras?.frame?.());
+      const key = pose.slice(0, 4).map(value => Math.round(value * 2) / 2).join(",") + (live ? "" : ",render");
+      if (key === model.wristKey && Date.now() - (model.wristAt || 0) < 10000) return;
+      model.wristBusy = true;
+      try {
+        data.wrist = await api.request("wrist" + (live ? "" : "?render=1"));
+        model.wristKey = key;
+      } catch { data.wrist = null; model.wristKey = null; }
+      finally { model.wristBusy = false; model.wristAt = Date.now(); }
+      drawWrist();
+    }
+
+    function wristView() {
+      const wrist = data.wrist?.available ? data.wrist : null;
+      if (!wrist) return null;
+      const live = Boolean(refs.tiles?.wrist?.labCameras?.frame?.());
+      return {
+        aspect: wrist.aspect, grid: wrist.grid, cup: wrist.cup, stale: !model.wristCurrent,
+        up: model.armUp && typeof wrist.up_deg === "number" ? wrist.up_deg : 0,
+        render: live ? null : wrist.render || null,
+      };
+    }
+
+    function drawWrist() {
+      if (refs.wristUp) {
+        refs.wristUp.setAttribute("aria-checked", model.armUp ? "true" : "false");
+        refs.wristUp.className = "mo-switch mo-small" + (model.armUp ? " mo-on" : "");
+      }
+      refs.wrist?.update(wristView());
     }
 
     function pickView(station, view) {
@@ -1625,15 +1667,13 @@
         // Old feedback stays visible in grey, so it never reads as the current pose.
         refs.pose[i].className = "mo-num" + (pose && fresh ? "" : " mo-stale");
       });
-      const point = armXY(shownPose), current = Boolean(pose && fresh);
-      const positionState = t(!point ? "pose.unknown" : current ? "pose.current" : "pose.last");
-      refs.armXYDot.hidden = !point;
-      refs.armXYDot.setAttribute("data-stale", String(!current));
-      if (point) refs.armXYDot.setAttribute("style", `left:${point.x * 100}%;bottom:${point.y * 100}%`);
+      const current = Boolean(pose && fresh);
+      const positionState = t(!shownPose ? "pose.unknown" : current ? "pose.current" : "pose.last");
       refs.armXYState.textContent = positionState;
       refs.armXYState.setAttribute("data-stale", String(!current));
-      refs.armXYScale.textContent = `−${point?.extent || 500} … ${point?.extent || 500} mm`;
-      refs.armXYMap.setAttribute("aria-label", t("pose.xy") + ": " + positionState + (point ? `; X ${fixed(shownPose[0], 2)} mm; Y ${fixed(shownPose[1], 2)} mm` : ""));
+      model.wristCurrent = current;
+      fetchWrist(pose);
+      drawWrist();
       const canMove = ready && robot.enabled === true && !robot.busy && Boolean(pose) && !model.inflight.has("robot:move");
       for (const node of Object.values(refs.jog)) node.disabled = !canMove;
       refs.steps.forEach((node, i) => {
@@ -1804,7 +1844,7 @@
         root.document?.removeEventListener?.("click", onGlobalStop, true);
         rootNode = null;
       },
-      _test: { data, model, kb, sh, refs: () => refs, refresh, update, send, pick: chooseTarget, view: scopeView },
+      _test: { data, model, kb, sh, refs: () => refs, refresh, update, send, pick: chooseTarget, view: scopeView, wrist: wristView },
     };
   }
 

@@ -58,7 +58,7 @@ const STAGE = {
     lower_limit_set: false, upper_limit_set: false }],
 };
 
-async function mounted({ owns = ["robot", "stage"], robot = ROBOT, stage = STAGE, position = null, operation = null, replies = {} } = {}) {
+async function mounted({ owns = ["robot", "stage"], robot = ROBOT, stage = STAGE, position = null, operation = null, replies = {}, microscope = undefined } = {}) {
   const calls = [];
   const sent = [];
   const tables = { en: i18n.en };
@@ -70,7 +70,7 @@ async function mounted({ owns = ["robot", "stage"], robot = ROBOT, stage = STAGE
       calls.push(["request", path, data]);
       sent.push([path, options]);
       if (replies[path]) return replies[path](data);
-      if (path === "state") return { robot, stage, stage_position: position, stage_operation: operation };
+      if (path === "state") return { robot, stage, stage_position: position, stage_operation: operation, microscope };
       if (path.startsWith("stage/reference/")) return { image: "data:image/jpeg;base64,AAAA", offset_px: [1.5, -2], distance_px: 2.5 };
       return { outcome: "accepted" };
     },
@@ -100,10 +100,16 @@ function calibratedStage() {
     positioning_ready: true, lower_limit_set: true, upper_limit_set: true, lower_limit_rotations: min, upper_limit_rotations: max, tolerance: 0.001 })) };
 }
 
+// X/Y targets come from the microscope view or the search map (browser only); the insert bar takes a double-click.
 function pickTarget(page, kind = "xy", clientX = 160, clientY = 80) {
-  const position = page.ws._test.refs().stagePosition, surface = position[kind === "xy" ? "xyMap" : "insertMap"];
-  surface.getBoundingClientRect = () => ({ left: 60, top: 30, width: 200, height: 100 });
-  surface.listeners.get("dblclick")({ clientX, clientY, preventDefault() {} });
+  const position = page.ws._test.refs().stagePosition, box = { left: 60, top: 30, width: 200, height: 100 };
+  if (kind === "xy") {
+    const target = logic.stageTargetAt(logic.stagePosition(logic.encoderPosition(page.ws._test.data.stage)), "xy", box, clientX, clientY);
+    page.ws._test.pick(target ?? { x: NaN, y: NaN }, ["x", "y"]);
+    return position;
+  }
+  position.insertMap.getBoundingClientRect = () => box;
+  position.insertMap.listeners.get("dblclick")({ clientX, clientY, preventDefault() {} });
   return position;
 }
 
@@ -132,18 +138,18 @@ test("plot mapping excludes borders and padding from the content box", () => {
 test("chart clicks select one target without commands and preserve the measured dots", async () => {
   const page = await mounted({ stage: calibratedStage() });
   try {
-    const position = page.ws._test.refs().stagePosition, measured = position.xyDot.getAttribute("style");
-    position.xyMap.click();
+    const position = page.ws._test.refs().stagePosition;
     assert.equal(page.ws._test.model.stageTarget, null);
     pickTarget(page, "xy", 110, 55);
     assert.deepEqual(page.ws._test.model.stageTarget.target, { x: 20, y: 10 });
-    assert.equal(position.xyTarget.getAttribute("style"), "left:25%;bottom:75%");
-    assert.equal(position.xyDot.getAttribute("style"), measured);
+    assert.deepEqual(page.ws._test.view().target, { x: 20, y: 10 });
     assert.equal(position.targetReadout.textContent, "Target · X 20.000 rot · Y 10.000 rot");
-    assert.equal(position.xyTarget.hidden, false);
+    assert.equal(position.targetPanel.hidden, false);
+    page.ws._test.pick({ x: 99, y: -99 }, ["x", "y"]);
+    assert.deepEqual(page.ws._test.model.stageTarget.target, { x: 50, y: -20 });
     pickTarget(page, "insert", 210);
     assert.deepEqual(page.ws._test.model.stageTarget.target, { insert: 6.5 });
-    assert.equal(position.xyTarget.hidden, true);
+    assert.equal(page.ws._test.view().target, null);
     assert.equal(position.insertTarget.hidden, false);
     assert.equal(position.insertDot.hidden, false);
     assert.equal(pointRequests(page).length, 0);
@@ -158,10 +164,10 @@ test("an unconfirmed chart target expires after 5 seconds without sending", asyn
   try {
     const position = pickTarget(page);
     t.mock.timers.tick(4999);
-    assert.equal(position.xyTarget.hidden, false);
+    assert.equal(position.targetPanel.hidden, false);
     t.mock.timers.tick(1);
     assert.equal(page.ws._test.model.stageTarget, null);
-    assert.equal(position.xyTarget.hidden, true);
+    assert.equal(position.targetPanel.hidden, true);
     assert.equal(pointRequests(page).length, 0);
   } finally { page.ws.hide(); }
 });
@@ -179,11 +185,11 @@ test("Confirm sends one target once and shows backend motion and completion", as
     assert.equal(position.targetConfirm.hidden, true);
     accept({ operation }); await page.settle();
     assert.equal(position.targetStatus.textContent, "Moving…");
-    assert.equal(position.xyTarget.hidden, false);
+    assert.equal(position.targetPanel.hidden, false);
     page.ws._test.data.stageOperation = { ...operation, status: "completed" };
     page.ws._test.update();
     assert.equal(position.targetStatus.textContent, "Target reached");
-    assert.equal(position.xyTarget.getAttribute("data-active"), "false");
+    assert.equal(page.ws._test.view().target, null);
   } finally { page.ws.hide(); }
 });
 
@@ -226,7 +232,7 @@ test("target selection requires control, fresh encoders, calibrated limits and i
   const noControl = await mounted({ stage: calibratedStage(), owns: ["robot"] });
   const position = pickTarget(noControl);
   assert.equal(noControl.ws._test.model.stageTarget, null);
-  assert.equal(position.xyMap.getAttribute("aria-disabled"), "true");
+  assert.equal(position.insertMap.getAttribute("aria-disabled"), "true");
   assert.equal(noControl.find("Stop stage").disabled, false);
 });
 
@@ -251,7 +257,7 @@ test("poll changes clear pending targets on stale feedback, changed bounds and s
     stage => { stage.motors[1].upper_limit_rotations = 30; }, stage => { stage.stop_epoch++; }]) {
     const stage = calibratedStage(), page = await mounted({ stage });
     const position = pickTarget(page); mutate(stage); await page.ws._test.refresh();
-    assert.equal(position.xyTarget.hidden, true);
+    assert.equal(position.targetPanel.hidden, true);
     assert.equal(page.ws._test.model.stageTarget, null);
   }
 });
@@ -264,7 +270,7 @@ test("Stop clears the target and a late acceptance cannot restore it", async () 
   assert.equal(page.calls.some(call => call[0] === "stop" && call[1] === "stage"), true);
   accept({ operation: { id: "point-1", status: "moving" } }); await page.settle();
   assert.equal(page.ws._test.model.stageTarget, null);
-  assert.equal(position.xyTarget.hidden, true);
+  assert.equal(position.targetPanel.hidden, true);
   // The move was accepted after the Stop: the page stops the stage once more.
   assert.equal(page.calls.filter(call => call[0] === "stop" && call[1] === "stage").length, 2);
 });
@@ -329,11 +335,9 @@ test("stage charts read live encoder rotations without loading Position Finder",
   try {
     const ui = await mounted();
     const position = ui.ws._test.refs().stagePosition;
-    assert.equal(position.values.insert.textContent, "0.000");
     assert.equal(position.state.hidden, true);
-    assert.equal(position.xyDot.hidden, true);
     assert.equal(position.insertDot.hidden, true);
-    assert.ok(ui.root.textContent.includes("X/Y travel"));
+    assert.ok(ui.root.textContent.includes("Search map"));
     assert.ok(ui.root.textContent.includes("Insert travel"));
     assert.ok(!ui.root.textContent.includes("Target rate"));
     assert.ok(!ui.calls.some(call => String(call[1]).includes("/twin/")));
@@ -345,31 +349,23 @@ test("stage charts use the position connector and clear readings when it becomes
     limits_rotations: { x: { min: 0, max: 100 }, y: { min: 0, max: 20 }, insert: { min: 0, max: 100 } } };
   const ui = await mounted({ position });
   const refs = ui.ws._test.refs().stagePosition;
-  assert.equal(refs.values.x.textContent, "25.000");
-  assert.equal(refs.xyDot.hidden, false);
-  assert.equal(refs.xyDot.getAttribute("style"), "left:25%;bottom:50%");
+  assert.deepEqual(ui.ws._test.view().pos, { x: 25, y: 10 });
   assert.equal(refs.insertDot.getAttribute("style"), "left:50%");
   position.available = false;
   await ui.ws._test.refresh();
-  assert.equal(refs.values.x.textContent, "—");
-  assert.equal(refs.xyDot.hidden, true);
-  assert.equal(refs.xyDot.getAttribute("style"), null);
+  assert.equal(ui.ws._test.view().pos?.x === 25, false);
   assert.equal(refs.insertDot.hidden, true);
 });
 
-test("XY range shows the live bounds and hides when a bound is unavailable", async () => {
-  const position = { available: true, values_rotations: { x: 0, y: 0 },
-    limits_rotations: { x: { min: -1.125, max: 2.375 }, y: { min: -3.25, max: 4.5 } } };
-  const page = await mounted({ position });
+test("Insert range shows the live bounds and the waiting line shows only without readings", async () => {
+  const position = { available: true, values_rotations: { x: 0, y: 0, insert: 1 },
+    limits_rotations: { insert: { min: -1.125, max: 2.375 } } };
+  const page = await mounted({ position, stage: { ...structuredClone(STAGE), connected: false } });
   const refs = page.ws._test.refs().stagePosition;
-  assert.equal(refs.xyRange.textContent, "X -1.1–2.4 rot · Y -3.3–4.5 rot");
+  assert.equal(refs.insertRange.textContent, "-1.1–2.4 rot");
   assert.equal(refs.state.hidden, true);
-  position.limits_rotations.y = { min: 10, max: 10 };
-  await page.ws._test.refresh();
-  assert.equal(refs.xyRange.textContent, "");
   position.available = false;
   await page.ws._test.refresh();
-  assert.equal(refs.xyRange.textContent, "");
   assert.equal(refs.insertRange.textContent, "");
   assert.equal(refs.state.hidden, false);
   assert.equal(refs.state.textContent, "Waiting for fresh encoder feedback");
@@ -392,16 +388,13 @@ test("encoder charts map top to X and bottom to Y and never use pulse positions"
   const stage = { ...STAGE, motors };
   const page = await mounted({ stage });
   const refs = page.ws._test.refs().stagePosition;
-  assert.equal(refs.values.x.textContent, "0.250");
-  assert.equal(refs.values.y.textContent, "1.250");
-  assert.equal(refs.values.insert.textContent, "2.250");
-  assert.equal(refs.xyDot.getAttribute("style"), "left:2.5%;bottom:12.5%");
-  assert.ok(refs.xyRange.textContent.startsWith("X 0.0–10.0 rot"));
+  assert.deepEqual(page.ws._test.view().pos, { x: 0.25, y: 1.25 });
+  assert.equal(page.ws._test.view().readout, "X 1.250 · Y 6.250 mm");
+  assert.equal(refs.insertDot.getAttribute("style"), "left:22.5%");
   motors[0].encoder = "untrusted";
   await page.ws._test.refresh();
-  assert.equal(refs.values.x.textContent, "—");
-  assert.equal(refs.xyDot.hidden, true);
-  assert.equal(refs.xyRange.textContent, "");
+  assert.equal(page.ws._test.view().pos, null);
+  assert.equal(page.ws._test.view().readout, "Position stale");
 });
 
 test("rotation inputs reject invalid numbers and speeds above each motor maximum", async () => {
@@ -821,7 +814,7 @@ test("stale encoder feedback hides measured position and disables new moves with
   assert.equal(page.find("Check reference"), undefined);
   stage.motors[0].telemetry_age_ms = 1500;
   await page.ws._test.refresh();
-  assert.equal(page.ws._test.refs().stagePosition.values.insert.textContent, "—");
+  assert.equal(page.ws._test.refs().stagePosition.insertDot.hidden, true);
   assert.equal(page.find("Hold to move Insert Out").disabled, true);
   assert.ok(page.root.textContent.includes("Feedback stale"));
   assert.equal(page.find("Stop stage").disabled, false);
@@ -874,9 +867,9 @@ test("pending targets clear on STOP ALL, pagehide, blur, hidden tabs and destroy
     const page = await keyboardPage({ stage: calibratedStage() });
     try {
       const position = pickTarget(page);
-      assert.equal(position.xyTarget.hidden, false);
+      assert.equal(position.targetPanel.hidden, false);
       leave(page);
-      assert.equal(position.xyTarget.hidden, true);
+      assert.equal(position.targetPanel.hidden, true);
       assert.equal(page.ws._test.model.stageTarget, null);
       assert.equal(pointRequests(page).length, 0);
     } finally { page.ws.hide(); page.restore(); }
@@ -889,12 +882,12 @@ test("stage keyboard and other motion commands clear an unconfirmed chart target
     page.find("Stage keyboard").click();
     let position = pickTarget(page);
     page.key("keydown", "KeyI");
-    assert.equal(position.xyTarget.hidden, true);
+    assert.equal(position.targetPanel.hidden, true);
     assert.equal(page.ws._test.model.stageTarget, null);
     page.key("keyup", "KeyI"); await page.settle();
     position = pickTarget(page);
     page.ws._test.refs().axes.insert.plus.click();
-    assert.equal(position.xyTarget.hidden, true);
+    assert.equal(position.targetPanel.hidden, true);
     assert.equal(pointRequests(page).length, 0);
   } finally { page.ws.hide(); page.restore(); }
 });
@@ -1226,4 +1219,35 @@ test("without stage control the Hold buttons and the stage keyboard are unavaila
   const page = await mounted({ owns: [], stage: { ...STAGE, holder: null } });
   assert.equal(page.find("Hold to move Insert Out").disabled, true);
   assert.equal(page.find("Stage keyboard").disabled, true);
+});
+
+test("the microscope view gets a grid and double-click only for a calibrated, idle lens", async () => {
+  const previous = globalThis.LabStageMap;
+  globalThis.LabStageMap = { logic: require("../src/orchestrator/web/static/console/stage-map.js").logic };
+  const scale = [[1.998425, -0.051739], [-0.060229, -1.99193]];
+  const microscope = { available: true, connected: true, busy: false, objective_id: 0, objective: "5x", image_scale: scale, mm_per_rotation: 5 };
+  try {
+    const page = await mounted({ stage: calibratedStage(), microscope });
+    let view = page.ws._test.view();
+    assert.deepEqual(view.pos, { x: 15, y: 0 });
+    assert.deepEqual(view.scale, scale);
+    assert.equal(view.readout, "X 75.000 · Y 0.000 mm");
+    assert.equal(view.lens, "5x");
+    assert.equal(view.warn, false);
+    assert.equal(view.pickable, true);
+    microscope.busy = true;
+    await page.ws._test.refresh();
+    view = page.ws._test.view();
+    assert.equal(view.scale, null);
+    assert.equal(view.pickable, false);
+    Object.assign(microscope, { busy: false, objective_id: 2, objective: "20x", image_scale: null });
+    await page.ws._test.refresh();
+    view = page.ws._test.view();
+    assert.equal(view.scale, null);
+    assert.equal(view.lens, "20x · no grid");
+    assert.equal(view.warn, true);
+    const noControl = await mounted({ stage: calibratedStage(), microscope: { ...microscope, objective_id: 0, objective: "5x", image_scale: scale }, owns: ["robot"] });
+    assert.equal(noControl.ws._test.view().pickable, false);
+    assert.equal(noControl.ws._test.view().readout, "X 75.000 · Y 0.000 mm");
+  } finally { if (previous === undefined) delete globalThis.LabStageMap; else globalThis.LabStageMap = previous; }
 });

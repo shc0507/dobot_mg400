@@ -164,8 +164,30 @@ def test_unreachable_device_is_reported_without_an_error(fake, monkeypatch):
     assert body == {
         "robot": {"available": False, "reason": "unreachable"},
         "stage": {"available": False, "reason": "unreachable"},
+        "microscope": {"available": False, "reason": "unreachable"},
         "stage_operation": {"status": "idle", "mine": False, "message": "", "settling": False},
     }
+
+
+def test_microscope_row_gives_the_lens_and_a_stage_scale_only_for_calibrated_lenses():
+    five = motion.READERS["microscope"](
+        {"connected": True, "busy": False, "objective_id": 0, "secret": 1}
+    )
+    assert five["objective"] == "5x" and five["mm_per_rotation"] == 5.0
+    assert five["connected"] is True and five["busy"] is False and "secret" not in five
+    (x_right, x_down), (y_right, y_down) = five["image_scale"]
+    # 5x: 1 rotation (5 mm) moves the sample about 2 image widths; X along image x, Y along image y.
+    assert 1.9 < x_right < 2.1 and abs(x_down) < 0.1 and abs(y_right) < 0.1 and -2.1 < y_down < -1.9
+    twenty = motion.READERS["microscope"]({"connected": True, "objective_id": 2})
+    assert twenty["objective"] == "20x" and twenty["image_scale"] is None
+    unknown = motion.READERS["microscope"]({"objective_id": True})
+    assert unknown["objective_id"] is None and unknown["objective"] is None
+    assert unknown["image_scale"] is None
+
+
+def test_stage_row_keeps_the_reference_identity_for_the_search_map():
+    row = motion.READERS["stage"]({"instance": "abc", "reference_revision": 4, "motors": []})
+    assert row["instance"] == "abc" and row["reference_revision"] == 4
 
 
 @pytest.fixture

@@ -779,6 +779,13 @@
       this.meta.hidden = !this.mode.textContent && !this.note.textContent;
     }
 
+    /** The element that shows the current frame (a playing video or a loaded image), or null. */
+    frame() {
+      if (!this.running || !this.live || this.view === "thermal") return null;
+      if (this.stopVideo) return this.video?.videoWidth > 1 ? this.video : null;
+      return this.img?.naturalWidth > 1 ? this.img : null;
+    }
+
     /** The decoded size of a playing view, for example "1920×1080", or null. */
     decodedMode() {
       if (!this.running || !this.live) return null;

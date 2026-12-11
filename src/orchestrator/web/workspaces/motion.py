@@ -4,7 +4,10 @@ The page sends every device command through the console relay. This module
 adds these routes under ``<base>/api/console/ws/motion``:
 
 - ``GET state`` reads the cached robot and stage state and keeps only the
-  fields the page shows. It never acquires, renews or releases a lease.
+  fields the page shows. It never acquires, renews or releases a lease. Its
+  ``microscope`` row gives the current objective and, for a calibrated objective,
+  the image scale of the stage (``orchestrator.stage_image``) for the grid on the
+  microscope view.
 - ``POST jog`` and ``POST move`` send one robot ``execute`` target once through
   ``service.console.command``. The robot service applies its speed cap and refuses
   a move while the controller reports an alarm. A jog adds one step on one axis
@@ -37,6 +40,7 @@ from flask import jsonify, request
 from labkit.errors import ServiceError
 from labkit.lease import validate_client
 
+from ...stage_image import OBJECTIVE_NAMES, STAGE_MM_PER_ROTATION, image_scale
 from ..sample_transfer import get_sample_transfer
 from . import Workspace
 
@@ -127,6 +131,8 @@ STAGE_FIELDS = (
     "positive_direction",
     "sampled_at",
     "stop_epoch",
+    "instance",
+    "reference_revision",
 )
 MOTOR_FIELDS = (
     "id",
@@ -221,7 +227,20 @@ def _stage(state):
     return result
 
 
-READERS = {"robot": _robot, "stage": _stage}
+def _microscope(state):
+    objective = state.get("objective_id")
+    objective = objective if type(objective) is int else None
+    return {
+        "connected": state.get("connected") is True,
+        "busy": state.get("busy") is True,
+        "objective_id": objective,
+        "objective": OBJECTIVE_NAMES.get(objective),
+        "image_scale": image_scale(objective),
+        "mm_per_rotation": STAGE_MM_PER_ROTATION,
+    }
+
+
+READERS = {"robot": _robot, "stage": _stage, "microscope": _microscope}
 
 
 def read(service, device, page, *, fresh=False):
@@ -346,6 +365,7 @@ def register(blueprint, service):
         page = request.headers.get("X-MG400-Client")
         page = validate_client(page) if page else None
         result = {device: read(service, device, page) for device in DEVICES}
+        result["microscope"] = read(service, "microscope", page)
         position = position_snapshot(service)
         if position is not None:
             result["stage_position"] = position

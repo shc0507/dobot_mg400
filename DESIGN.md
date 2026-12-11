@@ -22,7 +22,7 @@ Do not maintain a separate copy of CSS values in this document.
 ## Visual direction
 
 Use warm neutral surfaces, rounded cards, clear controls, and restrained color. Let grouping and spacing explain the page.
-Use fills and dividers within cards. Avoid decorative borders, extra shadows, and unnecessary secondary labels.
+Use fills and dividers within cards. Avoid decorative borders and extra shadows.
 
 - Support light and dark themes. Light mode uses warm paper surfaces. Dark mode uses warm dark surfaces with readable text.
 - Use blue for primary actions, selection, active controls, focus, links, and information states. Do not use it as decoration.
@@ -31,7 +31,18 @@ Use fills and dividers within cards. Avoid decorative borders, extra shadows, an
 - Keep camera frames on dark media backgrounds in both themes. Give overlays enough contrast against the image.
 - Use the shared theme tokens for foregrounds and backgrounds together. Do not assume that text on blue is white.
 
-## Layout and navigation
+### Quiet panels
+
+Do not add small gray text to explain a control, a reading, or a state. It makes the panel busy and the operator stops reading it.
+Decide for each piece of text: if it is important, make it loud. If it is not important, hide it.
+
+- Loud text uses the normal text color or a status tone (red, amber, green) at the normal size. Use a soft tone fill when the text must stand out.
+- Show a condition only while it is true. For example, show **Feedback stale** or a triggered limit switch, and hide the line while feedback is normal.
+- Put help for a control in its `title` tooltip. Put diagnostics (raw encoder values, channels, ages) in a tooltip or in the activity log.
+- Remove fixed configuration notes that never change during operation.
+- Field labels, units beside readings, and chart axis labels are not explanations. Keep them, in the normal text color for labels.
+
+
 
 Design for a laptop beside the equipment. Keep the layout usable when the window becomes narrow.
 Place frequent controls near the camera or readings that show their effects. Preserve useful camera space without pushing controls out of reach.

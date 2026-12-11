@@ -130,7 +130,8 @@ The lab is a development bench. Preserve existing protections and expose request
 
 - Follow [DESIGN.md](DESIGN.md) and the existing shared CSS. Support both light and dark themes.
 - Keep frequently used controls beside their measurements and camera views. Separate operation from calibration and optional testing tools.
-- Avoid unnecessary secondary labels. Explain units, unavailable data, and action results where they affect operation.
+- Do not add small gray explanatory text. If information is important, make it loud. If not, hide it. Read "Quiet panels" in [DESIGN.md](DESIGN.md).
+- Show units, unavailable data, and action results where they affect operation.
 - Use the local preview for appearance work. Deploy appearance changes only when requested.
 - Reuse the browser check script. Use 2 to 4 screenshots for visual checks of changed views.
 - Prioritize English. Keep Chinese translations simple and use existing fonts or system fallbacks. Do not rebuild fonts solely for new translated characters.

@@ -10,6 +10,8 @@ VACUUM_DO = 2
 
 # Release blows for this time, then stops. Tune it on the bench.
 BLOW_SECONDS = 0.3
+# A release request can ask for a shorter pulse. The service clamps it to this range.
+BLOW_SECONDS_RANGE = (0.02, 0.3)
 
 # Vacuum switch input on the base I/O block. It goes high when the cup seals on a part
 # or a flat surface. Set it to None to run without a switch; `held` is then None.
@@ -24,6 +26,15 @@ STEPS = {
     "release": ((VACUUM_DO, 0), (PRESSURE_DO, 1), ("wait", BLOW_SECONDS), (PRESSURE_DO, 0)),
     "off": ((VACUUM_DO, 0), (PRESSURE_DO, 0)),
 }
+
+
+def blow_seconds(seconds):
+    """Return the release pulse: BLOW_SECONDS for None, else seconds clamped to the range."""
+    if seconds is None:
+        return BLOW_SECONDS
+    if type(seconds) not in (int, float) or seconds != seconds:
+        raise ValueError("Vacuum release seconds must be a number")
+    return min(max(float(seconds), BLOW_SECONDS_RANGE[0]), BLOW_SECONDS_RANGE[1])
 
 
 def command_text(index, status):

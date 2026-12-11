@@ -20,6 +20,7 @@ from .joint_control import JointControl, PreparationRejectedError, TargetRejecte
 from .joint_limits import validate_measured_joints
 from .keyboard_jog import KeyboardJogSession
 from .suction import ACTIONS as VACUUM_ACTIONS
+from .suction import BLOW_SECONDS_RANGE, blow_seconds
 from .suction import decode_state as decode_vacuum
 from .web_keyboard import (
     DISARM_REASONS,
@@ -376,7 +377,12 @@ class RobotPanelState:
         commands["vacuum"] = describe_command(
             parameter(
                 "object",
-                properties={"operation": parameter("string", enum=list(VACUUM_ACTIONS))},
+                properties={
+                    "operation": parameter("string", enum=list(VACUUM_ACTIONS)),
+                    "seconds": parameter(
+                        "number", minimum=BLOW_SECONDS_RANGE[0], maximum=BLOW_SECONDS_RANGE[1]
+                    ),
+                },
                 required=["operation"],
                 additionalProperties=False,
             )
@@ -601,6 +607,8 @@ class RobotPanelState:
                     )
         elif action == "vacuum":
             fields.add("operation")
+            if "seconds" in payload:
+                fields.add("seconds")
         elif action == "keyboard":
             if type(payload.get("enabled")) is not bool:
                 raise ValueError("Keyboard enabled must be true or false")
@@ -612,6 +620,10 @@ class RobotPanelState:
             if payload["operation"] not in VACUUM_ACTIONS:
                 raise ValueError("Vacuum operation must be suck, release or off")
             targets = payload["operation"]
+            if "seconds" in payload:
+                if targets != "release":
+                    raise ValueError("Only vacuum release takes seconds")
+                targets = (targets, blow_seconds(payload["seconds"]))
         if action == "keyboard":
             seq = sequence_number(payload["seq"])
             if payload["enabled"]:
@@ -1236,7 +1248,10 @@ class RobotPanelState:
                     targets, speed=speed, acceleration=min(speed, self._max_acc_l)
                 )
         elif action == "vacuum":
-            self._control.vacuum(targets)
+            if isinstance(targets, tuple):
+                self._control.vacuum(targets[0], seconds=targets[1])
+            else:
+                self._control.vacuum(targets)
 
     def _work(self):
         while not self._closing:

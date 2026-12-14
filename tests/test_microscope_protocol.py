@@ -1,5 +1,7 @@
 """Exercise the actual sketch through fake GPIO, then compare its wire grammar."""
 
+import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -14,7 +16,7 @@ SKETCH = ROOT / "firmware/legacy-firmware/microscope-motion-v1"
 
 @pytest.fixture(scope="module")
 def firmware(tmp_path_factory):
-    compiler = shutil.which("g++")
+    compiler = os.environ.get("MICROSCOPE_NATIVE_CXX") or shutil.which("g++")
     assert compiler, "The offline firmware checks require g++"
     directory = tmp_path_factory.mktemp("microscope-firmware")
     variants = {
@@ -39,6 +41,7 @@ def firmware(tmp_path_factory):
         subprocess.run(
             [
                 compiler,
+                *json.loads(os.environ.get("MICROSCOPE_NATIVE_CXX_ARGS", "[]")),
                 "-std=c++11",
                 "-Wall",
                 "-Wextra",
@@ -88,6 +91,7 @@ def run_both(firmware, commands, variant="default"):
         check=True,
         timeout=10,
     ).stdout.splitlines()
+    actual = [line for line in actual if line]  # Windows CRT can expand fake-UART CRLF.
     assert actual == expected
     return model, actual[5:]
 
@@ -392,7 +396,8 @@ def test_invalid_home_configuration_fails_compilation(tmp_path, definition):
     probe.write_text('#include "Arduino.h"\n#include "FocusConfig.h"\n')
     result = subprocess.run(
         [
-            "g++",
+            os.environ.get("MICROSCOPE_NATIVE_CXX") or "g++",
+            *json.loads(os.environ.get("MICROSCOPE_NATIVE_CXX_ARGS", "[]")),
             "-std=c++11",
             "-fsyntax-only",
             "-I",

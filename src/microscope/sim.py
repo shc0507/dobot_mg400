@@ -48,8 +48,8 @@ class MicroscopeSimulator:
         home_timeout_ms: int = 30000,
         firmware_version: int = 1,
     ):
-        if type(firmware_version) is not int or firmware_version not in (1, 2):
-            raise ValueError("firmware_version must be 1 or 2")
+        if type(firmware_version) is not int or firmware_version not in (1, 2, 3):
+            raise ValueError("firmware_version must be 1, 2 or 3")
         self.firmware_version = firmware_version
         if type(home_switch) is not bool:
             raise ValueError("home_switch must be boolean")
@@ -72,9 +72,20 @@ class MicroscopeSimulator:
 
     def reset(self) -> list[str]:
         """Model power-up: disable both motors and lose every focus reference."""
+        self.boot_id = getattr(self, "boot_id", 0) + 1
+        self.encoder_revision = 0
+        self.encoder_referenced = False
+        self.encoder_health = "ok"
+        self.encoder_fault = "none"
+        self.encoder_age_ms = 0
+        self.encoder_counts = 0.0
+        self.encoder_raw_offset = 0.0
+        self.encoder_target = 0
+        self._encoder_pulses = 0
+        self._encoder_goto = False
         self.objective = Motor("OBJ", 400)
         self.focus = Motor("FOCUS", 800)
-        self.objective.sleeping = self.focus.sleeping = self.firmware_version == 2
+        self.objective.sleeping = self.focus.sleeping = self.firmware_version >= 2
         self.microstep = 1
         self._clear_reference()
         self.homing = False
@@ -93,22 +104,54 @@ class MicroscopeSimulator:
         self.zeroed = self.limited = False
         self.minimum = self.maximum = 0
 
+    def _sync_encoder(self):
+        if self.firmware_version == 3:
+            self.encoder_counts += (
+                (self.objective.position - self._encoder_pulses) * 4096 / (200 * self.microstep)
+            )
+            self._encoder_pulses = self.objective.position
+
+    def set_encoder_rotations(self, rotations):
+        """Manually turn the released simulated shaft without issuing a command."""
+        from .encoder_profile import counts_for_rotations
+
+        if self.objective.enabled or self.objective.moving:
+            raise ValueError("Release the simulated turret before manual adjustment")
+        self.encoder_counts = float(counts_for_rotations(rotations))
+        self.objective.position = round(rotations * 200 * self.microstep)
+        self._encoder_pulses = self.objective.position
+
     def status(self) -> list[str]:
+        self._sync_encoder()
         lines = [f"MICRO={self.microstep}"]
         for motor in (self.objective, self.focus):
             lines.append(
                 f"{motor.name}: enabled={int(motor.enabled)} moving={int(motor.moving)} "
                 f"speed={motor.speed} remaining={motor.remaining} pos={motor.position}"
             )
-            if self.firmware_version == 2:
+            if self.firmware_version >= 2:
                 lines[-1] += f" sleeping={int(motor.sleeping)} acceleration=2000"
         lines.append(
             f"FOCUS_REF: zeroed={int(self.zeroed)} limited={int(self.limited)} "
             f"min={self.minimum} max={self.maximum} homing={int(self.homing)}"
         )
+        if self.firmware_version == 3:
+            counts = round(self.encoder_counts)
+            lines.append(
+                f"OBJ_REF: boot={self.boot_id} revision={self.encoder_revision} "
+                f"referenced={int(self.encoder_referenced)} counts={counts} "
+                f"rotations={counts / 4096:.6f} "
+                f"target_counts={self.encoder_target} "
+                f"raw={round(self.encoder_counts + self.encoder_raw_offset) % 4096} "
+                f"encoder={self.encoder_health} "
+                f"age_ms={self.encoder_age_ms} fault={self.encoder_fault} "
+                f"tolerance_counts={math.ceil(2048 / (200 * self.microstep) + 2)}"
+            )
         return lines
 
     def _stop(self, motor):
+        if motor is self.objective:
+            self._encoder_goto = False
         if motor is self.focus:
             if self.homing:
                 motor.speed = self._home_saved_speed
@@ -116,7 +159,7 @@ class MicroscopeSimulator:
             self._switch_since_us = None
         motor.moving = False
         motor.remaining = 0
-        if self.firmware_version == 2:
+        if self.firmware_version >= 2:
             motor.velocity = motor.phase = 0
             motor.done_pending = False
             motor.last_activity_ms = self._now_us // 1000
@@ -142,7 +185,7 @@ class MicroscopeSimulator:
                 continue
             if byte == 10:
                 if not self._discard and self._line:
-                    if self.firmware_version == 2:
+                    if self.firmware_version >= 2:
                         replies.extend(self._v2_foreground())
                     replies.extend(self._process(self._line.decode("ascii")))
                 self._line.clear()
@@ -195,6 +238,7 @@ class MicroscopeSimulator:
                 "  VERSION",
             ]
         if name == "MICRO":
+            self._sync_encoder()
             if not args:
                 return ["ERR MICRO VALUE"]
             if len(args) != 1:
@@ -226,10 +270,64 @@ class MicroscopeSimulator:
             return ["ERR MISSING_ACTION"]
         motor = self.objective if name == "OBJ" else self.focus
         action, *values = args
+        if name == "OBJ" and self.firmware_version == 3 and action in ("ZERO", "GOTO"):
+            self._sync_encoder()
+            if action == "ZERO":
+                if values:
+                    return ["ERR EXTRA_ARGUMENTS"]
+                if (
+                    self.objective.enabled
+                    or self.focus.enabled
+                    or self.objective.moving
+                    or self.focus.moving
+                ):
+                    return ["ERR OBJ ZERO RELEASE"]
+                if self.encoder_health in ("offline", "magnet"):
+                    return ["ERR OBJ ENCODER"]
+                self.encoder_raw_offset += self.encoder_counts
+                self.encoder_counts = 0.0
+                self.encoder_target = 0
+                self.encoder_referenced = True
+                self.encoder_health, self.encoder_fault = "ok", "none"
+                self.encoder_revision += 1
+                return ["OK OBJ ZERO"]
+            if len(values) != 1:
+                return ["ERR OBJ GOTO VALUE"]
+            try:
+                from .encoder_profile import counts_for_rotations
+
+                target = counts_for_rotations(float(values[0]))
+            except (ValueError, OverflowError):
+                return ["ERR OBJ GOTO VALUE"]
+            if not self.objective.enabled:
+                return ["ERR OBJ DISABLED"]
+            if self.objective.moving or self.objective.done_pending:
+                return ["ERR OBJ BUSY"]
+            if (
+                not self.encoder_referenced
+                or self.encoder_health != "ok"
+                or self.encoder_fault != "none"
+            ):
+                return ["ERR OBJ ENCODER"]
+            self.encoder_target = target
+            delta = target - self.encoder_counts
+            pulses = round(delta * 200 * self.microstep / 4096)
+            if not pulses:
+                return [
+                    f"OK OBJ GOTO COUNTS {target}",
+                    f"DONE OBJ COUNTS {round(self.encoder_counts)}",
+                ]
+            self.objective.direction = 1 if pulses > 0 else -1
+            self.objective.remaining = abs(pulses)
+            self.objective.moving = self._encoder_goto = True
+            self.objective.velocity = min(self.objective.speed, 100)
+            self.objective.phase = 0
+            self.objective.last_activity_ms = self._now_us // 1000
+            return [f"OK OBJ GOTO COUNTS {target}"]
         if action in ("ENABLE", "DISABLE"):
             if values:
                 return ["ERR EXTRA_ARGUMENTS"]
-            if self.firmware_version == 2 and action == "ENABLE":
+            if self.firmware_version >= 2 and action == "ENABLE":
                 if motor.sleeping:
                     self._advance_v2(0.001, foreground=False)
                 motor.sleeping = False
@@ -270,7 +368,7 @@ class MicroscopeSimulator:
                 motor.remaining = abs(value)
                 motor.last_step_us = self._now_us
                 motor.moving = True
-                if self.firmware_version == 2:
+                if self.firmware_version >= 2:
                     motor.velocity = min(motor.speed, 100)
                     motor.phase = 0
                     motor.last_activity_ms = self._now_us // 1000
@@ -322,7 +420,7 @@ class MicroscopeSimulator:
         self.focus.remaining = self.home_max_steps
         self.focus.last_step_us = self._now_us
         self.focus.moving = self.homing = True
-        if self.firmware_version == 2:
+        if self.firmware_version >= 2:
             self.focus.velocity = min(self.focus.speed, 100)
             self.focus.phase = 0
             self.focus.last_activity_ms = self._now_us // 1000
@@ -340,7 +438,7 @@ class MicroscopeSimulator:
         """Advance at most 60 seconds of virtual time, without sleeping."""
         if isinstance(seconds, bool) or not math.isfinite(seconds) or not 0 <= seconds <= 60:
             raise ValueError("seconds must be finite and within 0..60")
-        if self.firmware_version == 2:
+        if self.firmware_version >= 2:
             return self._advance_v2(seconds)
         replies = []
         stop = self._now_us + round(seconds * 1_000_000)
@@ -402,7 +500,12 @@ class MicroscopeSimulator:
                     self._stop(motor)
                     replies.append("ERR FOCUS HOME TRAVEL")
                 else:
-                    replies.append(f"DONE {motor.name} POS {motor.position}")
+                    self._sync_encoder()
+                    if motor is self.objective and self._encoder_goto:
+                        self._encoder_goto = False
+                        replies.append(f"DONE OBJ COUNTS {round(self.encoder_counts)}")
+                    else:
+                        replies.append(f"DONE {motor.name} POS {motor.position}")
             idle = (self._now_us // 1000 - motor.last_activity_ms) & 0xFFFFFFFF
             if not motor.moving and not motor.sleeping:
                 disable = motor is self.focus and motor.enabled and idle >= 30000

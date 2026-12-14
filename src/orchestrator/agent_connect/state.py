@@ -147,6 +147,7 @@ class CacheStateProvider:
                             "focus_travel_limit_pulses",
                             "focus_reference",
                             "turret_profile",
+                            "turret_encoder",
                             "visual_focus",
                             "autofocus_run",
                             "autofocus_settings",

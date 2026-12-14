@@ -34,6 +34,9 @@ def save_raw_snapshot(service, job):
     for key, actual in (("expected_instance", instance), ("expected_camera_session", session)):
         if key in job.args and job.args[key] != actual:
             raise ValueError(f"Snapshot {key} changed")
+    before_status = service._fresh_status(job)
+    encoder_context = service._encoder_context(before_status)
+    encoder_before = service._encoder_summary()
     camera = service._camera
     objective = service._objective_id
     settings = camera_settings(camera)
@@ -68,11 +71,22 @@ def save_raw_snapshot(service, job):
     service._check_job(job)
     if packet is None:
         raise RuntimeError("No fresh raw microscope frame")
+    # Refreshing encoder status can clear the cached lens when unreferenced.
+    # Preserve any objective change already observed during frame acquisition.
+    objective_at_receipt = service._objective_id
+    after_status = service._fresh_status(job)
+    encoder_after = service._encoder_summary()
+    if (
+        service._encoder_context(after_status) != encoder_context
+        or encoder_after["referenced"] != encoder_before["referenced"]
+    ):
+        raise RuntimeError("Objective encoder reference changed during raw capture")
     after_settings = camera_settings(camera)
     if (
         service.events.instance != instance
         or service._camera_session != session
         or service._camera is not camera
+        or objective_at_receipt != objective
         or service._objective_id != objective
         or any(settings[key] != after_settings[key] for key in ("crop", "binning"))
         or (first is not None and first[2].shape != packet[2].shape)
@@ -98,6 +112,8 @@ def save_raw_snapshot(service, job):
         "objective_id": objective,
         "objective_id_after": service._objective_id,
         "objective_state_source": "service_state",
+        "turret_encoder_before": encoder_before,
+        "turret_encoder_after": encoder_after,
         "width": int(packet[2].shape[1]),
         "height": int(packet[2].shape[0]),
         "image_space": "raw",

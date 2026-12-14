@@ -2,7 +2,7 @@
 
 # 显微镜服务与算法
 
-`microscope` 包在 Linux 上提供自动调焦、物镜切换、图像校准和侧视相机采集。
+`microscope` 包在 Linux 上提供自动调焦、编码器物镜定位、校准配置和显微图像采集。
 它不依赖桌面或 Tk。
 契约服务在切换转盘前检查所选配置和物镜身份。
 AI Chemistry Console 的 Furnace 工作区通过服务提供日常控制。直接调用算法不会取得服务租约，也不提供服务联锁。
@@ -36,8 +36,7 @@ Toupcam 适配器为 `toupcam_camera.MicroscopeCamera`。
 `--bind`、`--port` 和 `--base-path`（默认 `/`）可改变监听默认值。炉控地址固定。
 
 使用前，停止冲突的相机和电机程序。
-先用 `labctl start camera` 启动已配置的侧视相机服务，再运行 `labctl start microscope`。
-显微镜单元不会自动启动相机服务。
+用 `labctl start microscope` 启动显微镜。编码器控制不依赖侧视相机服务。
 用 `labctl logs microscope` 检查故障，用 `labctl stop microscope` 停止服务。
 单元没有 systemd 停止超时，允许清理完成。清理出错后，检查原因再重启。
 日常真机使用前，操作员必须完成 `H-21`。
@@ -51,7 +50,7 @@ uv run python -m microscope --help
 uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 ```
 
-演示模式使用模拟电机、生成的显微图像和 ArUco 图像。
+演示模式使用模拟编码器电机和生成的显微图像。
 其调焦限位和避让位置是合成值，不能作为硬件安全配置。
 服务启动时才打开设备。配置无效时，以状态码 `2` 退出，systemd 不重启服务。
 设备打开失败或服务运行失败时，以状态码 `1` 退出，systemd 在 10 s 后重启服务。每次启动都会复位控制板。
@@ -61,13 +60,13 @@ uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 | 配置项 | 配置内容 |
 | --- | --- |
 | `MG400_MICROSCOPE_SERIAL` | 控制板的稳定 `/dev/serial/by-id/` 路径。 |
-| `MG400_MICROSCOPE_SIDE_STREAM` | go2rtc 独占的侧视相机流。 |
+| `MG400_MICROSCOPE_SIDE_STREAM` | go2rtc 独占的可选普通侧视预览流。编码器控制不使用它。 |
 | `MG400_TOUPCAM_SERIAL` | 可选相机序列号。它与索引只能设置一项。 |
 | `MG400_TOUPCAM_INDEX` | 可选的非负相机索引。两项选择器都为空时，索引为 `0`。 |
 
 物镜 ID：`0` = 5x，`1` = 10x，`2` = 20x，`3` = 50x。
 
-真实启动必须使用支持调焦参考状态的固件。
+编码器操作要求 microscope-motion-v3 固件。
 受监督命令行工具使用 `src/microscope/calibrate.py` 中的固定值：
 
 | 常量 | 值 | 含义 |
@@ -89,11 +88,11 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 | 路由 | 用途 |
 | --- | --- |
 | `GET /api/describe` | 契约版本、支持的命令、物镜 ID 和名称，以及租约行为。 |
-| `GET /api/state` | 调焦位置和参考状态、限位、物镜 ID、转盘偏移、所选配置、图像对齐、电机电源、相机、故障和命令结果。 |
+| `GET /api/state` | 调焦位置和参考状态、限位、物镜 ID、转盘偏移、所选配置、转盘编码器参考、电机电源、相机、故障和命令结果。 |
 | `GET /api/camera/microscope/settings` | 读取当前曝光、增益、硬件范围、支持的控制项和错误，不获取控制权。 |
 | `GET /api/events` | 服务事件历史。 |
 | `GET /api/turret-calibration` | 手动校准会话、草稿、已保存配置和选择状态。 |
-| `POST /api/turret-calibration/<action>` | 持有显微镜控制权时执行 `begin`、`record`、`finish`、`cancel`、`save`、`load`、`select`、`delete` 或 `upload`。校准不驱动电机。 |
+| `POST /api/turret-calibration/<action>` | 持有显微镜控制权时执行 `begin`、`zero`、`record`、`finish`、`cancel`、`save`、`load`、`select`、`delete` 或 `upload`。校准不驱动电机。 |
 | `GET /api/turret-calibration/profile/<id>` | 下载已保存配置的 JSON。 |
 | `GET /api/focus-travel-limit`, `POST /api/focus-travel-limit` | 读取 `focus_travel_limit_pulses`。人工操作员或获授权的代理持有空闲显微镜租约时，可用 `{"pulses": 20000}` 设置。此操作不改变电机位置。 |
 | `GET /api/autofocus-settings`, `POST /api/autofocus-settings` | 读取 4 个搜索半范围。人工操作员或获授权的代理持有空闲显微镜租约时，可设置 `five_x_half_range_pulses`、`ten_x_half_range_pulses`、`twenty_x_half_range_pulses`、`fifty_x_half_range_pulses` 中的任意非空子集。全部提交值必须有效，服务才一起保存，未提交字段保持不变。 |
@@ -109,36 +108,15 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 写入失败后，刷新设置，因为部分值可能已改变。
 
 运动命令包括带 `id` 的 `select_objective`、带 `steps` 的 `objective_nudge`、带 `mode`（`full` 或 `local`）的 `autofocus`，以及带相对 `steps` 的 `focus_move`。
-`autofocus_sequence` 按 5x → 10x → 20x → 50x 运行，失败时停止。它没有参数，移动前必须用新图像识别到 5x。自动对焦从当前高度开始。`snapshot` 接受可选的 `path`。
-全部 5 个运动命令都必须选择包含 4 个 X 记录的配置，且与侧视摄像头一致。新配置使用 `schema_version: 6`。兼容的旧配置仍可使用，无须初始 5x 记录。
-执行下一动作前，读取 `last_command` 中对应命令 ID 的结果。
-`select_objective` 允许按任意顺序选择任何物镜。不要求先自动对焦，也不重新检查清晰度。
-移动前，`select_objective` 按所选配置检查当前物镜标记。标记必须清晰且完整可见。
-服务保持当前调焦高度，按记录的 X 对齐目标物镜。它不发送调焦移动命令。它不恢复各物镜的相机 Y，也不自动对焦目标物镜。
-图像检查失败时，命令在下一次移动前停止。`last_command.message` 给出原因。
-物镜 `3` 和物镜 `0` 之间的转盘位置有空缺。
-`select_objective` 可以经过中间物镜，无须对焦。它不跨过该空缺。
-每次转动后，电机保持转盘位置，侧视相机测量并修正位置。随后服务释放转盘，再检查一次位置。
-每次测量都等待连续 2 帧侧视图像给出一致的标记位置，最多等待 3 s。
-转动过程中侧视相机丢失标记时，服务停止并禁用转盘电机。清理会释放调焦电机，并清除临时参考。清理成功时，不锁存故障。
-每次转动从同一对物镜上次所需的步数开始。服务重启后，这些步数清除。
-转盘转动失败后，`objective_id` 为 `null`。
+`autofocus_sequence` 按 5x → 10x → 20x → 50x 运行，失败时停止。它没有参数，移动前必须通过编码器识别到 5x。自动对焦从当前高度开始。`snapshot` 接受可选的 `path`。
+物镜选择、微调和按物镜运行的自动对焦要求完整的 schema-7 编码器配置及有效的转盘零点。手动 `focus_move` 保留相对脉冲边界，不依赖侧视相机或编码器配置。
+执行下一动作前，读取对应的 `last_command` 结果。`select_objective` 允许任意顺序，并保持当前调焦高度。服务发送已存轴转数的 `OBJ GOTO`，等待实测到位。移动不跨过 50x 与 5x 之间的空缺。
 
-`objective_nudge` 在当前调焦位置把转盘转动 `steps` 整步，不先移到避让位置。`steps` 取 `-10`、`-1`、`1` 或 `10`。
-微调使用受监督配置控制台的转盘调用：`MICRO 4`，转盘速度为 `40` 脉冲/秒，每整步 `4` 个脉冲。
-服务检查到达位置，然后禁用转盘电机。
-微调必须使用完整配置，并具有已知转盘偏移。移动前，服务检查当前标记，建立相对调焦参考。
+Uno 通过 A4/SDA 和 A5/SCL 读取 AS5600。电机释放时仍读取角度。重启会使累计转数参考失效。`turret_encoder` 报告 `boot_id`、`reference_revision`、`referenced`、当前和目标转数、状态及读数年龄。重启后，手动对准 5x 并设置零点。已存物镜位置不变。
 
-`GET /api/state` 的 `objective_offset_steps` 是转盘偏移，即 `select_objective` 对准物镜后微调累计的整步数。
-`objective_offset_limit_steps` 是 `NUDGE_WINDOW` 的值。
-允许偏移从负的上限到正的上限，包含边界。超出范围时，服务在移动前以 HTTP 409 拒绝微调。
+固件重试短暂的编码器读取失败。超过配置的等待时间仍没有新反馈时，停止转盘脉冲。磁铁信号无效或参考丢失会明确报错。服务不会重复发送结果未知的运动命令。
 
-`select_objective` 转动转盘时，侧视相机把转盘对准目标物镜。之后偏移为 `0`。
-目标物镜已在工作位置时，`select_objective` 不转动转盘，偏移不变。
-如果识别出的物镜与偏移所属的物镜不同，偏移变为 `null`。
-
-服务启动时，以及微调或转盘转动失败或停止后，偏移为 `null`。
-偏移为 `null` 时，服务拒绝微调。先选择当前物镜以外的物镜。
+`objective_nudge` 保留整步参数 `-10`、`-1`、`1`、`10`。服务按每轴转 200 整步换算编码器目标。`NUDGE_WINDOW` 继续限制累计微调。`objective_offset_steps` 报告相对微调，转动失败或中断后变为未知。选择物镜会恢复已存目标，即使用户用手转离了该位置。
 
 调焦移动和自动调焦使用新的相对脉冲参考。自动对焦从操作员准备的当前高度开始，不使用相机 Y 或初始高度记录。
 自动对焦使用显微镜图像清晰度。每个物镜有独立的可设置搜索半范围，单位为四分之一步脉冲。5x、10x、20x 默认使用 `5000`，50x 默认使用 `3000`。已保存的设置优先于默认值。搜索范围和累计行程预算都不能证明物理行程范围。
@@ -150,12 +128,12 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 
 ## 调焦参考与控制交接
 
-控制台使用 4 个转盘 X 记录。界面没有 **Set focus zero** 或粗定位按钮。
+控制台使用 4 个转盘编码器位置。界面没有 **Set focus zero** 或粗定位按钮。
 操作员准备当前高度。自动对焦在所选物镜的范围内按图像清晰度搜索。
 可以按任意顺序直接选择物镜。按需单独执行 **Autofocus**。操作员负责检查机械避让空间并决定选择顺序。
 组合流程可选，从当前 5x 高度开始，每次验证自动对焦后才切换下一个物镜。物镜之间保持调焦电机通电，最后释放调焦轴后再次检查末端物镜。失败或 Stop 会阻止后续步骤。
 调焦脉冲计数是相对测量。齿轮可能打滑，释放后的调焦电机不保持位置。
-按配置移动前，服务检查新的相机观测结果。`focus_reference: "relative_command"` 表示脉冲位置属于当前命令，不是绝对物理坐标。
+物镜移动前，服务检查当前编码器参考。`focus_reference: "relative_command"` 表示脉冲位置属于当前命令，不是绝对物理坐标。
 手动预算默认为 `20000` 个四分之一步脉冲，必须是 `1` 到 `2147483647` 之间的整数。请按机构选择合适的值。服务把该值保存在 `/var/lib/mg400/calibration/microscope/focus-travel-limit.json`。
 每个自动对焦半范围接受 `4` 到 `1000000` 之间的整数。服务把全部范围保存在 `/var/lib/mg400/calibration/microscope/autofocus-settings.json`。旧文件只有 5x 设置时，保留该值，其他物镜使用默认值。单次自动对焦的累计预算为半范围的 `16` 倍，不另加定位预算。组合流程预算为 4 个半范围之和的 `16` 倍，不另加定位预算。每条命令接受时固定其设置。服务不会静默把搜索范围缩小到手动预算。
 
@@ -169,6 +147,11 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 已接受的图像运动命令失败时，服务请求停止和禁用电机，并清除参考。无法识别物镜时也不保留参考。
 接收阶段拒绝请求时，不启动命令。例如，缺少完整配置或已知转盘微调越界时返回 HTTP `409`。
 仅操作相机的命令（快照、录像、稳像、相机设置、白平衡）被拒绝或失败时，服务不停止电机，不改变参考，也不锁定。
+空闲时读取状态失败，服务通过当前串口连接重试。
+服务先检查 `VERSION`，再用 `STATUS` 读取最新状态。服务不会重复运动命令。
+编码器离线时，Arduino 会继续检查编码器。
+读数恢复后，检查 5x 零点。如果零点丢失，手动对准 5x。然后选择 **Set 5x zero**。
+
 命令或停止结果不确定时，服务锁存故障，锁定普通命令。
 停止仍可用，但成功停止不会清除该故障。
 `stop_recording` 和 `enabled: false` 的 `record_with_sequence` 也仍可用。
@@ -201,7 +184,7 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 电机电源状态显示启用、释放或休眠。移动前，驱动器先从休眠唤醒，再发送脉冲。
 保留的标记观测不代表空闲时持续跟踪。标记 Y 不控制自动对焦。
 图像运动操作完成后，调焦电机释放。同一操作的各次移动之间保持启用，包括自动对焦扫描。
-长时间空闲后，驱动器进入休眠。见[电机固件](../firmware/microscope-motion-v2/README.md)。
+长时间空闲后，驱动器进入休眠。见[电机固件](../firmware/microscope-motion-v3/README.md)。
 
 ### 相机设置
 
@@ -317,7 +300,8 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 | --- | --- |
 | `microscope.autofocus.AutoFocuser` | 连续粗调焦扫描及自适应精调焦扫描。 |
 | `microscope.aruco_locator.Locator` | 根据提供的参考图像测量标记位移。 |
-| `microscope.aruco_switch.ArucoObjectiveSwitcher` | 根据侧视相机标记切换或对准物镜。 |
+| `microscope.encoder_control.EncoderTurretMixin` | 使用 AS5600 参考和已存轴转数定位物镜。 |
+| `microscope.aruco_switch.ArucoObjectiveSwitcher` | 历史相机定位算法，v3 服务不使用它。 |
 | `microscope.objective_calibration.ObjectiveCalibrator` | 根据图像位移图谱校准物镜运动。 |
 | `microscope.light_calibration.LightObjectiveCalibrator` | 通过短行程扫描和自动调焦对准已知参考视图。 |
 | `microscope.motors.MotorController` | 管理显式串口连接和命令回复。 |
@@ -355,85 +339,44 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 
 ## 侧视相机流
 
-显微镜侧视相机为固定集线器端口 `6.1` 上的 AC410，拍摄物镜转盘。
-当前视频流顺序使用 `MG400_MICROSCOPE_SIDE_STREAM=camera3`。
-服务与预览通过 go2rtc 采集该 V4L2 设备。
-在相机引导操作期间，`USBCamera` 保持 1 条到 `http://127.0.0.1:1984/api/stream.mjpeg` 的连接。
-操作结束后，读取线程关闭。预览转发不提供高于 `1280x720` 的侧视流。
-它使用最新的完整 JPEG 图像，丢弃不完整的帧，连接失败后重新连接。
-它拒绝重定向，忽略环境代理配置。
-相机必须保留在固定端口，不得复位共用 USB 集线器。
+侧视相机只作为可选的普通预览。V3 物镜定位和自动对焦不打开或依赖该流。拆除相机不会改变编码器校准。保留其他相机流及其 USB 配置。
 
-| 配置项 | 配置内容 |
-| --- | --- |
-| `MG400_CAMERA_DEVICES` | 按相机预览安装程序顺序排列的稳定设备路径。 |
-| `MG400_MICROSCOPE_SIDE_STREAM` | 侧视相机对应的已配置 go2rtc 流。默认不选择任何流。 |
-| `MG400_CAMERA_MODES` | 可选的逗号分隔 `WIDTHxHEIGHT@FPS` 列表，每个已配置设备对应 1 个值。 |
-| `MG400_CAMERA_CAPTURE_SIZES` | 可选的旧式 `WIDTHxHEIGHT` 列表，帧率为 30 fps。不要与 `MG400_CAMERA_MODES` 同时设置。 |
-
-启用采集前，确认侧视相机设备路径对应的流。
-模式列表和尺寸列表只能配置其一，同时配置时安装程序拒绝执行。
-显式配置的值决定各个流。两个列表都为空时，选定的侧视流使用 `3840x2160@30`。
-其他相机流保留 `1280x720@30`。大尺寸流按需启动。
-显微镜服务要求侧视流的已配置模式，拒绝尺寸不同的帧。未配置相机时，要求 `3840x2160`。
-侧视参考图像为 `3840x2160`。宽高比相同的侧视流可以直接使用这些参考图像，例如 `1280x720@30`。
-定位器把标记位置换算为参考图像像素。其他宽高比必须使用新的参考图像。`H-21` 在已配置模式下检查物镜切换。
-把侧视流设为 `1280x720@30`。偏移量、`near_px` 和切换容差都以参考图像像素计。
-侧视流以 `3840x2160` 运行时，共享 USB 2 链路截断 `camera2` 的图像帧。
-只有侧视读取线程正常运行时，`GET /api/state` 中的 `cameras.side` 才为 `true`。
-实验室使用前，必须通过受监督的 `H-21` 检查，验证 USB 2 带宽和显微镜操作。
-
-`USBCamera.get_frame_packet()` 返回帧 ID、单调接收时间和图像。
-接收时间不是传感器曝光时间。
-计算要求更新的帧时，使用 `after_id`。
-采集错误会停止采集，并继续向调用方报告。
+历史相机定位器和受监督工具仍可读取单独配置的流。它们不属于 v3 控制台校准流程。
 
 ## 电机兼容性
 
-把 `MG400_MICROSCOPE_SERIAL` 配置为控制板的 `/dev/serial/by-id/` 路径。
-`MotorController.connect()` 显式打开串口，波特率为 `115200`，并查询 `VERSION`。
-`VERSION microscope-axes 1.x.y` 和 `VERSION microscope-axes 2.x.y` 回复会启用调焦完成确认。
-新固件接受调焦命令后，程序等待 `DONE FOCUS POS`。
-只有精确的 `ERR UNKNOWN_COMMAND` 回复会选用旧固件的估算等待。
-版本未知或握手失败时，程序拒绝连接。
+把 `MG400_MICROSCOPE_SERIAL` 设为 Uno 的稳定 `/dev/serial/by-id/` 路径。服务以 `115200` 波特率打开端口并查询 `VERSION`。编码器定位要求 `VERSION microscope-axes 3.x.y`。解析器保留旧调焦协议支持，但旧固件不能执行新的编码器校准和定位。
 
-`focus_move_async()` 返回运动凭据，使自动调焦能在运动期间采样。
-`wait_focus_done()` 根据该凭据等待完成。
-`focus_move()` 合并这两步操作。
-`objective_move()` 等待命令接受，调用算法仍按估算时间等待物镜行程。
-停止请求可以中断完成等待。
-传输或完成状态不确定时，程序锁存故障，必须显式重连。
-命令、接线和固件限制见[固件指南](../firmware/legacy-firmware/microscope-motion-v1/README.md)。
+`OBJ ZERO` 以人工对准的 5x 建立原点。`OBJ GOTO <rotations>` 请求带符号的绝对轴位置。`OBJ_REF` 报告启动标识、零点版本、原始角度、累计计数、状态和目标。控制器等待实测完成。Stop 可中断等待。结果未知时，必须显式恢复，不得重发命令。
 
-[运动固件](../firmware/microscope-motion-v2/README.md) 增加定时脉冲、加减速和 D6、D7 休眠输出。
-调焦轴空闲 30 秒后释放。每轴空闲 120 秒后休眠。服务可在操作结束后提前释放调焦轴。
-此固件在移动期间改变速度，因此自动调焦在静止位置采样。搜索以当前调焦位置为中心。
+调焦保留相对脉冲协议、定时脉冲、加减速、D6/D7 休眠输出、30 秒空闲释放和 120 秒空闲休眠。自动对焦从当前高度开始，在静止位置采样。接线、命令、时序和手动上传见 [v3 固件指南](../firmware/microscope-motion-v3/README.md)。V2 保存在 `firmware/legacy-firmware/microscope-motion-v2/`。
+
+Python 接口保留 `focus_move_async()`、`wait_focus_done()` 和 `focus_move()`。新调焦命令等待 `DONE FOCUS POS`。只有精确的旧版 `ERR UNKNOWN_COMMAND` 版本回复才选择估算等待。
 
 ## 引导式转盘校准
 
-打开 **Furnace → Microscope → Calibration** 并取得显微镜控制权。物镜标记使用 `DICT_4X4_50`，边长约为 `8 mm`：`0` = 5x、`1` = 10x、`2` = 20x、`3` = 50x。
+打开 **Furnace → Microscope → Calibration**，取得显微镜控制权。
 
-1. 选择 **New profile**。保留带日期的默认名称，或输入其他名称。选择 **Start calibration**。服务释放两个电机，并检查它们已禁用。全部校准调整都用手完成。
-2. 在页面中选择任意物镜，再用手把该物镜转入定位点。用 Camera3 检查标记。选择 **Record**，服务检查一组新帧后保存转盘 X，不移动电机。
-3. 为全部 4 个物镜重复操作，每个物镜记录 1 次 X。重拍只替换该物镜的转盘记录。
-4. 选择 **Finish calibration**，再选择 **Save & use**。不需要记录初始对焦高度。
-5. 提前结束时，选择 **End session**，再选择 **Save profile**。用 **Load for editing** 继续记录。用 **Upload JSON**、**Download** 和 **Delete** 管理配置。上传必须符合格式，且不超过 `2 MiB`。每次接受上传都会生成新的配置 ID。
+1. 选择 **New profile**，保留或修改日期名称。选择 **Start calibration**，两个电机保持释放。
+2. 手动转到 5x。选择 **Set 5x zero**，重置编码器转数并记录 5x。
+3. 依次手动转到 10x、20x 和 50x，各记录一次。服务读取轴转数，不发送移动或图像采集命令。
+4. 选择 **Finish calibration**，再选择 **Save & use**。加载已存配置可编辑。未完成草稿可以保存。列表支持选用、上传、下载和删除。
 
-要修改已存配置，在 **Saved profiles** 中找到它，选择 **Load for editing**。此操作加载全部记录，不改变当前选用的配置。选择要更新的物镜，再选择 **Start calibration**。只重拍该物镜的 X，其余记录保持不变。选择 **Finish calibration**，再选择 **Save & use**，更新同一配置并选用它。保存前，加载和重拍都不改变已存文件。也可以只修改名称并保存，不必开始校准。
+上传 JSON 必须符合 schema 7，且不超过 `2 MiB`。每次上传生成新的配置 ID。
 
-新配置名称使用浏览器的本地日期。如果已存列表中有同名配置，名称会加编号后缀。默认名称可以修改。
+Arduino 重启后，手动对准 5x，在 Operation 中选择 **Set 5x zero**。此操作恢复实时参考，不改写已存配置。运行中改变零点会使该操作的参考失效。
 
-服务把配置保存在 `/var/lib/mg400/calibration/microscope/turret_profiles`。可用配置必须包含全部 4 个转盘 X 记录。每次记录检查 3 帧新图像，并保存标记角点和预览。所选配置在重启后保留。
+配置位于 `/var/lib/mg400/calibration/microscope/turret_profiles`。Schema 7 的 `positions` 保存 ID `0`、`1`、`2`、`3` 的实测 `rotations` 和记录证据。`simulated` 标志区分预览配置和硬件测量。真实服务不能选用模拟配置。5x 为零点，其余位置按同一有符号方向排列，不绕过转盘空缺。无须侧视图像、标记坐标或调焦高度记录。
 
-所选配置必须与侧视摄像头一致。标记 X 用于对齐转盘。自动对焦从当前高度开始，使用显微镜图像。图像坐标不是物理高度测量。
+迁移只删除已停用的侧视转盘配置及其中的校准图像。Sample Search XY 和 Lens Offsets 配置保留。原有转盘绑定不被静默改写。绑定到已删除转盘配置的记录可能显示不兼容。
 
-保持摄像头位置、朝向、对焦和变焦不变。改变任一项后，重做全部 4 个转盘记录。配置不能证明机械避让安全。操作员必须检查机构是否允许自动对焦搜索和所选物镜切换。
+运行 `scripts/remove_legacy_turret_profiles.py --profiles-dir <turret_profiles-directory>` 前，停止配置写入。它预览要删除的旧文件和内嵌图像数量。添加 `--apply` 后才删除。它保留编码器配置和其他目录，拒绝未知文件和链接文件。服务启动时不会自动清理。
 
-格式使用 `schema_version: 6` 和 `dictionary: "DICT_4X4_50"`。`captures` 保存 4 个转盘 X 记录。每条记录包含 `shape`、`objective_corners` 和 `preview_jpeg`。参考坐标宽度为 `3840` 像素。X 和 Y 都按图像宽度缩放，因此参考高度随实际宽高比变化。旧配置仍可读取、上传和编辑。历史高度记录保留，但不控制就绪状态或运动。无须记录新的初始高度。
-
-只有人工操作员可以创建、编辑、上传或删除转盘配置。代理可以选择已保存且完整的配置，并使用 **Operation** 中的命令。选择配置不会启动运动。
+只有人工可以创建、记录、编辑、上传、删除或归零转盘校准。智能体可以选用完整配置并调用已发布的 Operation 命令。人工负责检查机械避让空间。自动对焦从当前准备的高度开始。
 
 ## 受监督的校准
+
+以下工具说明历史相机配置流程，不生成 v3 编码器配置。新控制器使用上面的控制台流程。
 
 这些命令必须由操作员在交互终端运行。输入和输出都必须是 TTY。
 不得从代理、服务契约、编排器、AI Chemistry Console 或无人值守脚本运行。

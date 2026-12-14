@@ -1,5 +1,7 @@
 """Run the v2 sketch offline with timer interrupts and fake GPIO."""
 
+import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,12 +10,12 @@ import pytest
 
 from microscope.sim import MicroscopeSimulator
 
-SKETCH = Path(__file__).resolve().parents[1] / "firmware/microscope-motion-v2"
+SKETCH = Path(__file__).resolve().parents[1] / "firmware/legacy-firmware/microscope-motion-v2"
 
 
 @pytest.fixture(scope="module")
 def firmware_v2(tmp_path_factory):
-    compiler = shutil.which("g++")
+    compiler = os.environ.get("MICROSCOPE_NATIVE_CXX") or shutil.which("g++")
     assert compiler, "The offline firmware checks require g++"
     directory = tmp_path_factory.mktemp("microscope-motion-v2")
     binaries = {}
@@ -25,6 +27,7 @@ def firmware_v2(tmp_path_factory):
         subprocess.run(
             [
                 compiler,
+                *json.loads(os.environ.get("MICROSCOPE_NATIVE_CXX_ARGS", "[]")),
                 "-std=c++11",
                 "-Wall",
                 "-Wextra",
@@ -46,14 +49,16 @@ def firmware_v2(tmp_path_factory):
 
 
 def run(firmware_v2, commands, variant="default"):
-    return subprocess.run(
+    output = subprocess.run(
         [str(firmware_v2[variant])],
         input="\n".join(commands) + "\n",
         check=True,
         text=True,
         capture_output=True,
         timeout=30,
-    ).stdout.splitlines()[5:]
+    ).stdout
+    # Windows CRT can expand the fake UART's CRLF a second time.
+    return [line for line in output.splitlines() if line][5:]
 
 
 def test_v2_starts_asleep_and_wakes_without_pulses(firmware_v2):

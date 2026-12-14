@@ -96,7 +96,7 @@ The paths below are relative to Mark's directory.
 - For an authorized deployment, check that affected equipment is idle. Preserve configuration, calibration profiles, saved records, and recovery paths.
 - Verify deployed files and interfaces before reporting deployment. A local commit does not prove the host uses that code.
 - Firmware upload is separate from service deployment. Do not flash an Arduino unless the user requests it.
-- Active firmware is in `firmware/stage-controller-v3/`, `firmware/microscope-motion-v2/`, and `firmware/pressure-sensor/`.
+- Active firmware is in `firmware/stage-controller-v3/`, `firmware/microscope-motion-v3/`, and `firmware/pressure-sensor/`.
 - Historical firmware is under `firmware/legacy-firmware/`. Read each firmware guide before wiring or upload work.
 - Before deployment, reconcile service `instance`, Console `boot_id`, client identity, `control_epoch`, and stage `reference_revision` where used.
 - Keep missing identities explicit. Never infer continuity across a restart or a stage reference change.
@@ -129,7 +129,7 @@ The lab is a development bench. Preserve existing protections and expose request
 
 ### Microscope
 
-- A human records each lens's marker X alignment with both motors released. New turret profiles store X alignment only. Preserve historical height evidence in older profiles, but do not require or use it for motion.
+- Turret positioning uses the Uno R3 AS5600 encoder on A4/SDA and A5/SCL. With both motors released, a human aligns 5x and sets encoder zero, then records motor-shaft rotations at 10x, 20x, and 50x. Profiles use schema 7. Objective selection sends an absolute, non-wrapping encoder target through the microscope service. No side camera or marker images are used for positioning or autofocus. After Arduino restart or lost reference, the human aligns 5x and sets zero again; saved lens offsets do not change. Track Arduino boot identity and zero-reference revision independently of the saved profile. Delete only retired side-camera turret profiles and their embedded calibration images during the explicit migration. Preserve Sample Search XY and Lens Offsets data and their recorded bindings.
 - Calibration must not power either motor. Agents cannot create, capture, edit, upload, or delete turret calibration.
 - Agents can select saved profiles, operate, and edit supported per-lens search ranges and the manual travel limit.
 - Autofocus starts at the current operator-prepared height and uses microscope-image sharpness. Do not run rough 5x positioning or require an initial-height calibration. Remove its action and calibration capture. Preserve native pulse bounds, per-lens search ranges, and final focus verification.
@@ -287,7 +287,7 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Agent Connect access, commands, portal, sample state and read stream | `src/orchestrator/agent_connect/`, `scripts/agent_portal.py`, `src/orchestrator/web/workspaces/agent_connect.py`, `static/console/agent-connect.*` | `test_agent_connect*.py`, `test_console_agent_connect.mjs`, `test_console_agent_control.mjs`, `test_console_agent_commands.mjs`, `test_dashboard_passport.py`, `test_console.py` | [Agent Connect](docs/agent-connect.md) |
 | Console and device cache | `src/orchestrator/web/`, `src/orchestrator/devices.py`, `src/orchestrator/app.py`, `scripts/console_font.py`, `scripts/console_preview.py` | `test_console*.py`, `test_console*.mjs`, `test_dashboard.py`, `test_dashboard_passport.py` | [dashboard.md](docs/dashboard.md) |
 | Pressure sensor firmware (Adafruit MPRLS) | `firmware/pressure-sensor/` | Compile only | [Firmware guide](firmware/pressure-sensor/README.en.md) |
-| Microscope motor firmware and simulator | `firmware/microscope-motion-v2/`, legacy `firmware/legacy-firmware/microscope-motion-v1/`, `src/microscope/sim.py` | `test_microscope_motion_v2.py`, `test_microscope_protocol.py` | [Firmware guide](firmware/microscope-motion-v2/README.en.md) |
+| Microscope motor firmware and simulator | `firmware/microscope-motion-v3/`, legacy `firmware/legacy-firmware/microscope-motion-v1/` and `microscope-motion-v2/`, `src/microscope/sim.py` | `test_microscope_motion_v3.py`, `test_microscope_protocol.py` | [Firmware guide](firmware/microscope-motion-v3/README.en.md) |
 | Microscope algorithms, service and panel, motors, and camera input | `src/microscope/`, `src/cameras/` | `test_microscope_calibrate.py`, `test_microscope_calibration_policy.py`, `test_microscope_focus_completion.py`, `test_microscope_motors.py`, `test_microscope_io.py`, `test_microscope_service.py`, `test_microscope_panel.py` | [microscope.md](docs/microscope.md) |
 
 Run the tests of one area, for example: `uv run pytest -q tests/test_joint_control.py tests/test_joint_limits.py` or `node --test tests/test_console.mjs`.

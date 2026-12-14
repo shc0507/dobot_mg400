@@ -2,7 +2,7 @@
 
 # 显微镜运动控制器 v2
 
-此 Arduino Uno R3 固件控制转盘和调焦 A4988 驱动器。Timer1 产生脉冲，逐渐改变速度，并在空闲时自动降低功耗。原固件保留在 `../legacy-firmware/microscope-motion-v1/`。
+此 Arduino Uno R3 固件控制转盘和调焦 A4988 驱动器。Timer1 产生脉冲，逐渐改变速度，并在空闲时自动降低功耗。原固件保留在 `../microscope-motion-v1/`。
 
 ## 接线
 
@@ -72,7 +72,7 @@ FOCUS_REF: zeroed=0 limited=0 min=0 max=0 homing=0
 
 ```sh
 arduino-cli core install arduino:avr
-arduino-cli compile --fqbn arduino:avr:uno firmware/microscope-motion-v2
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/microscope-motion-v2
 ```
 
 上传后，检查 `VERSION` 和 `STATUS`。主机发送启用命令前，两个轴均必须报告禁用且休眠。操作系统前，先通过控制台建立相机校准。下述软件检查不验证物理避让、电流限值或丢步表现。

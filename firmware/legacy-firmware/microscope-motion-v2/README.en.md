@@ -2,7 +2,7 @@
 
 # Microscope motion controller v2
 
-This Arduino Uno R3 sketch drives the turret and focus A4988 modules. It uses Timer1 for pulses, gradual speed changes, and automatic idle power control. The original sketch remains in `../legacy-firmware/microscope-motion-v1/`.
+This Arduino Uno R3 sketch drives the turret and focus A4988 modules. It uses Timer1 for pulses, gradual speed changes, and automatic idle power control. The original sketch remains in `../microscope-motion-v1/`.
 
 ## Wiring
 
@@ -72,7 +72,7 @@ The command-line compile does not open a board:
 
 ```sh
 arduino-cli core install arduino:avr
-arduino-cli compile --fqbn arduino:avr:uno firmware/microscope-motion-v2
+arduino-cli compile --fqbn arduino:avr:uno firmware/legacy-firmware/microscope-motion-v2
 ```
 
 After upload, check `VERSION` and `STATUS`. Both axes must report disabled and sleeping before the host sends an enable command. Establish the camera calibration through the Console before operating the system. The software checks below do not establish physical clearance, current limits, or missed-step performance.

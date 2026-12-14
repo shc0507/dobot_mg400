@@ -135,6 +135,8 @@ AREAS = [
     ("src/microscope/*", MICROSCOPE),
     ("firmware/legacy-firmware/microscope-motion-v1/*", MICROSCOPE),
     ("firmware/microscope-motion-v2/*", MICROSCOPE),
+    ("firmware/microscope-motion-v3/*", MICROSCOPE),
+    ("firmware/legacy-firmware/microscope-motion-v2/*", MICROSCOPE),
     ("src/toupcam_camera/*", ["test_toupcam_camera.py", *MICROSCOPE]),
     (
         "src/cameras/*",

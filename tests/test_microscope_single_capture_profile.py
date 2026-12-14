@@ -1,4 +1,4 @@
-"""Four manual lens captures never require or issue motor motion."""
+"""Legacy camera profiles remain readable; new calibration records encoder positions."""
 
 import copy
 
@@ -69,7 +69,7 @@ def test_new_alignment_profile_requires_only_four_x_captures():
 
 
 @pytest.mark.parametrize("version", [2, 3, 4, 5])
-def test_legacy_x_profiles_are_ready_without_rewriting_height_evidence(tmp_path, version):
+def test_legacy_x_profiles_are_readable_without_rewriting_height_evidence(tmp_path, version):
     profile = focused_profile()
     profile["schema_version"] = version
     if version == 3:
@@ -85,15 +85,14 @@ def test_legacy_x_profiles_are_ready_without_rewriting_height_evidence(tmp_path,
     assert store.load(profile["profile_id"]) == original
     assert (store.root / (profile["profile_id"] + ".json")).read_bytes() == saved
     summary = store.list()[0]
-    assert summary["ready"]
+    assert not summary["ready"]
+    assert summary["legacy"]
     assert not summary["needs_initial_focus"] and not summary["needs_height_calibration"]
 
 
 def test_loading_legacy_profile_preserves_id_schema_and_saved_bytes(demo_rig):
-    from test_microscope_visual_focus import teach_profile
-
     rig = demo_rig()
-    old = teach_profile(rig)
+    old = focused_profile()
     old["schema_version"] = 5
     old["initial_5x_capture"] = copy.deepcopy(old["captures"]["0"])
     rig.service._turret_store.save(old)
@@ -104,12 +103,8 @@ def test_loading_legacy_profile_preserves_id_schema_and_saved_bytes(demo_rig):
     assert loaded.status_code == 200
     assert loaded.json["draft"] == old
     assert path.read_bytes() == original
-    assert service_post(rig, "turret-calibration/begin").status_code == 200
     before = len(rig.port.commands)
-    rig.port.sim.objective.position = 0
-    recorded = service_post(rig, "turret-calibration/record", {"objective_id": 0})
-    assert recorded.status_code == 200
-    assert recorded.json["draft"]["initial_5x_capture"] == old["initial_5x_capture"]
+    assert service_post(rig, "turret-calibration/begin").status_code == 409
     assert not any(" MOVE " in c or c.endswith(" ENABLE") for c in rig.port.commands[before:])
     assert path.read_bytes() == original
 
@@ -118,7 +113,7 @@ def test_removed_initial_capture_is_rejected_without_changes_or_motor_commands(d
     rig = demo_rig()
     service_post(rig, "heartbeat")
     service_post(rig, "turret-calibration/begin", {"new": True})
-    service_post(rig, "turret-calibration/record", {"objective_id": 0})
+    service_post(rig, "turret-calibration/zero")
     saved = copy.deepcopy(rig.service._turret_draft)
     before = list(rig.port.commands)
     response = service_post(rig, "turret-calibration/record_initial")
@@ -127,20 +122,22 @@ def test_removed_initial_capture_is_rejected_without_changes_or_motor_commands(d
     assert rig.port.commands == before
 
 
-def test_human_can_record_four_focused_lenses_in_any_order_without_powering_motors(demo_rig):
+def test_human_sets_zero_then_records_other_lenses_once_without_powering_motors(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
     prefix = "turret-calibration/"
     assert service_post(rig, prefix + "begin", {"name": "Manual four"}).status_code == 200
     before = len(rig.port.commands)
-    for ident in (2, 0, 3, 1):
-        rig.port.sim.objective.position = ident * 740
+    assert service_post(rig, prefix + "zero").status_code == 200
+    for ident in (2, 3, 1):
+        rig.port.sim.set_encoder_rotations(ident * 0.925)
         rig.port.sim.focus.position = ident * 20
         result = service_post(rig, prefix + "record", {"objective_id": ident})
         assert result.status_code == 200, result.json
         assert not rig.port.sim.objective.enabled and not rig.port.sim.focus.enabled
     profile = result.json["draft"]
-    assert turret.visual_ready(profile)
+    assert profile["schema_version"] == 7
+    assert turret.is_complete(profile)
     assert service_post(rig, prefix + "finish").status_code == 200
     assert service_post(rig, prefix + "save").status_code == 200
     assert not any(
@@ -165,20 +162,20 @@ def test_manual_calibration_does_not_expose_motor_actions(demo_rig, action, args
     assert rig.port.commands == before
 
 
-def test_rerecord_one_lens_preserves_other_manual_captures(demo_rig):
+def test_rerecord_zero_preserves_other_manual_positions(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
     prefix = "turret-calibration/"
     service_post(rig, prefix + "begin", {"name": "Manual four"})
-    for ident in (0, 1):
-        rig.port.sim.objective.position = ident * 740
-        assert service_post(rig, prefix + "record", {"objective_id": ident}).status_code == 200
-    first = copy.deepcopy(rig.service._turret_draft["captures"]["1"])
-    rig.port.sim.objective.position = 0
+    assert service_post(rig, prefix + "zero").status_code == 200
+    rig.port.sim.set_encoder_rotations(0.925)
+    assert service_post(rig, prefix + "record", {"objective_id": 1}).status_code == 200
+    first = copy.deepcopy(rig.service._turret_draft["positions"]["1"])
+    rig.port.sim.set_encoder_rotations(0)
     rig.port.sim.focus.position = 20
-    result = service_post(rig, prefix + "record", {"objective_id": 0})
+    result = service_post(rig, prefix + "zero")
     assert result.status_code == 200
-    assert result.json["draft"]["captures"]["1"] == first
+    assert result.json["draft"]["positions"]["1"] == first
 
 
 def test_begin_attempts_both_disables_even_if_first_acknowledgement_fails(demo_rig, monkeypatch):
@@ -207,6 +204,10 @@ def test_record_refuses_if_focus_driver_is_still_powered(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
     service_post(rig, "turret-calibration/begin", {"name": "Manual"})
+    assert service_post(rig, "turret-calibration/zero").status_code == 200
     rig.port.sim.focus.enabled = True
-    result = service_post(rig, "turret-calibration/record", {"objective_id": 0})
-    assert result.status_code == 409 and not rig.service._turret_draft["captures"]
+    rig.port.sim.focus.sleeping = False
+    before = copy.deepcopy(rig.service._turret_draft)
+    result = service_post(rig, "turret-calibration/record", {"objective_id": 1})
+    assert result.status_code == 409
+    assert rig.service._turret_draft == before

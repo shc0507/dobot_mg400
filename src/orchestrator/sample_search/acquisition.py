@@ -310,7 +310,10 @@ class LiveAcquisition:
         check()
         # Frames are received after settlement, not hardware exposure timestamps.
         unchanged(before, read_stage(), check_xy=scan_id is None)
+        from .microscope_reference import encoder_reference
+
         microscope = read_microscope()
+        reference = encoder_reference(microscope)
         reported_id = microscope.get("objective_id")
         reported_objective = next(
             (k for k, v in LENS_IDS.items() if v == microscope.get("objective_id")), None
@@ -349,6 +352,8 @@ class LiveAcquisition:
             for state in (result, completed)
         ):
             raise ValueError("The microscope process or camera session changed during acquisition.")
+        if encoder_reference(completed) != reference:
+            raise ValueError("The microscope encoder reference changed during acquisition.")
         if (
             completed.get("objective_id") != reported_id
             or result.get("objective_id_after") != reported_id
@@ -392,6 +397,7 @@ class LiveAcquisition:
             "objective": objective,
             "position_rotations": position,
             "bindings": binding,
+            "turret_encoder_reference": reference,
             "stage_before": before,
             "stage_after": after,
             "settlement": settlement,

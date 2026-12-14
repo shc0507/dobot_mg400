@@ -75,6 +75,7 @@ MICROSCOPE_KEYS = (
     "focus_limits_pulses",
     "focus_travel_limit_pulses",
     "turret_profile",
+    "turret_encoder",
     "visual_focus",
     "autofocus_run",
     "autofocus_settings",

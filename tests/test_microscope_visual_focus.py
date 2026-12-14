@@ -7,23 +7,14 @@ from test_microscope_service import demo_rig as _demo_rig
 from test_microscope_service import dispatch, service_post, wait_command
 
 from microscope.autofocus import NoFocusPeak
-from microscope.turret_calibration import capture, new_alignment_profile, validate_profile
 
 demo_rig = _demo_rig
 
 
 def teach_profile(rig):
-    profile = new_alignment_profile("X alignment", "demo")
-    rig.service._side.open()
-    for objective in range(4):
-        rig.port.sim.objective.position = objective * 740
-        rig.port.focus_origin = rig.port.sim.focus.position = 0
-        profile["captures"][str(objective)] = capture(
-            rig.service._side.get_frame_packet()[2], objective
-        )
-    rig.service._side.close()
-    rig.port.sim.objective.position = 0
-    return validate_profile(profile)
+    from test_microscope_service import install_visual_profile
+
+    return install_visual_profile(rig)
 
 
 def install(rig, half_range=62):
@@ -85,7 +76,7 @@ def test_direct_selection_allows_any_lens_without_autofocus(demo_rig, monkeypatc
     state = dispatch(rig, "select_objective", id=target)
     assert_ok(state)
     assert state["objective_id"] == target
-    assert len(state["last_result"]["switches"]) == abs(target - source)
+    assert len(state["last_result"]["switches"]) == int(target != source)
     assert state["last_result"]["autofocus_run"] is False
     assert not state["autofocus_run"]["verified"]
     assert not any(c.startswith("FOCUS MOVE") for c in rig.port.commands[before:])
@@ -105,26 +96,19 @@ def test_non5x_automatic_sequence_is_refused_before_power(demo_rig):
 def test_stop_interrupts_direct_selection_before_another_lens_turn(demo_rig, monkeypatch):
     rig = demo_rig()
     install(rig)
-    factory = rig.service._switcher_factory
+    goto = rig.service._motor.objective_goto
     turns = []
 
-    def switcher(*args, **kwargs):
-        value = factory(*args, **kwargs)
-        run = value.run
+    def stop_after_turn(*args, **kwargs):
+        result = goto(*args, **kwargs)
+        turns.append(args[0])
+        rig.service.stop("human-stop", 0)
+        return result
 
-        def stop_after_turn(*args, **kwargs):
-            result = run(*args, **kwargs)
-            turns.append(result.target_id)
-            rig.service.stop("human-stop", 0)
-            return result
-
-        value.run = stop_after_turn
-        return value
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", switcher)
+    monkeypatch.setattr(rig.service._motor, "objective_goto", stop_after_turn)
     state = dispatch(rig, "select_objective", id=3)
     assert state["last_command"]["result"] == "stopped"
-    assert turns == [1]
+    assert turns == pytest.approx([2.775])
     assert not rig.port.sim.focus.enabled
     assert not rig.port.sim.objective.enabled
 
@@ -140,8 +124,8 @@ def test_sequence_advances_only_after_each_verified_focus(demo_rig, monkeypatch)
         "fifty_x_half_range_pulses": 120,
     }
     assert service_post(rig, "autofocus-settings", settings).status_code == 200
-    factory = rig.service._switcher_factory
-    paths = []
+    switch = rig.service._switch
+    targets = []
     autofocus_factory = rig.service._autofocus_factory
     scans = []
 
@@ -169,19 +153,13 @@ def test_sequence_advances_only_after_each_verified_focus(demo_rig, monkeypatch)
         focuser.run = tracked_scan
         return focuser
 
-    def tracked_switcher(*args, **kwargs):
-        switcher = factory(*args, **kwargs)
-        run = switcher.run
+    def tracked_switch(job, motor, *, target):
+        assert job.focus_evidence["objective_id"] == target - 1
+        assert target - 1 in rig.service.snapshot()["autofocus_run"]["completed"]
+        targets.append(target)
+        return switch(job, motor, target=target)
 
-        def tracked_run(direction, path, **options):
-            assert path not in paths
-            paths.append(path)
-            return run(direction, path, **options)
-
-        switcher.run = tracked_run
-        return switcher
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", tracked_switcher)
+    monkeypatch.setattr(rig.service, "_switch", tracked_switch)
     monkeypatch.setattr(rig.service, "_autofocus_factory", tracked_autofocus)
     before = len(rig.port.commands)
     response = service_post(rig, "command", {"action": "autofocus_sequence"})
@@ -192,9 +170,7 @@ def test_sequence_advances_only_after_each_verified_focus(demo_rig, monkeypatch)
     assert state["objective_id"] == 3
     assert scans == list(ranges.items())
     assert state["autofocus_run"]["search_half_range_pulses"] == 120
-    assert paths == [
-        f"microscope/{response.json['command_id']}-switch-{index}.csv" for index in range(3)
-    ]
+    assert targets == [1, 2, 3]
     commands = rig.port.commands[before:]
     assert commands.count("FOCUS ZERO") == 1
     assert (
@@ -306,7 +282,7 @@ def test_direct_selection_does_not_require_sharpness_after_focus_wake(demo_rig, 
     assert not any(c.startswith("FOCUS MOVE") for c in rig.port.commands[before:])
 
 
-def test_side_close_failure_still_finishes_job_and_disables_focus(demo_rig, monkeypatch):
+def test_focus_operation_does_not_open_or_close_the_side_camera(demo_rig, monkeypatch):
     rig = demo_rig()
     install(rig)
     close = rig.service._side.close
@@ -318,7 +294,7 @@ def test_side_close_failure_still_finishes_job_and_disables_focus(demo_rig, monk
     with monkeypatch.context() as patch:
         patch.setattr(rig.service._side, "close", failed_close)
         state = dispatch(rig, "focus_move", steps=1)
-    assert state["last_command"]["result"] == "failed"
+    assert state["last_command"]["result"] == "ok"
     assert rig.service._job is None and not rig.port.sim.focus.enabled
 
 

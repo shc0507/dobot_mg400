@@ -24,6 +24,10 @@ class CommandRejected(RuntimeError):
     """The firmware refused a command without accepting it."""
 
 
+class IdleStatusError(RuntimeError):
+    """Only an idle telemetry read failed. The next poll must resynchronize."""
+
+
 @dataclass(frozen=True)
 class AxisStatus:
     enabled: bool
@@ -33,6 +37,21 @@ class AxisStatus:
     position: int
     sleeping: bool | None = None
     acceleration: int | None = None
+
+
+@dataclass(frozen=True)
+class ObjectiveReference:
+    boot: int
+    revision: int
+    referenced: bool
+    counts: int
+    rotations: float
+    target_counts: int
+    raw: int
+    encoder: str
+    age_ms: int
+    fault: str
+    tolerance_counts: int
 
 
 @dataclass(frozen=True)
@@ -49,6 +68,7 @@ class MotorStatus:
     minimum: int
     maximum: int
     homing: bool
+    objective_reference: ObjectiveReference | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +98,7 @@ class MotorController:
         self._lifecycle = threading.RLock()
         self._stop_lock = threading.RLock()
         self._status_lock = threading.Lock()
+        self._resync_status = False
         self._serial_factory = serial_factory or serial.Serial
         self._generation = 0
         self._reference_epoch = 0
@@ -113,7 +134,11 @@ class MotorController:
     @property
     def ramped_motion(self):
         """Version 2 ramps pulses; frame position cannot use constant speed."""
-        return bool(self.firmware_version and self.firmware_version.startswith("2."))
+        return bool(self.firmware_version and self.firmware_version.startswith(("2.", "3.")))
+
+    @property
+    def encoder_turret(self):
+        return bool(self.firmware_version and self.firmware_version.startswith("3."))
 
     def connect(self, port=None, baudrate=BAUDRATE, *, reset_seconds=1.8):
         """Open a stable Linux device and probe VERSION. Tests inject the transport."""
@@ -136,6 +161,7 @@ class MotorController:
                     self._known_microstep = None
                     self._cleaning = 0
                     self._fault = None
+                    self._resync_status = False
                     self._stopping = False
                     self._pending_focus = None
                     self.responses.clear()
@@ -158,7 +184,7 @@ class MotorController:
                         raise
                     # Only the known legacy grammar permits a computed wait.
                 else:
-                    match = re.fullmatch(r"VERSION microscope-axes ([12]\.\d+\.\d+)", reply)
+                    match = re.fullmatch(r"VERSION microscope-axes ([123]\.\d+\.\d+)", reply)
                     if match is None:
                         raise RuntimeError("Unsupported microscope firmware version")
                     self.firmware_version = match[1]
@@ -286,6 +312,8 @@ class MotorController:
             raise RuntimeError("Arduino is not connected")
         if self._fault:
             raise RuntimeError(self._fault)
+        if self._resync_status and not status:
+            raise SideCaptureCancelled("Waiting for fresh microscope status")
         if not self._validated and not handshake:
             raise RuntimeError("Microscope firmware handshake is not complete")
         if self._stopping or self._cleaning:
@@ -491,6 +519,55 @@ class MotorController:
                     raise RuntimeError("Malformed microscope acknowledgement")
             return reply
 
+    def objective_zero(self, *, cancel_event=None):
+        if not self.encoder_turret:
+            raise RuntimeError("Encoder turret requires firmware version 3")
+        return self._ack("OBJ ZERO", "OK OBJ ZERO", cancel_event=cancel_event)
+
+    def objective_goto(self, rotations, *, timeout=65.0, cancel_event=None):
+        from .encoder_profile import counts_for_rotations
+
+        if not self.encoder_turret:
+            raise RuntimeError("Encoder turret requires firmware version 3")
+        target = counts_for_rotations(rotations)
+        command = f"OBJ GOTO {target / 4096:.12g}"
+        generation = self._admission_token(command)
+        deadline = time.monotonic() + self._timeout(timeout)
+        with self._transaction:
+            with self.response_condition:
+                if generation != self._generation_token(command):
+                    raise SideCaptureCancelled("Queued turret command was stopped")
+                self._allowed()
+                if cancel_event is not None and cancel_event.is_set():
+                    raise SideCaptureCancelled("Turret command was stopped")
+                sequence = self.response_sequence
+                self._write(command)
+            sequence, reply = self._wait_reply(
+                sequence,
+                generation,
+                "OK OBJ GOTO COUNTS ",
+                command,
+                deadline,
+                cancel_event,
+                with_sequence=True,
+            )
+            if reply != f"OK OBJ GOTO COUNTS {target}":
+                self._fail("Malformed encoder turret acknowledgement")
+                raise RuntimeError(self._fault)
+            reply = self._wait_reply(
+                sequence,
+                generation,
+                "DONE OBJ COUNTS ",
+                command,
+                deadline,
+                cancel_event,
+            )
+            match = re.fullmatch(r"DONE OBJ COUNTS (-?\d+)", reply)
+            if match is None or not -(2**31) <= int(match[1]) < 2**31:
+                self._fail("Malformed encoder turret completion")
+                raise RuntimeError(self._fault)
+            return {"target_counts": target, "measured_counts": int(match[1])}
+
     def objective_enable(self, *, cancel_event=None):
         return self._ack("OBJ ENABLE", "OK OBJ ENABLED", cancel_event=cancel_event)
 
@@ -674,7 +751,7 @@ class MotorController:
         return value
 
     @staticmethod
-    def _parse_axis(line, name):
+    def _parse_axis(line, name, *, encoder_settlement=False):
         match = re.fullmatch(
             rf"{name}: enabled=([01]) moving=([01]) speed=(\d+) remaining=(\d+) pos=(-?\d+)"
             r"(?: sleeping=([01]) acceleration=(\d+))?",
@@ -689,7 +766,7 @@ class MotorController:
             not 1 <= speed <= 10000
             or not 0 <= remaining <= 2**31
             or not -(2**31) <= position < 2**31
-            or (moving and (not enabled or not remaining))
+            or (moving and (not enabled or (not remaining and not encoder_settlement)))
             or (not moving and remaining != 0)
             or (sleeping and (enabled or moving))
             or (acceleration is not None and acceleration != 2000)
@@ -698,6 +775,59 @@ class MotorController:
         return AxisStatus(
             bool(enabled), bool(moving), speed, remaining, position, sleeping, acceleration
         )
+
+    @staticmethod
+    def _parse_objective_reference(line):
+        match = re.fullmatch(
+            r"OBJ_REF: boot=(\d+) revision=(\d+) referenced=([01]) counts=(-?\d+) "
+            r"rotations=(-?\d+(?:\.\d+)?) target_counts=(-?\d+) raw=(\d+) "
+            r"encoder=(ok|offline|magnet|untrusted) age_ms=(\d+) "
+            r"fault=(none|encoder|magnet|stall|direction|timeout|position_range) "
+            r"tolerance_counts=(\d+)",
+            line,
+        )
+        if match is None:
+            raise ValueError("Malformed objective encoder status")
+        (
+            boot,
+            revision,
+            referenced,
+            counts,
+            rotations,
+            target,
+            raw,
+            health,
+            age,
+            fault,
+            tolerance,
+        ) = match.groups()
+        value = ObjectiveReference(
+            int(boot),
+            int(revision),
+            bool(int(referenced)),
+            int(counts),
+            float(rotations),
+            int(target),
+            int(raw),
+            health,
+            int(age),
+            fault,
+            int(tolerance),
+        )
+        if (
+            not 0 <= value.boot < 2**32
+            or not 0 <= value.revision < 2**32
+            or not -(2**31) <= value.counts < 2**31
+            or not -(2**31) <= value.target_counts < 2**31
+            or not 1 <= value.tolerance_counts <= 4096
+            or not 0 <= value.raw < 4096
+            or not 0 <= value.age_ms < 2**32
+            or abs(value.rotations - value.counts / 4096)
+            > max(0.000002, abs(value.counts / 4096) * 2**-23)
+            or (value.referenced and (value.encoder != "ok" or value.fault != "none"))
+        ):
+            raise ValueError("Objective encoder status is inconsistent")
+        return value
 
     def _parse_status(self, lines, sequence):
         microstep = re.fullmatch(r"MICRO=(1|2|4|8|16)", lines[0])
@@ -708,7 +838,7 @@ class MotorController:
         if microstep is None or reference is None:
             raise ValueError("Malformed microscope reference status")
         zeroed, limited, minimum, maximum, homing = map(int, reference.groups())
-        objective = self._parse_axis(lines[1], "OBJ")
+        objective = self._parse_axis(lines[1], "OBJ", encoder_settlement=self.encoder_turret)
         focus = self._parse_axis(lines[2], "FOCUS")
         if self.ramped_motion and (objective.sleeping is None or focus.sleeping is None):
             raise ValueError("Version 2 firmware must report motor power state")
@@ -737,9 +867,10 @@ class MotorController:
             minimum,
             maximum,
             bool(homing),
+            self._parse_objective_reference(lines[4]) if self.encoder_turret else None,
         )
 
-    def _status_lines(self, timeout, cancel_event, *, require_reference):
+    def _status_lines(self, timeout, cancel_event, *, require_reference, monitor=False):
         timeout = self._timeout(timeout)
         deadline = time.monotonic() + timeout
         with self.response_condition:
@@ -748,7 +879,9 @@ class MotorController:
             modern = self.focus_completion
             if require_reference and not modern:
                 raise RuntimeError("Firmware reference status is unavailable")
-        if not self._status_lock.acquire(timeout=timeout):
+        if not self._status_lock.acquire(timeout=0 if monitor else timeout):
+            if monitor:
+                raise SideCaptureCancelled("A foreground status read is already in progress")
             raise RuntimeError("Another microscope status read is still pending")
         try:
             with self.response_condition:
@@ -759,14 +892,32 @@ class MotorController:
                 ):
                     raise SideCaptureCancelled("Queued microscope status was revoked")
                 self._allowed(pending=True, status=True)
+                if self._resync_status and not monitor:
+                    raise SideCaptureCancelled("Waiting for fresh microscope status")
                 if time.monotonic() >= deadline:
+                    if monitor:
+                        raise SideCaptureCancelled("Idle status poll expired before dispatch")
                     raise RuntimeError("Microscope status deadline expired before dispatch")
                 sequence = self.response_sequence
-                self._write("STATUS")
+                # A late, even complete STATUS group can belong to the failed read.
+                # The Uno handles lines in order. Wait for a different reply before
+                # asking for new telemetry, without reopening USB (which resets it).
+                syncing = self._resync_status
+                self._write("VERSION" if syncing else "STATUS")
                 expected = ("MICRO=", "OBJ: ", "FOCUS: ", "FOCUS_REF: ")
                 expected = expected if modern else expected[:3]
+                if self.encoder_turret:
+                    expected += ("OBJ_REF: ",)
                 lines = []
                 revoked = False
+
+                def failed_read(message):
+                    if monitor and not revoked:
+                        self._resync_status = True
+                        raise IdleStatusError(message)
+                    self._fail(message)
+                    raise RuntimeError(self._fault)
+
                 while len(lines) < len(expected):
                     if generation[0] != self._generation:
                         raise SideCaptureCancelled("Microscope status belongs to an old session")
@@ -781,6 +932,8 @@ class MotorController:
                         or reference_epoch != self._reference_epoch
                         or (cancel_event is not None and cancel_event.is_set())
                     )
+                    if self._resync_status and revoked:
+                        raise SideCaptureCancelled("Microscope status recovery was stopped")
                     if self.responses and self.responses[0][0] > sequence + 1:
                         self._fail("Microscope status response history was lost")
                         raise RuntimeError(self._fault)
@@ -789,35 +942,57 @@ class MotorController:
                             continue
                         sequence = number
                         if line.startswith(("ERR", "ERROR")):
-                            self._fail("Microscope status could not be confirmed")
-                            raise RuntimeError(self._fault)
+                            failed_read(f"Microscope status could not be confirmed ({line})")
+                        if syncing:
+                            if not line.startswith("VERSION "):
+                                continue
+                            if line != f"VERSION microscope-axes {self.firmware_version}":
+                                self._fail("Microscope firmware changed during status recovery")
+                                raise RuntimeError(self._fault)
+                            sequence = self.response_sequence
+                            self._write("STATUS")
+                            syncing = False
+                            break
                         if line.startswith(expected[len(lines)]):
                             lines.append(line)
                             if len(lines) == len(expected):
                                 break
-                        elif line.startswith(("MICRO=", "OBJ:", "FOCUS:", "FOCUS_REF:")):
-                            self._fail("Microscope status rows are incomplete or out of order")
-                            raise RuntimeError(self._fault)
+                        elif line.startswith(
+                            ("MICRO=", "OBJ:", "FOCUS:", "FOCUS_REF:", "OBJ_REF:")
+                        ):
+                            failed_read("Microscope status rows are incomplete or out of order")
                     if len(lines) == len(expected):
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        self._fail("Microscope status is incomplete")
-                        raise RuntimeError(self._fault)
+                        failed_read("Microscope status is incomplete")
                     self.response_condition.wait(min(0.05, remaining))
                 if revoked:
                     raise SideCaptureCancelled("Microscope status was revoked while reading")
                 try:
                     status = self._parse_status(lines, sequence) if modern else None
                 except ValueError as error:
-                    self._fail(str(error))
-                    raise RuntimeError(str(error)) from error
+                    failed_read(str(error))
+                self._resync_status = False
                 return lines, status
         finally:
             self._status_lock.release()
 
-    def read_status(self, *, timeout=1.0, cancel_event=None):
+    def read_status(self, *, timeout=1.0, cancel_event=None, monitor=False):
         """Read a complete modern status without blocking behind a long move."""
+        if monitor and self.encoder_turret:
+            # Only the background reader can retry. Exclude commands for the
+            # entire exchange, including recovery. Stop has an independent lock.
+            if not self._transaction.acquire(blocking=False):
+                raise SideCaptureCancelled("Microscope transaction in progress")
+            try:
+                if self._pending_focus is not None:
+                    raise SideCaptureCancelled("Focus motion in progress")
+                return self._status_lines(
+                    timeout, cancel_event, require_reference=True, monitor=True
+                )[1]
+            finally:
+                self._transaction.release()
         return self._status_lines(timeout, cancel_event, require_reference=True)[1]
 
     def focus_zero(self, *, cancel_event=None):

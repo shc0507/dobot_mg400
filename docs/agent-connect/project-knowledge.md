@@ -82,19 +82,19 @@ The 3D Twin shows device state without commands. Its stage geometry has no calib
 ## Microscope objectives and focus
 
 A human creates the microscope calibration in the Console's **Calibration** subsection.
-The profile stores each lens's marker X alignment. Both motors stay released during calibration.
+The profile stores AS5600 motor-shaft rotations at 5x, 10x, 20x and 50x. The human sets 5x to zero and records the other lenses with both motors released.
 Autofocus starts at the current operator-prepared height. It requires no initial-height record and sends no rough-positioning moves.
 Autofocus uses microscope-image sharpness, not marker Y movement.
-Keep the camera mount, view, and marker mounting consistent with the profile.
+After an Arduino restart or lost encoder reference, ask the human to align 5x and set its zero again. The saved relative positions remain unchanged. Read `turret_encoder.boot_id`, `reference_revision`, and `referenced`; do not infer continuity from the service connection alone.
 The human must establish that the chosen switches at the current focus height clear the furnace. Image sharpness does not measure physical clearance.
 
 Agents can select a saved profile with `turret.select`.
 Selection causes no movement. Agents cannot create, capture, edit, upload, or delete turret profiles.
-Compatible older profiles remain usable when all turret X records are complete. Existing profile files and historical height evidence are preserved.
+Use a complete schema-7 encoder profile. Side-camera turret profiles cannot drive the new controller. Calibration and setting the 5x encoder zero remain human operations.
 Do not send `microscope.set_focus_zero` or `microscope.home_focus`; these are not Agent Connect actions.
 
 Use `microscope.select_objective` to select any lens in any order, without prior autofocus or a fresh sharpness check.
-Selection aligns saved X at the current focus height. It commands no focus movement or automatic autofocus.
+Selection moves to the saved absolute encoder rotation without wrapping across the unused turret gap. It commands no focus movement or automatic autofocus.
 The operator is responsible for physical clearance and selection order. Run `microscope.autofocus` separately when needed.
 For a new sample, the optional `microscope.autofocus_sequence` starts with 5x and runs 5x, 10x, 20x, then 50x.
 It advances only after verified autofocus. Failure, cancellation, or lost control prevents further steps.
@@ -117,15 +117,15 @@ These limits count commanded pulses. They are not physical distances or mechanic
 Agents can read `focus_travel_limit_pulses` and `autofocus_settings`. Use `microscope.set_focus_travel_limit` or `microscope.set_autofocus_settings` to change these operating settings while the microscope is idle. These actions save settings without moving equipment. Calibration editing remains human-only.
 If a command exhausts its budget, report the result. Do not repeat commands to bypass the limit.
 
-Focus releases after an operation. Firmware v2 also disables idle focus after 30 seconds and sleeps each idle driver after 120 seconds.
+Focus releases after an operation. Firmware v3 also disables idle focus after 30 seconds and sleeps each idle driver after 120 seconds.
 Read requests do not prevent sleep. The controller wakes the required motor automatically.
 After release, sleep, or reset, pulse counts do not establish current physical height.
 The next operation uses fresh images and its own relative pulse reference. Objective selection does not require a previous autofocus result.
 Read `autofocus_run` for the current lens, scan phase, score, verified result, completed lenses, and failure reason.
 Its `search_half_range_pulses` is the frozen range for the active or last scan. Saved settings apply to the next command.
 An accepted command or a stationary motor does not establish successful focus.
-Missing markers, a changed camera view, or incomplete calibration can block movement.
-Ask the human to correct these conditions. Do not bypass the profile or manufacture a zero reference.
+An unavailable or unhealthy turret encoder, a lost zero reference, or an incomplete encoder profile can block objective selection and lens-specific autofocus.
+Ask the human to correct these conditions. Do not bypass the profile or manufacture a zero reference. Raw focus movement keeps its own pulse limits and does not require a turret profile or encoder reference.
 
 ## Capabilities and control
 

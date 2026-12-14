@@ -9,6 +9,7 @@ import pytest
 from test_microscope_service import demo_rig as _demo_rig
 from test_microscope_service import dispatch, service_post
 
+from microscope.motors import IdleStatusError
 from microscope.side_capture import SideCaptureCancelled
 
 demo_rig = _demo_rig
@@ -51,6 +52,139 @@ def delay_first_status(rig, monkeypatch):
 
     monkeypatch.setattr(rig.port, "write", delayed_write)
     return pending, rows
+
+
+def test_idle_error_recovers_live_encoder_and_preserves_draft_without_zero(demo_rig, monkeypatch):
+    rig = demo_rig()
+    service, sim = rig.service, rig.port.sim
+    assert service_post(rig, "heartbeat").status_code == 200
+    assert service_post(rig, "turret-calibration/begin", {"new": True}).status_code == 200
+    draft = service_post(rig, "turret-calibration/zero").json["draft"]
+    before = len(rig.port.commands)
+    # Reproduce the observed offline -> serial error -> readable, lost zero sequence.
+    sim.encoder_referenced = False
+    sim.encoder_revision += 1
+    sim.encoder_health = "offline"
+    service._status = service._motor.read_status()
+    assert service.snapshot()["turret_encoder"]["health"] == "offline"
+    pending, _ = delay_first_status(rig, monkeypatch)
+    with monitor(service):
+        assert pending.wait(1)
+        rig.port.emit(["ERR LINE_CHARACTER"])
+        until(lambda: service.snapshot()["locked"])
+        failed = service.snapshot()
+        assert failed["fault"]["code"] == "status_retry"
+        assert "ERR LINE_CHARACTER" in failed["fault"]["message"]
+        assert not failed["turret_encoder"]["available"]
+        assert failed["motor_power"]["objective"]["enabled"] is None
+        assert service_post(rig, "turret-calibration/zero").status_code == 503
+        sim.encoder_health = "untrusted"
+        until(lambda: not service.snapshot()["locked"])
+        live = service.snapshot()["turret_encoder"]
+        assert live["health"] == "untrusted" and live["raw_counts"] is not None
+        assert live["position_rotations"] is None and not live["referenced"]
+        assert service.turret_calibration_state()["draft"] == draft
+        assert rig.port.commands[before:] == ["STATUS", "STATUS", "VERSION", "STATUS"]
+        assert not service._motor.fault and service._fault is None
+        assert service_post(rig, "turret-calibration/zero").json["encoder"]["ready"]
+
+
+def test_idle_retries_ignore_delayed_status_and_keep_valid_zero(demo_rig, monkeypatch):
+    rig = demo_rig()
+    motor = rig.service._motor
+    assert service_post(rig, "heartbeat").status_code == 200
+    assert service_post(rig, "turret-calibration/zero").status_code == 200
+    old = rig.port.sim.command("STATUS")
+    rig.port.sim.set_encoder_rotations(0.25)
+    write = rig.port.write
+    commands = []
+
+    def delayed(payload):
+        commands.append(payload.strip())
+        if len(commands) == 1:
+            rig.port.emit(old[:2])
+        elif len(commands) == 2:
+            rig.port.emit(["ERR UNKNOWN_COMMAND"])
+        else:
+            if payload.strip() == b"VERSION":
+                rig.port.emit(old)
+            return write(payload)
+        return len(payload)
+
+    monkeypatch.setattr(rig.port, "write", delayed)
+    with pytest.raises(IdleStatusError, match="incomplete"):
+        motor.read_status(timeout=0.1, monitor=True)
+    with pytest.raises(SideCaptureCancelled):
+        motor.objective_enable()
+    with pytest.raises(SideCaptureCancelled):
+        motor.read_status()
+    with pytest.raises(IdleStatusError, match="UNKNOWN_COMMAND"):
+        motor.read_status(monitor=True)
+    current = motor.read_status(monitor=True).objective_reference
+    assert current.referenced and current.rotations == 0.25
+    assert current.revision == 1 and motor.fault is None
+    assert commands == [b"STATUS", b"VERSION", b"VERSION", b"STATUS"]
+
+
+@pytest.mark.parametrize("interrupt_at", [b"VERSION", b"STATUS"])
+def test_stop_during_communication_retry_remains_independent(demo_rig, monkeypatch, interrupt_at):
+    rig = demo_rig()
+    motor = rig.service._motor
+    write = rig.port.write
+    blocked = threading.Event()
+    failed = False
+
+    def interrupt(payload):
+        nonlocal failed
+        if payload.strip() == b"STATUS" and not failed:
+            failed = True
+            rig.port.emit(["ERR LINE_TOO_LONG"])
+            return len(payload)
+        if payload.strip() == interrupt_at and not blocked.is_set():
+            blocked.set()
+            return len(payload)
+        return write(payload)
+
+    monkeypatch.setattr(rig.port, "write", interrupt)
+    with monitor(rig.service):
+        assert blocked.wait(2)
+        assert rig.service.stop("operator", 1) == "confirmed"
+        until(lambda: not rig.service.snapshot()["locked"])
+        assert rig.service.snapshot()["stop_epoch"] == 1
+        assert motor.fault is None
+
+
+def test_idle_recovery_cannot_clear_a_hard_fault(demo_rig, monkeypatch):
+    rig = demo_rig()
+    service = rig.service
+    pending, _ = delay_first_status(rig, monkeypatch)
+    with monitor(service):
+        assert pending.wait(1)
+        rig.port.emit(["ERR UNKNOWN_COMMAND"])
+        until(lambda: service._monitor_issue)
+        rig.port.emit(rig.port.sim.reset())
+        until(lambda: service._fault)
+        assert service._stop_done.wait(2)
+        assert "firmware reset" in service.snapshot()["fault"]["message"]
+        assert service.snapshot()["locked"]
+
+
+def test_command_status_error_is_not_an_idle_retry(demo_rig, monkeypatch):
+    rig = demo_rig()
+    write = rig.port.write
+
+    def error(payload):
+        if payload.strip() == b"STATUS":
+            rig.port.emit(["ERR OBJ DIRECTION"])
+            return len(payload)
+        return write(payload)
+
+    monkeypatch.setattr(rig.port, "write", error)
+    with pytest.raises(RuntimeError, match="ERR OBJ DIRECTION"):
+        rig.service._motor.read_status()
+    assert rig.service._motor.fault
+    assert rig.service.snapshot()["locked"]
+    assert rig.service._stop_done.wait(2)
 
 
 def test_revoked_monitor_status_recovers_and_raw_capture_starts_without_motion(
@@ -97,7 +231,9 @@ def test_revoked_monitor_status_with_missing_tail_still_locks(demo_rig, monkeypa
     service = rig.service
     pending, rows = delay_first_status(rig, monkeypatch)
     read_status = service._motor.read_status
-    monkeypatch.setattr(service._motor, "read_status", lambda: read_status(timeout=0.25))
+    monkeypatch.setattr(
+        service._motor, "read_status", lambda **kwargs: read_status(timeout=0.25, **kwargs)
+    )
     with monitor(service):
         assert pending.wait(1)
         assert service.stop("offline-stop", 1) == "confirmed"
@@ -139,12 +275,12 @@ def test_stop_between_idle_check_and_status_admission_does_not_lock(demo_rig, mo
     read_status, write = service._motor.read_status, rig.port.write
     stop_reply = []
 
-    def delayed_read():
+    def delayed_read(**kwargs):
         if not entered.is_set():
             entered.set()
             assert resume.wait(1)
         try:
-            return read_status()
+            return read_status(**kwargs)
         except SideCaptureCancelled:
             cancelled.set()
             raise

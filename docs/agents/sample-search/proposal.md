@@ -139,7 +139,7 @@ If the reference fields do not nest cleanly, the user must mark the correspondin
 
 | Profile | Responsibility |
 | --- | --- |
-| Existing turret profile | Align each objective using its side-camera marker X. Autofocus starts at the current operator-prepared height |
+| Existing turret profile | Position each objective using its saved AS5600 shaft rotation. Autofocus starts at the current operator-prepared height |
 | XY calibration profile | Map raw microscope-image displacement to encoder rotations for each objective |
 | Lens-offset calibration profile | Record 1 centered position per lens and calculate sequential offsets independently of XY calibration |
 | Reference set | Describe the feature to find in another microscope's images |

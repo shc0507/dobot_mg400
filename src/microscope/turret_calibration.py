@@ -155,6 +155,10 @@ def validate_profile(profile):
     if not isinstance(profile, dict):
         raise ValueError("Invalid profile fields")
     version = profile.get("schema_version")
+    if version == 7:
+        from .encoder_profile import validate_profile as validate_encoder
+
+        return validate_encoder(profile)
     if type(version) is not int or version not in (1, 2, 3, 4, 5, 6):
         raise ValueError("Unsupported turret profile version")
     keys = _PROFILE_KEYS - {"dictionary"} | {"reference"} if version == 1 else _PROFILE_KEYS
@@ -257,6 +261,10 @@ def new_alignment_profile(name, camera):
 
 def is_complete(profile):
     """Operational readiness uses X alignment only, including legacy profiles."""
+    if profile.get("schema_version") == 7:
+        from .encoder_profile import ready
+
+        return ready(profile)
     return set(profile["captures"]) == {str(i) for i in COLORS}
 
 
@@ -471,14 +479,19 @@ class TurretProfileStore:
                     {
                         "profile_id": profile["profile_id"],
                         "name": profile["name"],
-                        "camera": profile["camera"],
-                        "focus_position": profile["focus_position"],
+                        "camera": profile.get("camera"),
+                        "focus_position": profile.get("focus_position"),
                         "complete": is_complete(profile),
                         "schema_version": profile["schema_version"],
-                        "ready": visual_ready(profile),
+                        "ready": profile["schema_version"] == 7 and is_complete(profile),
+                        "legacy": profile["schema_version"] != 7,
+                        "simulated": profile.get("simulated"),
                         "needs_height_calibration": False,
                         "needs_initial_focus": False,
-                        "objective_ids": sorted(int(key) for key in profile["captures"]),
+                        "objective_ids": sorted(
+                            int(key)
+                            for key in profile.get("positions", profile.get("captures", {}))
+                        ),
                         "updated_at": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
                     }
                 )

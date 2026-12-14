@@ -62,7 +62,8 @@
       "focus.title": "Focus", "focus.jog": "Jog pulses", "focus.down": "Jog focus −", "focus.up": "Jog focus +",
       "focus.local": "Autofocus",
       "scope.operate": "Operation", "scope.calibration": "Calibration", "scope.tabs": "Microscope sections",
-      "scope.profileRequired": "Select a complete turret X calibration profile to use lens switching and focus.",
+      "scope.profileRequired": "Select a complete encoder turret profile to switch lenses.",
+      "scope.encoderRequired": "Align 5× by hand and set its zero reference before operating the turret.",
       "scope.sequence": "Focus 5× → 50×", "scope.sequenceHint": "Select any lens directly. The optional autofocus sequence runs 5× → 10× → 20× → 50×.",
       "focus.travel": "Manual travel limit", "focus.travelUnit": "quarter-step pulses", "focus.travelPresets": "Preset", "focus.travelCustom": "Custom",
       "focus.travelApply": "Apply", "focus.travelSaved": "Max focus travel saved.", "focus.travelInvalid": "Enter a whole number from 1 to 2147483647 pulses.",
@@ -150,7 +151,8 @@
       "focus.title": "对焦", "focus.jog": "点动脉冲", "focus.down": "对焦点动 −", "focus.up": "对焦点动 +",
       "focus.local": "自动对焦",
       "scope.operate": "操作", "scope.calibration": "校准", "scope.tabs": "显微镜分区",
-      "scope.profileRequired": "选择完整的转盘 X 校准配置后，才能切换物镜和对焦。",
+      "scope.profileRequired": "选择完整的编码器转盘配置后，才能切换物镜。",
+      "scope.encoderRequired": "手动对齐 5× 并设置零点后，再操作转盘。",
       "scope.sequence": "对焦 5× → 50×", "scope.sequenceHint": "可以直接选择任意物镜。也可以按 5× → 10× → 20× → 50× 运行自动对焦序列。",
       "focus.travel": "手动行程上限", "focus.travelUnit": "四分之一步脉冲", "focus.travelPresets": "预设", "focus.travelCustom": "自定义",
       "focus.travelApply": "应用", "focus.travelSaved": "已保存最大对焦行程。", "focus.travelInvalid": "请输入 1 到 2147483647 之间的整数脉冲。",
@@ -844,7 +846,8 @@
         el("span", { class: "pr-band-label", id: "pr-obj-title", text: t("obj.title") }),
         el("div", { class: "tr-objective-controls" },
           el("div", { class: "pr-objectives", role: "radiogroup", "aria-labelledby": "pr-obj-title" }, ...n.objectives),
-          view.turretCalibration?.profileSelector),
+          view.turretCalibration?.profileSelector,
+          view.turretCalibration?.operationReference),
         el("span", { class: "pr-band-label", text: t("focus.title") }),
         el("div", { class: "pr-focus" },
           el("div", { class: "pr-row" },
@@ -1024,7 +1027,7 @@
     // Microscope.
     const mHolder = holder(view.api, "microscope");
     const mMine = mHolder === "mine";
-    // A profile supplies turret X; autofocus starts at the operator-prepared height.
+    // Encoder profiles locate the lens; autofocus starts at the operator-prepared height.
     setText(n.scopeSub, mHolder === "other" ? t("control.other") : "");
     const scopeFault = scope?.locked ? scope?.fault?.message || "locked" : null;
     const failed = !scopeFault && scope?.last_command?.result === "failed" ? scope.last_command : null;
@@ -1037,9 +1040,10 @@
     const idle = mMine && scope?.connected === true && !scope?.busy && !scope?.locked;
     view.turretCalibration?.setMicroscopeBusy(scope?.busy || ["select_objective", "nudge", "focus_move", "autofocus", "autofocus_sequence"].some(key => view.busy.has(key)));
     const profileReady = scope?.turret_profile?.ready === true;
-    const canMove = idle && profileReady;
-    n.profileNote.hidden = profileReady;
-    setText(n.profileNote, t("scope.profileRequired"));
+    const encoderReady = scope?.turret_encoder?.ready === true;
+    const canMove = idle && profileReady && encoderReady;
+    n.profileNote.hidden = profileReady && encoderReady;
+    setText(n.profileNote, t(profileReady ? "scope.encoderRequired" : "scope.profileRequired"));
     const power = scope?.motor_power || {};
     n.power.replaceChildren(...["objective", "focus"].map(axis => {
       const value = power[axis];
@@ -1047,8 +1051,7 @@
       return view.api.el("span", { class: "pr-power-chip pr-power-" + status, text: t("power." + axis) + " · " + t("power." + status) });
     }));
     const visual = scope?.visual_focus;
-    // Manual calibration can change the seated lens without updating cached objective_id.
-    // The service identifies 5x from a fresh image before the sequence moves.
+    // The service resolves lens identity from the current encoder reference.
     n.afSequence.disabled = !canMove;
     const af = scope?.autofocus_run || {};
     const afLens = Number.isInteger(af.objective_id) ? ["5×", "10×", "20×", "50×"][af.objective_id] : "—";
@@ -1083,7 +1086,8 @@
     n.turret.hidden = n.nudgeRow.hidden;
     for (const node of n.nudges) node.disabled = !canMove || !counted || Math.abs(offset + Number(node.dataset.steps)) > limit || busy("nudge");
     setText(n.offset, counted ? t("obj.offset", { offset: signed(offset), limit: String(limit) }) : t("obj.offsetUnknown"));
-    for (const node of n.motion) node.disabled = !canMove;
+    n.motion[0].disabled = n.motion[1].disabled = !idle;
+    n.motion[2].disabled = !canMove;
     n.focusTravel.value = view.focusTravel;
     n.focusTravelPreset.value = ["200", "500", "1000", "2000", "20000"].includes(view.focusTravel) ? view.focusTravel : "";
     n.focusTravel.disabled = n.focusTravelPreset.disabled = n.focusTravelApply.disabled = (!mMine && !view.turretCalibration?.isDemo?.()) || Boolean(scope?.busy) || busy("focus-travel") || view.turretCalibration?.isCalibrating?.() === true;

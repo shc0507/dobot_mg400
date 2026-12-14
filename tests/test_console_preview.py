@@ -182,10 +182,7 @@ def test_mock_calibration_and_saved_edits_survive_restart(client, tmp_path):
     assert len(state["profiles"]) == 2
 
 
-def test_turret_profile_workflow_uses_synthetic_frames_and_persists(client, tmp_path):
-    import cv2
-    import numpy as np
-
+def test_turret_profile_workflow_uses_simulated_encoder_positions_and_persists(client, tmp_path):
     def action(name, data=None):
         response = client.post(TURRET + "/" + name, json=data or {}, headers=HEADERS)
         assert response.status_code == 200, response.get_json()
@@ -193,23 +190,19 @@ def test_turret_profile_workflow_uses_synthetic_frames_and_persists(client, tmp_
 
     state = action("begin", {"name": "Preview lenses", "new": True})
     assert state["demo"] and state["session"]["mine"]
-    assert state["alignment"] == "image_x"
-    assert state["dictionary"] == "DICT_4X4_50"
-    assert "reference" not in state
-    assert state["draft"]["schema_version"] == 6
-    frame = client.get(state["camera"]["frame_url"])
-    assert frame.status_code == 200 and frame.mimetype == "image/jpeg"
-    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
-    for objective in [2, 0, 3, 1]:
+    assert state["alignment"] == "encoder_rotations"
+    assert state["draft"]["schema_version"] == 7
+    assert state["draft"]["simulated"] is True
+    assert "camera" not in state and "dictionary" not in state
+    assert client.get(TURRET + "/frame").status_code == 405
+    state = action("zero")
+    assert state["draft"]["positions"]["0"]["rotations"] == 0
+    for objective in [2, 3, 1]:
         state = action("record", {"objective_id": objective})
-        capture = state["draft"]["captures"][str(objective)]
-        assert capture["preview_jpeg"]
-        assert set(capture) == {"shape", "objective_corners", "preview_jpeg"}
-        frame = client.get(state["camera"]["frame_url"])
-        image = cv2.imdecode(np.frombuffer(frame.data, dtype=np.uint8), cv2.IMREAD_COLOR)
-        _, ids, _ = detector.detectMarkers(image)
-        assert ids.flatten().tolist() == [objective]
-    assert "initial_5x_capture" not in state["draft"]
+        position = state["draft"]["positions"][str(objective)]
+        assert position["rotations"] == pytest.approx(objective * 0.925)
+        assert position["reference_revision"] == state["encoder"]["reference_revision"]
+    assert "focus_position" not in state["draft"]
     assert action("finish")["session"] is None
     state = action("save", {"name": "All lenses"})
     identifier = state["draft"]["profile_id"]
@@ -236,19 +229,19 @@ def test_four_lens_coordinates_can_be_used_without_saved_focus_zero(client):
         return response.get_json()
 
     action("begin", {"name": "Lens references", "new": True})
-    for objective in range(4):
+    action("zero")
+    for objective in range(1, 4):
         state = action("record", {"objective_id": objective})
     profile = state["draft"]
     action("finish")
-    profile["focus_position"] = None
     uploaded = action("upload", {"profile": json.dumps(profile)})
     assert uploaded["profiles"][0]["complete"]
     identifier = uploaded["draft"]["profile_id"]
     selected = action("select", {"id": identifier})
     assert selected["selected_profile"] == identifier
     assert selected["compatible_for_switch"]
-    assert selected["draft"]["focus_position"] is None
-    assert selected["draft"]["captures"] == profile["captures"]
+    assert "focus_position" not in selected["draft"]
+    assert selected["draft"]["positions"] == profile["positions"]
 
 
 def test_turret_draft_resume_and_session_owner(client):
@@ -256,7 +249,7 @@ def test_turret_draft_resume_and_session_owner(client):
         return client.post(TURRET + "/" + name, json=data or {}, headers=headers)
 
     action("begin", {"name": "Partial", "new": True})
-    assert action("record", {"objective_id": 0}).status_code == 200
+    assert action("zero").status_code == 200
     other = {"X-MG400-Client": "another-page"}
     assert action("record", {"objective_id": 1}, headers=other).status_code == 409
     assert action("begin", headers=other).status_code == 409
@@ -269,7 +262,7 @@ def test_turret_draft_resume_and_session_owner(client):
     assert action("load", {"id": identifier}).status_code == 200
     resumed = action("begin").get_json()
     assert resumed["draft"]["profile_id"] == identifier
-    assert list(resumed["draft"]["captures"]) == ["0"]
+    assert list(resumed["draft"]["positions"]) == ["0"]
     assert action("cancel").status_code == 200
 
 
@@ -341,13 +334,12 @@ def test_autofocus_preview_rejects_entire_invalid_patch_and_preserves_old_five_x
 
 
 def test_loading_old_turret_profile_preserves_schema_and_saved_bytes(client):
-    from microscope.turret_calibration import new_single_capture_profile
+    from test_microscope_turret import image_with_markers
 
-    client.post(TURRET + "/begin", json={"new": True}, headers=HEADERS)
-    recorded = client.post(TURRET + "/record", json={"objective_id": 0}, headers=HEADERS).json
-    client.post(TURRET + "/finish", json={}, headers=HEADERS)
+    from microscope.turret_calibration import capture, new_single_capture_profile
+
     old = new_single_capture_profile("Older manual profile", "camera3")
-    old["captures"] = recorded["draft"]["captures"]
+    old["captures"] = {"0": capture(image_with_markers(), 0)}
     uploaded = client.post(TURRET + "/upload", json={"profile": json.dumps(old)}, headers=HEADERS)
     assert uploaded.status_code == 200
     identifier = uploaded.json["draft"]["profile_id"]

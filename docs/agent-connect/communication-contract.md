@@ -243,11 +243,11 @@ The local model command path refuses protected stage actions without the capture
 
 ## Microscope calibration and autofocus
 
-Read `devices.microscope.values.turret_profile`, `visual_focus`, `autofocus_run`, `autofocus_settings`, and `motor_power` in the state frame.
-`turret_profile` reports the selected profile and whether its 4 turret X records are ready.
-`visual_focus` reports the last marker observation and pulse budget. Marker Y does not control autofocus.
+Read `devices.microscope.values.turret_profile`, `turret_encoder`, `visual_focus`, `autofocus_run`, `autofocus_settings`, and `motor_power` in the state frame.
+`turret_profile` reports the selected encoder profile and whether its 4 saved shaft-rotation positions are ready.
+`turret_encoder` reports measured and target shaft rotations, encoder health, sample age, Arduino boot identity, and zero-reference revision. Require a healthy current reference for objective selection and lens-specific autofocus.
+`visual_focus` retains focus-operation status and the relative pulse budget. Its historical marker fields do not drive objective selection or autofocus.
 Autofocus starts at the current operator-prepared height without rough positioning or an initial-height record.
-Camera coordinates use pixels normalized to a reference image width of `3840`. They are not physical distances.
 Check measurement age and operation status. An idle saved measurement is not continuous tracking.
 `motor_power` reports the objective and focus enable/sleep states when the firmware supplies them.
 Unknown power fields must remain unknown on older firmware or a disconnected controller.
@@ -274,18 +274,19 @@ Use only these profile and focus actions from the current catalog:
 | Action | Parameters | Result |
 | --- | --- | --- |
 | `turret.select` | `{"id":"<saved profile ID>"}` | Select a human-created profile. No movement. |
-| `microscope.select_objective` | `{"id":1}` | Select any lens in any order. IDs are `0` = 5x, `1` = 10x, `2` = 20x, `3` = 50x. Align saved X at the current focus height. No focus movement or automatic autofocus. |
+| `microscope.select_objective` | `{"id":1}` | Select any lens in any order. IDs are `0` = 5x, `1` = 10x, `2` = 20x, `3` = 50x. Move to its saved encoder rotation at the current focus height. No focus movement or automatic autofocus. |
 | `microscope.focus_move` | `{"steps":10}` | Move by signed integer quarter-step pulses within the manual travel budget. Invalidate verified focus. |
 | `microscope.autofocus` | `{"mode":"local"}` | Run autofocus using the current lens's saved range, matching the single Console Autofocus button. Agent Connect accepts only `local`. The native service retains `full` for older clients. |
 | `microscope.autofocus_sequence` | `{}` | Require 5x initially. Start at the current height and autofocus 5x, 10x, 20x and 50x using each lens's saved range. Stop on failure. |
 | `microscope.set_autofocus_settings` | `{"fifty_x_half_range_pulses":3000}` | Save a nonempty subset of the 4 range fields. Each value is an integer from `4` to `1000000`. Omitted ranges remain unchanged. No movement. |
 | `microscope.set_focus_travel_limit` | `{"pulses":20000}` | Save the manual cumulative travel limit. Accept an integer from `1` to `2147483647`. No movement. |
 
-`microscope.autofocus` uses revision `9`. `microscope.select_objective` uses revision `7`. `microscope.autofocus_sequence` uses revision `8`. The 2 settings actions use revision `3`. The other listed actions use revision `6`.
+`microscope.autofocus` uses revision `10`. `microscope.select_objective` uses revision `8`. `microscope.autofocus_sequence` uses revision `9`. `turret.select`, `microscope.objective_nudge`, and `microscope.focus_move` use revision `7`. The 2 settings actions use revision `3`.
 Read `choices.actions["turret.select"].id` for saved IDs and labels.
 Use the normal command envelope, session, operator grant, and result polling.
 Profile selection and connection do not start motion. Objective selection does not start autofocus.
-The service verifies marker identity before motion and may reject an unreadable or inconsistent view.
+The service uses measured AS5600 shaft rotations and the selected encoder profile. It requires a current encoder reference for objective selection and lens-specific autofocus. No side-camera image is required.
+Raw `microscope.focus_move` requires neither a turret profile nor an encoder reference; it retains the existing lease, Stop, busy, and relative pulse-limit checks.
 Separate lens selection requires neither prior autofocus nor a fresh sharpness check.
 It does not restore per-lens Y positions. The operator is responsible for physical clearance and selection order.
 The optional combined sequence requires 5x initially and advances only after verified autofocus.
@@ -296,8 +297,7 @@ Turret calibration creation, recording, editing, upload, deletion, and draft loa
 Their former Agent Connect actions are absent. A request for one is rejected before device control or dispatch.
 `microscope.rough_focus_5x`, `microscope.set_focus_zero`, `microscope.home_focus`, `microscope.focus_to_clearance`, `microscope.focus_to_saved_height`, and simulated `camera.turret_frame` actions are absent.
 An agent must not use a raw Console route, device serial command, or another interface to bypass this boundary.
-Profiles need all 4 turret X records and a compatible side camera. No initial-height record is required. Saved files are not silently rewritten.
-New turret profiles use `schema_version: 6`. Older profile height evidence remains preserved but unused for movement.
+Profiles need all 4 encoder positions and use `schema_version: 7`. Side-camera turret profiles are retired; Sample Search XY and Lens Offsets stores are separate. The `turret_encoder` state object exposes measured/target rotations, encoder health, Arduino `boot_id`, `reference_revision`, and `referenced`. Arduino restart invalidates zero. A human aligns 5x and sets zero again without changing the profile offsets. This reference-setting operation is not an Agent Connect action. Do not automatically retry an unknown motion or zero command.
 The native `autofocus.current_height` boolean remains accepted for compatibility. Either value starts autofocus at the current height.
 Keep calibration instructions in the project knowledge supplied to the runtime model.
 
@@ -354,7 +354,7 @@ sequence, recovery and orphan behavior. Report disconnected gas controllers and 
 
 The Console constructor controls physical dispatch. Requests cannot enable it. The library defaults to disabled physical dispatch. The 8082 physical Console advertises enabled
 commands, physical commands, furnace control and Stop. The simulator advertises simulated commands and Stop, with physical commands and furnace control disabled. Check the current
-mode flags rather than assuming deployment from the URL. Reviewed actions preserve device leases, native speed and alarm checks, stage travel limits, microscope focus travel budgets and switching-height checks, and temperature and ramp limits.
+mode flags rather than assuming deployment from the URL. Reviewed actions preserve device leases, native speed and alarm checks, stage travel limits, microscope encoder-reference checks and focus travel budgets, and temperature and ramp limits. The human establishes physical clearance for lens switching.
 Before deployment, reconcile these checks with the target shared services and check their actual identity and command fields.
 Console boot identity, client identity and control epoch remain independent of device identity. Do not invent missing service identities, source times, capture times or reference continuity.
 

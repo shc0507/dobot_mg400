@@ -141,10 +141,11 @@ test("missing readings remain unknown and normalized units remain explicit", () 
   assert.equal(microscope["Turret power"], "Unknown"); assert.equal(microscope["Focus power"], "Unknown");
 });
 
-test("microscope shows X calibration and autofocus without removed rough-height guidance", () => {
+test("microscope shows encoder calibration and autofocus without removed rough-height guidance", () => {
   const values = {
     objective_id: 1, focus_position_pulses: null, focus_travel_limit_pulses: 1000, focus_reference: "relative_command", busy: false, recording: {status:"idle", frame_count:0},
     turret_profile: {id:"profile-1",name:"Sample surface",ready:true,needs_height_calibration:false},
+    turret_encoder: {boot_id:7,reference_revision:3,referenced:true,position_rotations:1.25,target_rotations:1.5,health:"ok"},
     visual_focus: {phase:"idle_released",y_px:1120.125,target_y_px:1120,observed_at:1795608000},
     autofocus_settings: {five_x_half_range_pulses:5000,ten_x_half_range_pulses:800,twenty_x_half_range_pulses:1200,fifty_x_half_range_pulses:300},
     autofocus_run: {phase:"failed",verified:false,search_half_range_pulses:1200,score:42,error:"No focus peak"},
@@ -153,6 +154,8 @@ test("microscope shows X calibration and autofocus without removed rough-height 
   const received = structuredClone(values);
   const metrics = Object.fromEntries(summary("microscope", {quality:"valid",age_s:0,values}));
   assert.equal(metrics["Turret profile"], "Sample surface"); assert.equal(metrics["Profile status"], "Ready");
+  assert.equal(metrics["Turret position"], "1.25 rot");
+  assert.equal(metrics["Turret target"], "1.5 rot");
   for (const label of ["Visual phase", "Last observed Y", "Target Y", "Last visual observation"]) assert.equal(metrics[label], undefined);
   assert.equal(metrics["Turret power"], "Asleep"); assert.equal(metrics["Focus power"], "Released");
   assert.equal(metrics["Relative focus count"], "Unknown");

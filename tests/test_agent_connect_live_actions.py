@@ -284,7 +284,7 @@ def test_live_autofocus_catalog_excludes_legacy_full_mode(live):
     action = next(row for row in backend.catalog() if row["id"] == "microscope.autofocus")
     assert action["params"]["properties"]["mode"]["enum"] == ["local"]
     assert action["defaults"] == {"mode": "local"}
-    assert action["revision"] == 9
+    assert action["revision"] == 10
     assert "operator-prepared height" in action["description"]
     with pytest.raises(ValueError):
         backend.prepare("microscope.autofocus", {"mode": "full"}, {}, PAGE)
@@ -862,16 +862,15 @@ def test_action_revisions_include_independent_xy_and_numeric_robot_jog():
         "microscope.objective_nudge",
         "microscope.focus_move",
     }
-    autofocus = {
-        "microscope.select_objective",
-    }
     assert {action for action, spec in SPECS.items() if spec["revision"] == 4} == changed
-    assert {action for action, spec in SPECS.items() if spec["revision"] == 6} == microscope
-    assert {action for action, spec in SPECS.items() if spec["revision"] == 7} == autofocus
+    assert {action for action, spec in SPECS.items() if spec["revision"] == 7} == microscope
     assert {action for action, spec in SPECS.items() if spec["revision"] == 8} == {
-        "microscope.autofocus_sequence"
+        "microscope.select_objective"
     }
     assert {action for action, spec in SPECS.items() if spec["revision"] == 9} == {
+        "microscope.autofocus_sequence"
+    }
+    assert {action for action, spec in SPECS.items() if spec["revision"] == 10} == {
         "microscope.autofocus"
     }
     assert all(
@@ -880,8 +879,7 @@ def test_action_revisions_include_independent_xy_and_numeric_robot_jog():
         if action
         not in changed
         | microscope
-        | autofocus
-        | {"microscope.autofocus", "microscope.autofocus_sequence"}
+        | {"microscope.select_objective", "microscope.autofocus", "microscope.autofocus_sequence"}
     )
 
 

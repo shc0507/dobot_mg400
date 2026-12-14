@@ -201,22 +201,18 @@ Every device command goes through the console relay. Use **Take control** for th
 
 #### Turret calibration
 
-Use **Turret calibration** to record each objective after manual positioning. Only the current objective marker must be in focus and fully visible. Objective markers have approximately 8 mm sides: ID 0 = 5x, ID 1 = 10x, ID 2 = 20x, ID 3 = 50x.
+Calibration records AS5600 shaft rotations without side-camera images.
 
-1. Take microscope control. Open **Calibration**, click **New profile**, and enter a name.
-2. Click **Start calibration**. It releases both motors. Calibration does not power or move them.
-3. Seat each objective in its detent by hand. Check Camera3, then record its marker X. Use **Next** for all 4 objectives and **Retake** to replace a capture.
-4. Check all captures. Click **Finish calibration**, then **Save & use**. To save an incomplete draft, click **End session**, then **Save profile**.
+1. Take microscope control. Open **Calibration → New profile** and set its name.
+2. Select **Start calibration**. Both motors stay released; all adjustment is by hand.
+3. Align 5x manually and select **Set 5x zero**.
+4. Align 10x, 20x and 50x in order and record each once. Review the rotations, then select **Finish calibration → Save & use**.
 
-**Live** shows the live image. **Captured** shows the current objective capture. Calibration polling and preview stop when you leave the workspace. A failed capture or upload shows an error and preserves the previous captures.
+The page shows live encoder state and each lens's rotations. Load a saved profile to edit it. Incomplete drafts remain saveable. The list supports select, upload, download and delete.
 
-The saved profile list offers **Select**, **Download** and **Delete**. Both **Select** and **Lens calibration** select a complete profile. Use **Load draft** for an incomplete profile. Click **Start calibration** again to continue capture. The camera and focus position must match the draft. **Upload JSON** accepts profile files of at most 2 MiB.
+After Arduino restart, align 5x manually and set zero in Operation. The other lens records remain unchanged. Old camera turret profiles cannot drive encoder positioning. Autofocus still starts at the current height.
 
-Alignment uses recorded image coordinates. Keep Camera3 fixed. After moving or rotating Camera3, or changing its focus or zoom, retake all 4 objectives.
-
-A complete profile contains all 4 marker X captures. Compatible older profiles remain selectable without an initial-height record. Autofocus starts at the current height and uses microscope-image sharpness.
-
-The interface reports incomplete or invalid profiles. Agents can select saved profiles and edit supported operating settings, but cannot create, record, edit, upload, or delete calibration profiles.
+Agents can select saved profiles and edit supported operating settings, but cannot edit or zero turret calibration. See the [calibration procedure](microscope.en.md#guided-turret-calibration).
 
 ### Sample Transfer workspace
 

@@ -207,13 +207,13 @@ def test_side_reader_expects_the_configured_side_stream_mode(monkeypatch, modes,
     assert created == [("camera3", expected[:2], float(expected[2]))]
 
 
-def test_side_stream_outside_the_camera_list_fails_closed():
+def test_unavailable_side_stream_is_not_a_microscope_configuration_prerequisite():
     from microscope.service import MicroscopeConfig
 
-    with pytest.raises(ValueError, match="configured camera stream"):
-        MicroscopeConfig.from_env(
-            {"MG400_CAMERA_DEVICES": CAMERA_DEVICES, "MG400_MICROSCOPE_SIDE_STREAM": "camera5"}
-        )
+    config = MicroscopeConfig.from_env(
+        {"MG400_CAMERA_DEVICES": CAMERA_DEVICES, "MG400_MICROSCOPE_SIDE_STREAM": "camera5"}
+    )
+    assert config.side_mode is None
 
 
 def test_microscope_dependency_group_covers_the_furnace_import_chain():
@@ -343,24 +343,21 @@ def wait_command(rig, command_id, *, timeout=8):
 
 
 def install_visual_profile(rig):
-    """Install a complete image profile without motor commands for service tests."""
-    from microscope.turret_calibration import capture, new_alignment_profile
+    """Install measured encoder positions for simulated service tests."""
+    from microscope.encoder_profile import new_profile, record
 
-    profile = new_alignment_profile("Service test X alignment", "demo")
-    original = (rig.port.sim.objective.position, rig.port.sim.focus.position, rig.port.focus_origin)
-    rig.service._side.open()
-    try:
-        for objective in range(4):
-            rig.port.sim.objective.position = objective * 740
-            rig.port.sim.focus.position = rig.port.focus_origin = 0
-            image = rig.service._side.get_frame_packet()[2]
-            record = capture(image, objective)
-            profile["captures"][str(objective)] = record
-    finally:
-        rig.service._side.close()
-        (rig.port.sim.objective.position, rig.port.sim.focus.position, rig.port.focus_origin) = (
-            original
-        )
+    motor = rig.service._motor
+    motor.objective_disable()
+    motor.focus_disable()
+    rig.port.sim.set_encoder_rotations(0)
+    motor.objective_zero()
+    reference = motor.read_status().objective_reference
+    profile = new_profile("Service test encoder positions", simulated=True)
+    for objective in range(4):
+        position = record(reference)
+        position["rotations"] = objective * 0.925
+        position["raw_counts"] = round(objective * 0.925 * 4096) % 4096
+        profile["positions"][str(objective)] = position
     rig.service._turret_store.save(profile)
     rig.service._turret_store.select(profile["profile_id"])
     return profile
@@ -428,7 +425,6 @@ def test_demo_contract_conformance_and_unleased_expiry(demo_rig):
 @pytest.mark.parametrize(
     "action,args",
     [
-        ("focus_move", {"steps": 1}),
         ("autofocus", {"mode": "full"}),
         ("select_objective", {"id": 1}),
         ("objective_nudge", {"steps": 1}),
@@ -503,8 +499,8 @@ def test_turret_turn_uses_fresh_focused_source_without_destination_y_moves(demo_
     assert state["objective_id"] == 1 and len(state["last_result"]["switches"]) == 1
     finished = rig.service.events.since()["events"][-1]["fields"]
     assert finished["params"] == {"id": 1} and finished["client"] == state["last_command"]["client"]
-    moves = [item for item in rig.port.commands[start:] if " MOVE " in item]
-    assert moves == ["OBJ MOVE 740"]
+    moves = [item for item in rig.port.commands[start:] if " GOTO " in item]
+    assert len(moves) == 1 and moves[0].startswith("OBJ GOTO ")
     assert not state["focus_zero_known"]
 
 
@@ -543,126 +539,75 @@ def test_turret_move_is_refused_when_focus_leaves_the_start_height_during_the_sw
 ):
     rig = demo_rig()
     establish_manual_reference(rig)
-    acquire_automation(rig)
-    factory = rig.service._switcher_factory
+    enable = rig.service._motor.objective_enable
 
-    def displaced_switcher(*args, **kwargs):
-        switcher = factory(*args, **kwargs)
-        run = switcher.run
+    def displaced_enable(**kwargs):
+        result = enable(**kwargs)
+        displace_focus(rig)
+        return result
 
-        def displaced_run(*run_args, **run_kwargs):
-            displace_focus(rig)
-            return run(*run_args, **run_kwargs)
-
-        switcher.run = displaced_run
-        return switcher
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", displaced_switcher)
-    refused_off_clearance(rig, len(rig.port.commands))
+    monkeypatch.setattr(rig.service._motor, "objective_enable", displaced_enable)
+    before = len(rig.port.commands)
+    refused_off_clearance(rig, before)
+    assert not any(c.startswith("OBJ GOTO") for c in rig.port.commands[before:])
 
 
 def test_turret_turns_never_cross_the_gap_between_the_last_and_first_objective(demo_rig):
     rig = demo_rig()
     establish_manual_reference(rig)
-    acquire_automation(rig)
-    for target in (1, 2, 3, 2, 1, 0):
-        prepare_focused_source(rig)
-        assert dispatch(rig, "select_objective", id=target)["objective_id"] == target
-    turns = [item for item in rig.port.commands if item.startswith("OBJ MOVE ")]
-    assert turns == ["OBJ MOVE 740"] * 3 + ["OBJ MOVE -740"] * 3
+    targets = (1, 2, 3, 0)
+    for target in targets:
+        state = dispatch(rig, "select_objective", id=target)
+        assert state["objective_id"] == target, state["last_command"]
+    turns = [item for item in rig.port.commands if item.startswith("OBJ GOTO ")]
+    assert len(turns) == 4
+    assert [float(item.split()[-1]) for item in turns] == pytest.approx(
+        [0.925, 1.85, 2.775, 0], abs=1 / 4096
+    )
 
 
 def test_failed_turn_reports_the_objective_as_unknown(demo_rig, monkeypatch):
     rig = demo_rig()
     establish_manual_reference(rig)
-    acquire_automation(rig)
-    prepare_focused_source(rig)
-    assert dispatch(rig, "select_objective", id=1)["objective_id"] == 1
-    prepare_focused_source(rig)
-    factory = rig.service._switcher_factory
 
-    def failing_switcher(*args, **kwargs):
-        def fail(*_args, **_kwargs):
-            raise RuntimeError("Objective identity could not be confirmed")
+    def fail(*args, **kwargs):
+        raise RuntimeError("Encoder completion could not be confirmed")
 
-        switcher = factory(*args, **kwargs)
-        switcher.run = fail
-        return switcher
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", failing_switcher)
+    monkeypatch.setattr(rig.service._motor, "objective_goto", fail)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "failed"
-    assert state["objective_id"] is None
-    assert state["objective_offset_steps"] is None
+    assert state["objective_id"] is None and state["objective_offset_steps"] is None
 
 
-def test_lost_marker_during_a_turn_releases_focus_and_does_not_lock(demo_rig, monkeypatch):
-    from microscope.aruco_switch import SwitchVisionError
+def test_native_turret_refusal_releases_focus_and_preserves_error(demo_rig, monkeypatch):
+    from microscope.motors import CommandRejected
 
     rig = demo_rig()
     establish_manual_reference(rig)
-    acquire_automation(rig)
-    factory = rig.service._switcher_factory
+    original = rig.service._motor.objective_goto
 
-    def blind_switcher(*args, **kwargs):
-        def fail(*_args, **_kwargs):
-            raise SwitchVisionError("Objective identity could not be confirmed: not_detected")
+    def fail(*args, **kwargs):
+        raise CommandRejected("OBJ GOTO: ERR OBJ STALL")
 
-        switcher = factory(*args, **kwargs)
-        switcher.run = fail
-        return switcher
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", blind_switcher)
+    monkeypatch.setattr(rig.service._motor, "objective_goto", fail)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "failed"
-    assert "could not be confirmed" in state["last_command"]["message"]
+    assert "STALL" in state["last_command"]["message"]
     assert state["objective_id"] is None and state["objective_offset_steps"] is None
-    assert state["fault"] is None and not state["locked"]
-    assert not state["focus_zero_known"] and not rig.port.sim.focus.enabled
-    monkeypatch.setattr(rig.service, "_switcher_factory", factory)
+    assert not state["locked"] and not rig.port.sim.focus.enabled
+    monkeypatch.setattr(rig.service._motor, "objective_goto", original)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "ok" and state["objective_id"] == 2
 
 
-def test_turn_starts_from_the_steps_that_the_objective_pair_needed_last_time(demo_rig, monkeypatch):
-    from dataclasses import replace
-
+def test_repeated_selection_uses_the_same_saved_absolute_encoder_target(demo_rig):
     rig = demo_rig()
     establish_manual_reference(rig)
-    acquire_automation(rig)
-    factory = rig.service._switcher_factory
-    needed = [191.0]
-    initial_turns, settings = [], []
-
-    def measured_switcher(*args, **kwargs):
-        switcher = factory(*args, **kwargs)
-        run = switcher.run
-
-        def measured_run(*run_args, **run_kwargs):
-            before = len(rig.port.commands)
-            result = run(*run_args, **run_kwargs)
-            moves = [
-                command for command in rig.port.commands[before:] if command.startswith("OBJ MOVE ")
-            ]
-            initial_turns.append(moves[0])
-            settings.append((run_kwargs["source_id"], run_args[0], switcher.settings.switch_steps))
-            # The initial learned turn can need subsequent image-based corrections.
-            assert abs(result.dx_px) <= result.tolerance_px
-            return replace(result, commanded_full_steps=needed.pop()) if needed else result
-
-        switcher.run = measured_run
-        return switcher
-
-    monkeypatch.setattr(rig.service, "_switcher_factory", measured_switcher)
-    for ident in (1, 0, 1):
-        assert dispatch(rig, "select_objective", id=ident)["objective_id"] == ident
-    assert settings == [(0, 1, 185), (1, -1, 185), (0, 1, 191)]
-    assert initial_turns == ["OBJ MOVE 740", "OBJ MOVE -740", "OBJ MOVE 764"]
-    # A learned turn stays near the default.
-    rig.service._pair_steps.clear()
-    needed.append(400.0)
-    assert dispatch(rig, "select_objective", id=2)["objective_id"] == 2
-    assert rig.service._pair_steps[(1, 2)] == 210
+    for objective in (1, 0, 1):
+        assert dispatch(rig, "select_objective", id=objective)["objective_id"] == objective
+    turns = [item for item in rig.port.commands if item.startswith("OBJ GOTO ")]
+    assert turns[0] == turns[2]
+    assert turns[1] == "OBJ GOTO 0"
 
 
 class ShakingTurret:
@@ -794,22 +739,17 @@ def test_nudge_turns_full_steps_at_working_focus_inside_the_window(demo_rig):
         state = dispatch(rig, "objective_nudge", steps=steps)
         assert state["last_command"]["result"] == "ok", state
         assert state["objective_id"] == 1 and state["objective_offset_steps"] == offset
-        assert state["last_result"] == {"objective_id": 1, "objective_offset_steps": offset}
+        assert state["last_result"]["objective_offset_steps"] == offset
+        assert state["last_result"]["receipt"]["measured_counts"] is not None
     assert rig.port.sim.objective.position == turret - 44
     assert not rig.port.sim.objective.enabled
     assert rig.port.focus_origin + rig.port.sim.focus.position == working_height
     assert not state["focus_zero_known"] and not rig.port.sim.focus.enabled
     sent = rig.port.commands[start:]
     assert not [line for line in sent if line.startswith("FOCUS MOVE")]
-    assert [line for line in sent if line.startswith("OBJ MOVE")] == [
-        "OBJ MOVE 40",
-        "OBJ MOVE 40",
-        "OBJ MOVE -4",
-        "OBJ MOVE -40",
-        "OBJ MOVE -40",
-        "OBJ MOVE -40",
-    ]
-    assert sent.index("OBJ SPEED 40") < sent.index("OBJ ENABLE") < sent.index("OBJ MOVE 40")
+    gotos = [line for line in sent if line.startswith("OBJ GOTO")]
+    assert len(gotos) == 6
+    assert sent.index("OBJ SPEED 40") < sent.index("OBJ ENABLE") < sent.index(gotos[0])
     assert "outside ±20 full steps" in refused_nudge(rig, -10)
     assert dispatch(rig, "objective_nudge", steps=-1)["objective_offset_steps"] == -12
     assert "-22, outside" in refused_nudge(rig, -10)
@@ -822,20 +762,20 @@ def test_select_objective_resets_the_offset_only_after_a_turn(demo_rig):
     prepare_focused_source(rig)
     assert dispatch(rig, "select_objective", id=1)["objective_offset_steps"] == 0
     assert dispatch(rig, "objective_nudge", steps=10)["objective_offset_steps"] == 10
-    # The objective is already in place: nothing turns, so the count stays.
+    # Selecting the same lens restores its saved absolute encoder position.
     state = dispatch(rig, "select_objective", id=1)
-    assert state["last_result"]["switches"] == [] and state["objective_offset_steps"] == 10
+    assert len(state["last_result"]["switches"]) == 1 and state["objective_offset_steps"] == 0
     prepare_focused_source(rig)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "ok", state
     assert state["objective_id"] == 2 and state["objective_offset_steps"] == 0
     assert dispatch(rig, "objective_nudge", steps=-10)["objective_offset_steps"] == -10
-    # The side camera finds objective 3 in place, not the counted objective 2.
+    # The live encoder finds objective 3, not the cached objective 2.
     with rig.port.lock:
         rig.port.sim.objective.position = 3 * 740
     state = dispatch(rig, "select_objective", id=3)
     assert state["last_result"]["switches"] == [] and state["objective_id"] == 3
-    assert state["objective_offset_steps"] is None
+    assert state["objective_offset_steps"] == 0
 
 
 def test_failed_nudge_reports_the_turret_offset_as_unknown(demo_rig, monkeypatch):
@@ -846,15 +786,12 @@ def test_failed_nudge_reports_the_turret_offset_as_unknown(demo_rig, monkeypatch
     acquire_automation(rig)
     prepare_focused_source(rig)
     assert dispatch(rig, "select_objective", id=1)["objective_offset_steps"] == 0
-    send_and_wait = rig.service._motor.send_and_wait
 
-    def rejected(command, *args, **kwargs):
-        if command.startswith("OBJ MOVE"):
-            raise CommandRejected(f"{command}: ERR OBJ BUSY")
-        return send_and_wait(command, *args, **kwargs)
+    def rejected(*args, **kwargs):
+        raise CommandRejected("OBJ GOTO: ERR OBJ BUSY")
 
     with monkeypatch.context() as patch:
-        patch.setattr(rig.service._motor, "send_and_wait", rejected)
+        patch.setattr(rig.service._motor, "objective_goto", rejected)
         state = dispatch(rig, "objective_nudge", steps=1)
     assert state["last_command"]["result"] == "failed"
     assert state["objective_id"] is None and state["objective_offset_steps"] is None
@@ -1147,7 +1084,7 @@ def test_demo_marker_correction_preserves_positive_pulse_leftward_feedback(demo_
     assert state["last_command"]["result"] == "ok", state
     assert state["objective_id"] == 1
     assert abs(rig.port.sim.objective.position - 740) <= 40
-    assert any(line.startswith("OBJ MOVE -") for line in rig.port.commands)
+    assert any(line.startswith("OBJ GOTO ") for line in rig.port.commands)
 
 
 def side_frame(height, width):
@@ -1192,7 +1129,7 @@ def busy_reader():
     ],
     ids=["size-mismatch", "black-frame", "no-frame", "stopped-reader", "busy-reader"],
 )
-def test_unidentified_objective_refuses_before_motion_without_fault(
+def test_side_camera_failures_do_not_block_encoder_selection(
     demo_rig, monkeypatch, attribute, replacement, message
 ):
     rig = demo_rig()
@@ -1211,15 +1148,10 @@ def test_unidentified_objective_refuses_before_motion_without_fault(
         else:
             patch.setattr(rig.service._side, attribute, replacement)
         state = dispatch(rig, "select_objective", id=1)
-    assert state["last_command"]["result"] == "failed"
-    assert message in state["last_command"]["message"]
-    assert not state["locked"] and state["fault"] is None and not state["focus_zero_known"]
-    assert not [line for line in rig.port.commands[before:] if " MOVE " in line]
-    assert not rig.service._side.is_open
-    prepare_focused_source(rig)
-    state = dispatch(rig, "select_objective", id=1)
-    assert state["last_command"]["result"] == "ok" and state["objective_id"] == 1
+    assert state["last_command"]["result"] == "ok", state["last_command"]
+    assert state["objective_id"] == 1
     assert not rig.service._side.is_open and not state["cameras"]["side"]
+    assert any(line.startswith("OBJ GOTO") for line in rig.port.commands[before:])
 
 
 def test_select_objective_uses_side_frames_scaled_from_the_reference_size(demo_rig, monkeypatch):

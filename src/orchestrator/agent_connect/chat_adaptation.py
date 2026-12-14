@@ -10,8 +10,8 @@ from .actions import descriptors
 
 DOCS = "https://github.com/shc0507/dobot_mg400/blob/main/docs/agent-connect/"
 REVIEWED_DOCUMENTS = {
-    "project-knowledge.md": "a86f43a8826b16fb1a8f497b6d8d664ca5120f36931de4ea924a9e83febdf08c",
-    "communication-contract.md": "8e02632c8211222c341ad114e382e78af9c87acac7cecd6f2452bb4c04205339",
+    "project-knowledge.md": "709985dc220cb8eb0b436c2b7e578a1206f6b3a358abeeb2ba9b46a9360793c2",
+    "communication-contract.md": "7ac156768bf3ff5216a45ef2d8f9cfed6939aec0c8628bf52d6840bda7b4b310",
 }
 
 

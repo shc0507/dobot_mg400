@@ -3,6 +3,7 @@
 from orchestrator.transfer_motion import AXES, finite, motors, target_ready
 
 from .acquisition import stationary
+from .microscope_reference import encoder_reference
 from .stage_checks import reached
 
 
@@ -23,6 +24,10 @@ def microscope_identity(state):
     epoch = state.get("stop_epoch")
     if type(epoch) is not int or epoch < 0:
         raise ValueError("The microscope has no valid Stop revision.")
+    reference = encoder_reference(state)
+    if reference is not None:
+        values += (reference["boot_id"], reference["reference_revision"], reference["referenced"])
+    # Callers omit the final Stop revision when a native stop is expected.
     return (*values, epoch)
 
 

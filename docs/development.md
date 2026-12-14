@@ -58,7 +58,7 @@ uv run ruff format --check .
 ```
 
 固件代码修改还须运行原生测试，并为目标开发板编译。只修改固件指南仍属于文档修改。
-按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v2/README.md#编译与手动上传)。
+按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v3/README.md#构建和离线检查)。
 其他固件按各自的指南检查。编译检查不授权刷写固件或执行真机运动。
 PC 缺少所需平台或编译器时，在兼容的隔离环境中检查相同版本的源码。
 明确记录未完成的检查。跳过的硬件或平台检查不能算通过。
@@ -161,7 +161,7 @@ wait "$sim_pid"
 | `recipes/` | TOML 配方 |
 | `config/trays/`、`config/proxy/`、`config/udev/` | 托盘几何、代理模板和 USB 访问规则模板 |
 | `firmware/stage-controller-v3/` | 当前位移台固件和[接线指南](../firmware/stage-controller-v3/README.md) |
-| `firmware/microscope-motion-v2/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v2/README.md) |
+| `firmware/microscope-motion-v3/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v3/README.md) |
 | `firmware/legacy-firmware/` | [旧版位移台和显微镜控制器](../firmware/legacy-firmware/README.md) |
 | `scripts/` | 摄像头预览、控制模式切换、控制台截图（`console_shots.py`）、测试选择（`select_tests.py`）、文档对检查（`check_doc_pairs.py`）、代理信号（`agent_signal.py`）、检测模型评估（`vision_eval.py`）和控制台字体（`console_font.py`） |
 | `examples/` | 单文件教学和 notebook |

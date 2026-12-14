@@ -6,6 +6,7 @@ import math
 from orchestrator.transfer_motion import AXES, coordinates, motors
 
 from .calibration_profiles import calibration_compatibility, calibration_complete
+from .microscope_reference import encoder_reference
 from .offset_positions import current_bindings
 from .registration import LENSES
 from .stage_checks import reached
@@ -32,7 +33,15 @@ def evidence(observation):
     """Keep 1 compact geometry observation per lens; never present it as live position."""
     return {
         key: copy.deepcopy(observation[key])
-        for key in ("id", "objective", "bindings", "position_rotations", "captured_at")
+        for key in (
+            "id",
+            "objective",
+            "bindings",
+            "position_rotations",
+            "captured_at",
+            "turret_encoder_reference",
+        )
+        if key in observation
     }
 
 
@@ -79,6 +88,8 @@ def compatibility(profile, observation, stage, microscope, lens=None, latest=Non
         if key != "insert_rotations" and bindings.get(key) != value
     }
     try:
+        if observation.get("turret_encoder_reference") != encoder_reference(microscope):
+            changed_evidence.add("turret_encoder_reference")
         result = calibration_compatibility(profile, bindings)
         result["mismatches"] = sorted(set(result["mismatches"]) | changed_evidence)
         result["compatible"] = not result["mismatches"]
@@ -114,7 +125,8 @@ def focus_evidence(stage, microscope):
                 "autofocus_run",
                 "last_command",
             )
-        },
+        }
+        | {"turret_encoder_reference": encoder_reference(microscope)},
         "completion": copy.deepcopy((microscope.get("last_result") or {}).get("focus_evidence")),
     }
 
@@ -219,6 +231,10 @@ def finish_record(observation, context, before, after):
         )
         valid = valid and all(
             state.get(key) == prior.get(key) for state in (before, after) for key in keys
+        )
+        valid = valid and all(
+            encoder_reference(state) == prior.get("turret_encoder_reference")
+            for state in (before, after)
         )
         # A completed intermediate command (even a jog back to the same count) breaks continuity.
         valid = valid and before.get("last_command") == prior.get("last_command")

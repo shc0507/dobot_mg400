@@ -9,10 +9,8 @@ import time
 
 from labkit.errors import ServiceError
 
-from .aruco_switch import select_objective
 from .autofocus import focus_roi_frame, focus_score
 from .focus_travel import MAX_FOCUS_TRAVEL
-from .turret_calibration import ProfileLocator, capture_center, stable_capture
 
 VISUAL_ACTIONS = (
     "select_objective",
@@ -44,7 +42,7 @@ class VisualFocusMixin:
         return {
             "id": profile["profile_id"] if profile else None,
             "name": profile["name"] if profile else None,
-            "camera": profile["camera"] if profile else None,
+            "alignment": "encoder_rotations",
             "digest": profile_digest(profile) if profile else None,
             "ready": ready,
             "needs_initial_focus": False,
@@ -60,44 +58,6 @@ class VisualFocusMixin:
         with self._lock:
             self._autofocus_run.update(values)
             self._seq += 1
-
-    def _visual_measure(self, job, profile, objective_id=None, *, aligned=True):
-        images = [self._side_frame(job, fresh=True) for _ in range(3)]
-        locator = ProfileLocator(profile, height="focus", allow_partial=True)
-        detected = locator.locate(images[0], target_id=objective_id, only_target=False)
-        markers = detected.get("markers", [])
-        if not markers:
-            raise ValueError(
-                f"No usable objective marker: {detected.get('status', 'not_detected')}"
-            )
-        if objective_id is None and len(markers) > 1:
-            ranked = sorted(abs(marker["dx_px"]) for marker in markers)
-            if ranked[1] - ranked[0] < 10:
-                raise ValueError("Objective identity is ambiguous; seat one lens before operation")
-        marker = select_objective(markers, objective_id)
-        objective_id = marker["id"]
-        measured = stable_capture(images, objective_id)
-        point = capture_center(measured)
-        nudge_reference = getattr(self, "_visual_nudge_reference", None)
-        observed_nudge = (
-            nudge_reference is not None
-            and nudge_reference[:2] == (profile_digest(profile), objective_id)
-            and abs(marker["dx_px"] - nudge_reference[2]) <= 5
-        )
-        if aligned and abs(marker["dx_px"]) > 50 and not observed_nudge:
-            raise ValueError(
-                "Objective X does not match the profile; check seating and the side-camera angle"
-            )
-        job.visual_point = tuple(float(value) for value in point)
-        self._visual_update(
-            objective_id=objective_id,
-            x_px=float(point[0]),
-            x_error_px=marker["dx_px"],
-            y_px=float(point[1]),
-            profile_id=profile["profile_id"],
-            observed_at=self._wall_clock(),
-        )
-        return objective_id, float(point[1])
 
     def _pin_focus_camera(self, job, evidence=None):
         if hasattr(job, "camera_settings"):
@@ -171,13 +131,8 @@ class VisualFocusMixin:
 
     def _prepare_visual(self, job):
         self._check_job(job)
-        try:
-            self._side.open()
-        except RuntimeError as error:
-            self._check_job(job)
-            raise ValueError(f"Side camera is unavailable: {error}") from error
-        job.visual_open = True
-        objective, _ = self._visual_measure(job, job.turret_profile)
+        job.focus_prepared = True
+        objective = self._encoder_prepare(job) if job.action != "focus_move" else None
         if job.action == "autofocus_sequence" and objective != 0:
             raise ValueError("Seat the 5x lens before starting this operation")
         if job.action == "autofocus":
@@ -211,7 +166,6 @@ class VisualFocusMixin:
         self._motor.focus_enable(cancel_event=job.cancel)
         if not self.demo and job.cancel.wait(0.2):
             self._check_job(job)
-        self._visual_measure(job, job.turret_profile, objective)
         self._motor.focus_zero(cancel_event=job.cancel)
         extent = min(MAX_FOCUS_TRAVEL, job.focus_travel_limit)
         limits = (-extent, extent)
@@ -227,9 +181,10 @@ class VisualFocusMixin:
         with self._lock:
             self._reference = (status.session, status.reference_epoch)
             self._visual_origin, self._visual_limits = 0, limits
-            if self._objective_id != objective:
-                self._objective_offset = None
-            self._objective_id = objective
+            if job.action != "focus_move":
+                if self._objective_id != objective:
+                    self._objective_offset = None
+                self._objective_id = objective
             self._focus_verified = None
 
     def _remember_autofocus(self, job, result):
@@ -279,28 +234,18 @@ class VisualFocusMixin:
                     self._focus_verified = copy.deepcopy(evidence)
                 else:
                     self._focus_verified = None
-                self._fresh_status(job)
-                if job.action == "objective_nudge":
-                    self._visual_measure(job, job.turret_profile, self._objective_id, aligned=False)
-                    self._visual_nudge_reference = (
-                        profile_digest(job.turret_profile),
-                        self._objective_id,
-                        self._visual_focus["x_error_px"],
-                    )
+                status = self._fresh_status(job)
+                if hasattr(job, "encoder_reference"):
+                    self._encoder_guard(job, status)
                 self._visual_update(phase="idle_released")
                 self._autofocus_update(phase="complete", verified=evidence is not None)
                 completed = True
         finally:
+            job.focus_prepared = False
             with self._lock:
                 self._reference = None
                 self._visual_origin, self._visual_limits = 0, None
             errors = []
-            if getattr(job, "visual_open", False):
-                job.visual_open = False
-                try:
-                    self._side.close()
-                except Exception as error:
-                    errors.append(error)
             try:
                 self._restore_focus_camera(job)
             except Exception as error:
@@ -324,5 +269,5 @@ class VisualFocusMixin:
         except ValueError as error:
             raise ServiceError(409, str(error)) from error
         if not self._turret_compatible(profile):
-            raise ServiceError(409, "Select a complete turret X alignment profile")
+            raise ServiceError(409, "Select a complete encoder turret profile")
         return copy.deepcopy(profile)

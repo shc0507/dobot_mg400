@@ -153,6 +153,22 @@ def test_microscope_view_keeps_camera_command_identity():
     assert {key: result[key] for key in raw} == raw
 
 
+@pytest.mark.parametrize("referenced", [True, False])
+def test_status_reports_encoder_reference_independently_of_saved_profile(rig, referenced):
+    encoder = {
+        "boot_id": 4,
+        "reference_revision": 7,
+        "healthy": True,
+        "referenced": referenced,
+        "ready": referenced,
+    }
+    rig.devices["microscope"].state["turret_encoder"] = encoder
+    rig.service.devices.fresh("microscope")
+    scope = status(rig)["microscope"]
+    assert scope["turret_profile"]["ready"] is True
+    assert scope["turret_encoder"] == encoder
+
+
 def test_status_reports_page_fields_and_crucible(rig):
     rig.service.devices.fresh("furnace")
     rig.service.devices.fresh("microscope")

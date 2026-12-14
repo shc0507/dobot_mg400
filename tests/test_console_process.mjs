@@ -70,7 +70,7 @@ function statusBody(overrides = {}) {
     },
     microscope: {
       instance: "micro-1", camera_session: "camera-1",
-      connected: true, busy: false, locked: false, objective_id: 2, focus_position_pulses: 1200, focus_zero_known: false, turret_profile: { ready: true, id: "a".repeat(32) }, motor_power: { objective: { enabled: false, sleeping: true }, focus: { enabled: false, sleeping: false } },
+      connected: true, busy: false, locked: false, objective_id: 2, focus_position_pulses: 1200, focus_zero_known: false, turret_encoder: { ready: true, referenced: true, healthy: true }, turret_profile: { ready: true, id: "a".repeat(32) }, motor_power: { objective: { enabled: false, sleeping: true }, focus: { enabled: false, sleeping: false } },
       objective_offset_steps: 0, objective_offset_limit_steps: 20,
       autofocus_run: { phase: "complete", objective_id: 2, verified: true, completed: [2], score: 42.5, error: null },
       autofocus_settings: { five_x_half_range_pulses: 5000, ten_x_half_range_pulses: 300, twenty_x_half_range_pulses: 300, fifty_x_half_range_pulses: 300 },
@@ -772,7 +772,7 @@ test("profile absence blocks motion but preserves Stop and calibration access", 
   const { root, calls } = await load({ status });
   assert.equal(role(root, "objective-0").disabled, true);
   assert.equal(role(root, "af-local").disabled, true);
-  assert.match(role(root, "profile-note").textContent, /complete turret X calibration profile/);
+  assert.match(role(root, "profile-note").textContent, /complete encoder turret profile/);
   role(root, "scope-tab-calibration").click();
   assert.equal(role(root, "scope-operate").hidden, true);
   assert.equal(role(root, "scope-calibration").hidden, false);
@@ -1107,4 +1107,15 @@ test("the preview shows 1 view, and the switch inside it changes the view", asyn
   assert.deepEqual(panes.map(node => node.hidden), [true, false]);
   assert.equal(role(root, "view-camera3").getAttribute("aria-pressed"), "true");
   assert.equal(role(root, "view-microscope").getAttribute("aria-pressed"), "false");
+});
+
+test("encoder reference blocks lens selection and autofocus but not raw focus jog", async () => {
+  const status = statusBody();
+  status.microscope.turret_encoder = { ready: false, referenced: false, healthy: true };
+  const { root, calls } = await load({ status });
+  for (const name of ["objective-0", "objective-3", "af-local", "autofocus-sequence", "nudge-up-1"]) assert.equal(role(root, name).disabled, true);
+  assert.equal(role(root, "jog-up").disabled, false);
+  assert.match(role(root, "profile-note").textContent, /Align 5× by hand/);
+  role(root, "jog-up").click(); await flush();
+  assert.ok(calls.some(call => call[0] === "relay" && call[2] === "focus_move"));
 });

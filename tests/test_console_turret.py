@@ -101,6 +101,16 @@ def test_record_uses_operator_lease_once_and_returns_unwrapped_state(rig):
     ]
 
 
+def test_encoder_zero_uses_existing_operator_lease_with_no_motion_parameters(rig):
+    response = rig.client.post(ROOT + "/zero", json={}, headers=HEADERS)
+    assert response.status_code == 200
+    assert rig.calls == [("operator", "microscope", "page-one", "api/turret-calibration/zero", {})]
+    assert (
+        rig.client.post(ROOT + "/zero", json={"rotations": 1}, headers=HEADERS).status_code == 400
+    )
+    assert len(rig.calls) == 1
+
+
 def test_removed_initial_5x_capture_is_not_relayed(rig):
     response = rig.client.post(ROOT + "/record_initial", json={}, headers=HEADERS)
     assert response.status_code == 404
@@ -235,5 +245,5 @@ def test_download_accepts_only_profile_identifiers(rig):
 
 
 def test_proxy_does_not_expose_synthetic_camera_on_live_service(rig):
-    assert rig.client.get(ROOT + "/frame").status_code == 404
+    assert rig.client.get(ROOT + "/frame").status_code == 405
     assert rig.calls == []

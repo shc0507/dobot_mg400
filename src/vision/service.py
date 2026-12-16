@@ -19,6 +19,7 @@ import numpy as np
 from flask import Flask, Response, jsonify, request
 from PIL import Image
 
+from cameras.config import ACTIVE_CAMERA_NUMBERS, CameraConfig, yuyv
 from labkit.describe import command, describe
 from labkit.errors import ServiceError
 from labkit.events import EventLog
@@ -38,7 +39,7 @@ from vision.calibration import (
     robot_xy,
     scan_r,
 )
-from vision.frames import DemoSource, FrameError, Go2RTCSource, validate_camera
+from vision.frames import DemoSource, FrameError, Go2RTCSource
 from vision.localizer import Detection, Localizer, draw_detections
 from vision.qr import DetectionCancelled, detect_qr_codes
 from vision.tray import TrayCheckError, cross_check_slots, locate_tray, validate_tray
@@ -345,8 +346,20 @@ class VisionService:
         self._wrist_model = wrist_model
         self.calibrations = CalibrationStore(calibration_directory)
         self._calibration_options = calibration_settings(calibration_options)
-        devices = getattr(getattr(self.frames, "configuration", None), "devices", ())
-        self._devices = tuple(devices) if isinstance(devices, (tuple, list)) else ()
+        config = getattr(self.frames, "configuration", None)
+        if isinstance(config, CameraConfig):
+            # IDs stay tied to physical slots even when a slot is retired.
+            self.camera_numbers = config.numbers
+            self._devices = dict(zip(config.numbers, config.devices, strict=True))
+        else:
+            # Legacy and simulated sources report the highest slot number.
+            self.camera_numbers = tuple(n for n in ACTIVE_CAMERA_NUMBERS if n <= self.camera_count)
+            devices = getattr(config, "devices", ())
+            self._devices = (
+                {n: devices[n - 1] for n in self.camera_numbers if n <= len(devices)}
+                if isinstance(devices, (tuple, list))
+                else {}
+            )
         self._calibrated_cameras = set()
         self.instance = uuid.uuid4().hex
         self._clock = clock
@@ -373,7 +386,12 @@ class VisionService:
         )
 
     def describe(self):
-        camera = {"type": "integer", "minimum": 1, "maximum": self.camera_count}
+        camera = {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": max(self.camera_numbers, default=0),
+            "enum": list(self.camera_numbers),
+        }
         params = {
             "type": "object",
             "properties": {"camera": camera},
@@ -543,8 +561,10 @@ class VisionService:
                         torch.cuda.set_per_process_memory_fraction(self.gpu_fraction, device=index)
                     self.device = selected
                     model = (self._factory or Localizer)(self.weights, device=selected)
-                    cameras = range(1, len(self._devices) + 1)
-                    if any(map(self._is_wrist, cameras)) and Path(self.wrist_weights).is_file():
+                    if (
+                        any(map(self._is_wrist, self._devices))
+                        and Path(self.wrist_weights).is_file()
+                    ):
                         wrist = (self._factory or Localizer)(
                             self.wrist_weights, device=selected, input_size=WRIST_INPUT_SIZE
                         )
@@ -587,10 +607,9 @@ class VisionService:
                 self._expire_results()
 
     def _is_wrist(self, camera):
-        """Only the wrist camera has a by-id device name."""
-        return camera <= len(self._devices) and self._devices[camera - 1].startswith(
-            "/dev/v4l/by-id/"
-        )
+        """The wrist and the YUYV crucible camera both have stable USB serials."""
+        device = self._devices.get(camera, "")
+        return device.startswith("/dev/v4l/by-id/") and not yuyv(device)
 
     def _wrist_points(self, image, items, args):
         """Add robot_mm, the arm x and y of each center, for items on 1 level surface."""
@@ -646,12 +665,14 @@ class VisionService:
             or "camera" not in args
         ):
             raise ValueError("Expected a configured vision command with its declared parameters.")
-        camera = validate_camera(args["camera"], self.camera_count)
+        camera = args["camera"]
+        if type(camera) is not int or camera not in self.camera_numbers:
+            raise ValueError("camera must identify an active configured stream.")
         if action == "observe_slots":
             _slot_arguments(args)
-            if camera > len(self._devices):
+            if camera not in self._devices:
                 raise ValueError("Slot evidence requires a configured stable camera port identity.")
-            camera_device(self._devices[camera - 1])
+            camera_device(self._devices[camera])
         if action == "calibrate_camera":
             if set(args) != allowed:
                 raise ValueError(
@@ -683,17 +704,17 @@ class VisionService:
                     )
                 ):
                     raise ValueError("Calibration points must be bounded finite coordinate arrays.")
-            if camera > len(self._devices):
+            if camera not in self._devices:
                 raise ValueError("Camera calibration requires a configured stable port identity.")
         if action == "check_calibration":
             if "flange_mm" not in args:
                 raise ValueError("Drift checking requires a measured flange pose.")
             drift_inputs(args["flange_mm"], args.get("limit_px", DRIFT_LIMIT_PX))
-            if camera > len(self._devices):
+            if camera not in self._devices:
                 raise ValueError(
                     "Drift checking requires a configured stable camera port identity."
                 )
-            camera_device(self._devices[camera - 1])
+            camera_device(self._devices[camera])
         if {"flange_mm", "touch_z_mm"} & set(args) and action != "check_calibration":
             flange, touch = args.get("flange_mm"), args.get("touch_z_mm")
             if (
@@ -823,7 +844,7 @@ class VisionService:
             raise DetectionCancelled()
         if job["action"] == "observe_slots":
             args = job["args"]
-            device = self._devices[job["camera"] - 1]
+            device = self._devices[job["camera"]]
             model = self.calibrations.load(device)
             if model is None:
                 raise ValueError("Slot evidence requires an installed camera calibration.")
@@ -878,7 +899,7 @@ class VisionService:
                     "nominal_distance_mm": self._nominal_distance(args["tool_dz_mm"]),
                 },
             )
-            device = self._devices[job["camera"] - 1]
+            device = self._devices[job["camera"]]
             saved = self.calibrations.save(
                 device, model, commit_guard=lambda: self._commit(job, published=True)
             )
@@ -887,7 +908,7 @@ class VisionService:
             result = {"camera": job["camera"], "calibrated": True, "calibration": saved}
             return self._bounded_result(result), image
         if job["action"] == "check_calibration":
-            device = self._devices[job["camera"] - 1]
+            device = self._devices[job["camera"]]
             model = self.calibrations.load(device)
             if model is None:
                 raise ValueError("camera moved, recalibrate: no camera calibration is installed")
@@ -919,11 +940,7 @@ class VisionService:
                 "markers": self._markers(image),
                 "frame_sha256": hashlib.sha256(image.tobytes()).hexdigest(),
                 "read_at": self._wall_clock(),
-                "camera_device": (
-                    self._devices[job["camera"] - 1]
-                    if job["camera"] <= len(self._devices)
-                    else None
-                ),
+                "camera_device": self._devices.get(job["camera"]),
             }
             annotated = image
         elif job["action"] == "detect":
@@ -963,8 +980,8 @@ class VisionService:
         if job["cancel"].is_set():
             raise DetectionCancelled()
         result.update(camera=job["camera"], calibrated=False)
-        if job["action"] != "read_markers" and job["camera"] <= len(self._devices):
-            model = self.calibrations.load(self._devices[job["camera"] - 1])
+        if job["action"] != "read_markers" and job["camera"] in self._devices:
+            model = self.calibrations.load(self._devices[job["camera"]])
             if model is not None:
                 if image.size != image_size(model["image_size"]):
                     raise ValueError("Live image size differs from the stored camera calibration.")
@@ -1232,7 +1249,7 @@ def create_app(service, *, base_path="/"):
         if (
             set(request.args) != {"camera"}
             or len(values) != 1
-            or values[0] not in {str(number) for number in range(1, service.camera_count + 1)}
+            or values[0] not in {str(number) for number in service.camera_numbers}
         ):
             raise ValueError("Specify one configured camera number exactly once.")
         return int(values[0])

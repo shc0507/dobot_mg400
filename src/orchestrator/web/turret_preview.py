@@ -1,4 +1,4 @@
-"""Local turret calibration preview with synthetic frames and no device access."""
+"""Local encoder turret calibration preview with no device access."""
 
 import copy
 import json
@@ -11,7 +11,7 @@ from labkit.errors import ServiceError
 
 
 class TurretPreview:
-    """Exercise the production profile format and image measurement on this PC."""
+    """Exercise the production encoder profile format on this PC."""
 
     def __init__(self, root):
         from microscope.turret_calibration import TurretProfileStore
@@ -21,8 +21,33 @@ class TurretPreview:
         self.draft = None
         self.session = None
         self.objective = 0
+        self.reference_revision = 0
+        self.referenced = False
+        self.rotations = 0.0
         self.travel_limit_path = Path(root).parent / "focus-travel-limit.json"
         self.autofocus_settings_path = Path(root).parent / "autofocus-settings.json"
+
+    def camera_settings(self):
+        """Read synthetic settings without opening a camera or claiming live control."""
+        return {
+            "instance": "preview-microscope",
+            "camera_session": "preview-camera",
+            "demo": True,
+            "settings": {
+                "values": {"auto_exposure": True, "exposure_us": 20000, "gain": 100},
+                "ranges": {
+                    "exposure_us": {"min": 100, "max": 1000000, "default": 20000},
+                    "gain": {"min": 100, "max": 800, "default": 100},
+                },
+                "supported": {
+                    "auto_exposure": True,
+                    "exposure_us": True,
+                    "gain": True,
+                    "white_balance": True,
+                },
+                "errors": {},
+            },
+        }
 
     def autofocus_settings(self, patch=None):
         """Keep mock search settings separate from the manual movement budget."""
@@ -88,11 +113,18 @@ class TurretPreview:
             return {"focus_travel_limit_pulses": value}
 
     def state(self, client):
-        from microscope.turret_calibration import visual_ready
+        from microscope.encoder_profile import ready
 
         with self.lock:
             selected = self.store.selection_status()["profile_id"]
-            profiles = [{**item, "id": item["profile_id"]} for item in self.store.list()]
+            profiles = [
+                {
+                    **item,
+                    "id": item["profile_id"],
+                    "ready": item["ready"] and item.get("simulated") is True,
+                }
+                for item in self.store.list()
+            ]
             return {
                 "demo": True,
                 "has_control": True,
@@ -100,13 +132,24 @@ class TurretPreview:
                 "draft": copy.deepcopy(self.draft),
                 "profiles": profiles,
                 "selected_profile": selected,
-                "camera": {"stream": "camera3", "dimensions": [1280, 720]},
-                "alignment": "image_coordinates",
-                "dictionary": "DICT_4X4_50",
-                "switch_focus": 0,
-                "compatible_for_switch": bool(
-                    self.draft and visual_ready(self.draft) and self.draft["camera"] == "camera3"
-                ),
+                "encoder": {
+                    "available": True,
+                    "healthy": True,
+                    "health": "ok",
+                    "boot_id": 1,
+                    "reference_revision": self.reference_revision,
+                    "referenced": self.referenced,
+                    "position_rotations": self.rotations if self.referenced else None,
+                    "target_rotations": self.rotations if self.referenced else None,
+                    "raw_counts": round(self.rotations * 4096) % 4096,
+                    "moving": False,
+                    "sample_age_s": 0,
+                    "session": "preview",
+                    "error": None,
+                    "ready": self.referenced,
+                },
+                "alignment": "encoder_rotations",
+                "compatible_for_switch": ready(self.draft) and self.draft.get("simulated") is True,
             }
 
     def _owned(self, client):
@@ -118,45 +161,55 @@ class TurretPreview:
             raise ServiceError(409, "Finish calibration before changing saved profiles.")
 
     def action(self, client, action, data):
-        from microscope.turret_calibration import (
-            new_focus_profile,
-            stable_capture,
-            upgrade_focus_profile,
-            validate_profile,
-        )
+        from datetime import datetime, timezone
+
+        from microscope.encoder_profile import new_profile, ready, validate_profile
+
+        def position(rotations):
+            return {
+                "rotations": rotations,
+                "raw_counts": round(rotations * 4096) % 4096,
+                "reference_revision": self.reference_revision,
+                "boot_id": 1,
+                "recorded_at": datetime.now(timezone.utc).isoformat(),
+            }
 
         with self.lock:
             if action == "begin":
                 if self.session and self.session["client"] != client:
                     raise ServiceError(409, "Another page is calibrating the turret.")
                 if data.get("new") or self.draft is None:
-                    self.draft = new_focus_profile(
-                        data.get("name") or "Turret calibration", "camera3"
+                    self.draft = new_profile(
+                        data.get("name") or "Turret calibration", simulated=True
                     )
-                if self.draft["schema_version"] != 5:
-                    raise ValueError("Draft camera or height format changed; create a new profile.")
+                if self.draft.get("schema_version") != 7:
+                    raise ValueError("Create a new encoder profile.")
                 self.session = {
                     "active": True,
                     "client": client,
                     "focus_position": 0,
                     "focus_zeroed": False,
                 }
+            elif action == "zero":
+                if self.session:
+                    self._owned(client)
+                self.referenced = True
+                self.reference_revision += 1
+                self.rotations = 0.0
+                if self.session:
+                    self.draft["positions"]["0"] = position(0.0)
             elif action == "record":
                 self._owned(client)
                 objective = data.get("objective_id")
-                if type(objective) is not int or objective not in range(4):
-                    raise ValueError("Choose an objective ID from 0 to 3.")
+                if type(objective) is not int or objective not in (1, 2, 3):
+                    raise ValueError("Use zero for 5x; record objective IDs 1, 2 or 3.")
+                if not self.referenced or "0" not in self.draft["positions"]:
+                    raise ValueError("Set the 5x zero first.")
                 self.objective = objective
-                frame = self.image()
-                captured = stable_capture([frame.copy() for _ in range(3)], objective)
-                self.draft["captures"][str(objective)] = captured
-            elif action == "record_initial":
-                self._owned(client)
-                self.objective = 0
-                frame = self.image()
-                self.draft["initial_5x_capture"] = stable_capture(
-                    [frame.copy() for _ in range(3)], 0
-                )
+                self.rotations = objective * 0.925
+                candidate = copy.deepcopy(self.draft)
+                candidate["positions"][str(objective)] = position(self.rotations)
+                self.draft = validate_profile(candidate)
             elif action in {"finish", "cancel"}:
                 self._owned(client)
                 self.session = None
@@ -169,12 +222,13 @@ class TurretPreview:
                 self.draft = self.store.save(validate_profile(candidate))
             elif action == "select":
                 self._idle()
+                selected = self.store.load(data.get("id"))
+                if not ready(selected) or selected.get("simulated") is not True:
+                    raise ValueError("Select a complete encoder profile.")
                 self.draft = self.store.select(data.get("id"))
             elif action == "load":
                 self._idle()
                 self.draft = self.store.load(data.get("id"))
-                if self.draft["schema_version"] != 5:
-                    self.draft = upgrade_focus_profile(self.draft)
             elif action == "delete":
                 self._idle()
                 self.store.delete(data.get("id"))
@@ -189,31 +243,3 @@ class TurretPreview:
 
     def profile(self, identifier):
         return self.store.load(identifier)
-
-    def image(self):
-        import cv2
-        import numpy as np
-
-        frame = np.full((720, 1280, 3), (238, 241, 244), dtype=np.uint8)
-        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        cv2.ellipse(frame, (880, 260), (255, 80), 0, 0, 360, (94, 103, 116), -1)
-        cv2.rectangle(frame, (785, 290), (975, 590), (193, 201, 210), -1)
-        x, y, size = 850, 390 - self.objective * 10, 56
-        cv2.rectangle(frame, (x - 12, y - 12), (x + size + 12, y + size + 12), (255, 255, 255), -1)
-        marker = cv2.aruco.generateImageMarker(dictionary, self.objective, size)
-        frame[y : y + size, x : x + size] = cv2.cvtColor(marker, cv2.COLOR_GRAY2BGR)
-        labels = [
-            ("LOCAL PREVIEW - SYNTHETIC CAMERA", (40, 60)),
-            (f"Objective {self.objective}", (785, 645)),
-        ]
-        for text, position in labels:
-            cv2.putText(
-                frame, text, position, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (70, 78, 89), 2, cv2.LINE_AA
-            )
-        return frame
-
-    def frame(self):
-        import cv2
-
-        with self.lock:
-            return cv2.imencode(".jpg", self.image(), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()

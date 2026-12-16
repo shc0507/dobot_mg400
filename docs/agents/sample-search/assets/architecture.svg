@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="1116" viewBox="0 0 1260 1116" role="img" aria-labelledby="title desc">
+<title id="title">Proposed Sample Search ownership</title>
+<desc id="desc">The human dashboard and external agent request a reusable search executor in the Console. The executor uses a vision matching worker and saves run records and image artifacts. It issues operations only through existing stage, microscope, and camera services. Those services retain ownership of hardware, calibration, native limits, and feedback. The vision worker does not command hardware.</desc>
+<style>
+:root { color-scheme: light dark; }
+.ink { fill: #173044; }
+.muted { fill: #526675; }
+.paper { fill: #ffffff; stroke: #d6e0e6; }
+.blue { fill: #eef3fb; stroke: #b9cae4; }
+.teal { fill: #eaf6f3; stroke: #a6cfc6; }
+.amber { fill: #fff6e9; stroke: #e5caa2; }
+.blue-ink { fill: #315b9d; }
+.teal-ink { fill: #13786f; }
+.amber-ink { fill: #9b611c; }
+.line { fill: none; stroke: #526675; stroke-width: 2; }
+.blue-line { fill: none; stroke: #315b9d; stroke-width: 2.5; }
+.teal-line { fill: none; stroke: #13786f; stroke-width: 2.5; }
+.amber-line { fill: none; stroke: #9b611c; stroke-width: 2.5; }
+.arrow { fill: #526675; }
+.dashed { stroke-dasharray: 7 7; }
+@media (prefers-color-scheme: dark) {
+  .ink { fill: #e6edf3; }
+  .muted { fill: #a6b5c2; }
+  .paper { fill: #151e28; stroke: #3d4c5c; }
+  .blue { fill: #182941; stroke: #476287; }
+  .teal { fill: #142d28; stroke: #3d675e; }
+  .amber { fill: #30271a; stroke: #745b34; }
+  .blue-ink { fill: #99baff; }
+  .teal-ink { fill: #66d8c6; }
+  .amber-ink { fill: #f0c27a; }
+  .line { stroke: #a6b5c2; }
+  .blue-line { stroke: #99baff; }
+  .teal-line { stroke: #66d8c6; }
+  .amber-line { stroke: #f0c27a; }
+  .arrow { fill: #a6b5c2; }
+}
+</style>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" class="arrow"/></marker></defs>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="36" y="43" font-size="29" class="ink" font-weight="700" text-anchor="start">The Console executes the search through existing services.</text>
+<text x="36" y="80" font-size="21" class="muted" font-weight="400" text-anchor="start">Proposed ownership · The human or external agent requests a reusable operation.</text>
+<rect x="36" y="120" width="445" height="122" rx="16" class="blue" stroke-width="1.5"/>
+<text x="60" y="158" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">HUMAN DASHBOARD</text>
+<text x="60" y="197" font-size="21" class="muted" font-weight="400" text-anchor="start">Select the target and inspect evidence.</text>
+<rect x="779" y="120" width="445" height="122" rx="16" class="amber" stroke-width="1.5"/>
+<text x="803" y="158" font-size="18" class="amber-ink" font-weight="700" text-anchor="start">EXTERNAL AGENT</text>
+<text x="803" y="197" font-size="21" class="muted" font-weight="400" text-anchor="start">Plan work and interpret the result.</text>
+<text x="269" y="267" font-size="18" class="muted" font-weight="400" text-anchor="start">Dashboard request</text>
+<text x="819" y="267" font-size="18" class="muted" font-weight="400" text-anchor="start">Agent Connect</text>
+<rect x="36" y="313" width="1188" height="356" rx="16" class="paper" stroke-width="1.5"/>
+<path d="M259 242 V280 H526 V378" class="line" marker-end="url(#arrow)"/>
+<path d="M1002 242 V280 H734 V378" class="line" marker-end="url(#arrow)"/>
+<text x="60" y="350" font-size="18" class="blue-ink" font-weight="700" text-anchor="start">AI CHEMISTRY CONSOLE</text>
+<rect x="414" y="378" width="432" height="205" rx="16" class="blue" stroke-width="1.5"/>
+<text x="438" y="419" font-size="25" class="ink" font-weight="700" text-anchor="start">Reusable search executor</text>
+<text x="438" y="458" font-size="21" class="muted" font-weight="400" text-anchor="start">Run the 5x → 20x → 50x workflow.</text>
+<text x="438" y="488" font-size="21" class="muted" font-weight="400" text-anchor="start">Enforce footprint and travel bounds.</text>
+<text x="438" y="518" font-size="21" class="muted" font-weight="400" text-anchor="start">Handle cancellation and control loss.</text>
+<text x="438" y="548" font-size="21" class="muted" font-weight="400" text-anchor="start">Publish evidence and final status.</text>
+<rect x="60" y="393" width="294" height="177" rx="16" class="teal" stroke-width="1.5"/>
+<text x="84" y="434" font-size="22" class="ink" font-weight="700" text-anchor="start">Vision matching worker</text>
+<text x="84" y="473" font-size="20" class="muted" font-weight="400" text-anchor="start">Read image inputs.</text>
+<text x="84" y="502" font-size="20" class="muted" font-weight="400" text-anchor="start">Return matches and quality.</text>
+<text x="84" y="531" font-size="20" class="muted" font-weight="400" text-anchor="start">Send no device commands.</text>
+<rect x="906" y="393" width="294" height="177" rx="16" class="teal" stroke-width="1.5"/>
+<text x="930" y="434" font-size="22" class="ink" font-weight="700" text-anchor="start">Run store and artifacts</text>
+<text x="930" y="473" font-size="19" class="muted" font-weight="400" text-anchor="start">Images and footprints</text>
+<text x="930" y="502" font-size="19" class="muted" font-weight="400" text-anchor="start">Identity and calibration</text>
+<text x="930" y="531" font-size="19" class="muted" font-weight="400" text-anchor="start">Coverage and result evidence</text>
+<path d="M414 482 H354" class="line" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<path d="M846 482 H906" class="line" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="60" y="625" font-size="20" class="muted" font-weight="400" text-anchor="start">Preserve command admission, leases, and grants.</text>
+<text x="906" y="625" font-size="20" class="muted" font-weight="400" text-anchor="start">Stop stays independent.</text>
+<path d="M630 583 V713 H324 V754" class="line" marker-end="url(#arrow)"/>
+<path d="M630 713 H936 V754" class="line" marker-end="url(#arrow)"/>
+<text x="648" y="702" font-size="19" class="muted" font-weight="400" text-anchor="start">Existing commands and measured state</text>
+<rect x="36" y="755" width="576" height="177" rx="16" class="paper" stroke-width="1.5"/>
+<text x="60" y="796" font-size="25" class="ink" font-weight="700" text-anchor="start">Existing stage service</text>
+<text x="60" y="837" font-size="21" class="muted" font-weight="400" text-anchor="start">Owns stage motion and encoder feedback.</text>
+<text x="60" y="866" font-size="21" class="muted" font-weight="400" text-anchor="start">Enforces native references, faults, and limits.</text>
+<text x="60" y="895" font-size="21" class="muted" font-weight="400" text-anchor="start">Active stage coordinates remain encoder rotations.</text>
+<rect x="648" y="755" width="576" height="177" rx="16" class="paper" stroke-width="1.5"/>
+<text x="672" y="796" font-size="24" class="ink" font-weight="700" text-anchor="start">Existing microscope and camera services</text>
+<text x="672" y="837" font-size="21" class="muted" font-weight="400" text-anchor="start">Own objective motion, focus, and image acquisition.</text>
+<text x="672" y="866" font-size="21" class="muted" font-weight="400" text-anchor="start">Use saved calibration and bounded autofocus.</text>
+<text x="672" y="895" font-size="21" class="muted" font-weight="400" text-anchor="start">Preserve existing camera ownership.</text>
+<path d="M324 932 V992" class="line" marker-end="url(#arrow)"/>
+<path d="M936 932 V992" class="line" marker-end="url(#arrow)"/>
+<rect x="36" y="993" width="1188" height="87" rx="16" class="teal" stroke-width="1.5"/>
+<text x="630" y="1030" font-size="18" class="teal-ink" font-weight="700" text-anchor="middle">PHYSICAL HARDWARE</text>
+<text x="630" y="1062" font-size="22" class="ink" font-weight="400" text-anchor="middle">Only device services own hardware connections and issue hardware commands.</text>
+</g>
+</svg>

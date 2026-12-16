@@ -137,7 +137,7 @@ void serviceTelemetry() {
 }
 
 void printHelp() {
-  console.println(F("motor dir rev steps speed accel spr microstep hold keepalive start stop clear calibrate goto reset setlimit clearupper clearlower status enc help"));
+  console.println(F("motor dir rev steps speed accel spr microstep hold keepalive start stop clear [recover] calibrate goto reset setlimit clearupper clearlower status enc help"));
   console.println(F("Settings: idle only. Syntax/units: firmware README."));
 }
 
@@ -313,8 +313,9 @@ void handleCommand(char *line) {
     ok = MotorControl::startHold();
   } else if (strcmp_P(command, PSTR("keepalive")) == 0 && !argument) {
     ok = MotorControl::keepHoldAlive();
-  } else if (strcmp_P(command, PSTR("clear")) == 0 && !argument) {
-    ok = MotorControl::clearFault();
+  } else if (strcmp_P(command, PSTR("clear")) == 0 &&
+             (!argument || strcmp_P(argument, PSTR("recover")) == 0)) {
+    ok = MotorControl::clearFault(argument != nullptr);
   } else if (strcmp_P(command, PSTR("reset")) == 0 && !argument) {
     ok = MotorControl::resetPosition();
   } else if (strcmp_P(command, PSTR("setlimit")) == 0 && !argument) {

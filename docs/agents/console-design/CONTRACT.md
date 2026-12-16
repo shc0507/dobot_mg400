@@ -130,6 +130,7 @@ Routes mount under `<base>/api/console/ws/<id>`. Use `service.console` and exist
 | Motion | `motion` |
 | Cameras | `cameras` |
 | Furnace | `process` |
+| Sample Search | `sample-search` |
 | Sample Transfer | `sample-transfer` |
 | Twin | `twin` |
 | Agent Connect | `agent-connect` |
@@ -148,11 +149,12 @@ const node = window.LabCameras
 root.append(node);
 ```
 
-Views are `camera1` to `camera5`, `thermal`, and `microscope`. Pass the workspace `api`.
+Pass the workspace `api` and a supported view ID. The USB views are `camera1` (Stage), `camera2` (Insert rail), `camera4` (Crucible) and `camera5` (Wrist).
+Use `thermal` for the thermal camera and `microscope` for the Toupcam. Keep these IDs stable when a camera is absent.
 Use `onSelect` for selection and `onExpand` only when replacing default Expand behavior. Size the tile through its container.
 Shared `lcam-*` styles work outside Cameras. Tiles manage visibility, reconnection, status, and snapshots. Remove the node when no longer needed.
 Do not create a second capture owner or hard-code capture rates in another workspace.
-Use the camera relay for thermal data and vision results. Thermal writes retain existing leases and described commands.
+Use the camera relay for thermal data. Thermal writes retain existing leases and described commands.
 See [cameras.js](../../../src/orchestrator/web/static/console/cameras.js), [camera routes](../../../src/orchestrator/web/workspaces/cameras.py), and the [camera guide](../../dashboard.en.md#cameras-workspace) for current options and fields.
 
 ## Preview and validation

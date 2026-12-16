@@ -3,7 +3,7 @@
 import copy
 import re
 
-from flask import Response, jsonify, request
+from flask import jsonify, request
 
 from labkit.errors import ServiceError
 from labkit.lease import validate_client
@@ -12,7 +12,7 @@ MAX_PROFILE_BYTES = 2 * 1024 * 1024
 FIELDS = {
     "begin": {"name", "new"},
     "record": {"objective_id"},
-    "record_initial": set(),
+    "zero": set(),
     "finish": set(),
     "cancel": set(),
     "save": {"name"},
@@ -45,8 +45,6 @@ def register(blueprint, service):
         session = value.get("session")
         if preview() is not None:
             value["demo"] = True
-            value["frame_url"] = request.path.split("/turret", 1)[0] + "/turret/frame"
-            value.setdefault("camera", {})["frame_url"] = value["frame_url"]
             if isinstance(session, dict):
                 session["mine"] = session.get("client") == client
             return value
@@ -166,11 +164,3 @@ def register(blueprint, service):
             else service.console.read("microscope", "api/turret-calibration/profile/" + identifier)
         )
         return jsonify(value)
-
-    @blueprint.get("/turret/frame")
-    def turret_preview_frame():
-        if preview() is None:
-            raise ServiceError(404, "The synthetic turret camera is unavailable.")
-        return Response(
-            preview().frame(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"}
-        )

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 const require = createRequire(import.meta.url);
 const { StopClient, mergeRecord, senderLabel, auditMessage, sourceMessage } = require("../src/orchestrator/agent_connect/static/stop-panel.js");
@@ -94,4 +96,79 @@ test("merged relay history and details preserve each source's attribution", asyn
   assert.match(sourceMessage(client.sourceStatus), /Fallback: Stop history could not be saved/);
   assert.equal(sourceMessage({ console: { available: false } }), "Console Stop history is unavailable.");
   assert.equal(client.enabled, true);
+});
+
+function stopPanelFixture(handler, dismissMessages = true) {
+  function node(tag) {
+    return { tag, children: [], dataset: {}, hidden: false, disabled: false, textContent: "", events: {},
+      append(...children) { this.children.push(...children); }, replaceChildren(...children) { this.children = children; },
+      setAttribute(name, value) { this[name] = value; }, addEventListener(name, fn) { this.events[name] = fn; } };
+  }
+  const context = { document: { createElement: node }, setInterval: () => 1, clearInterval() {}, crypto: { randomUUID: () => "stop-test" } };
+  runInNewContext(readFileSync(new URL("../src/orchestrator/agent_connect/static/stop-panel.js", import.meta.url), "utf8"), context);
+  const container = node("section"), calls = [];
+  const client = context.AgentStopPanel.mount(container, { dismissMessages, clearMessageLabel: () => "清除消息",
+    request: async (path, body) => { calls.push({ path, body }); return handler(path, body); } });
+  const descendants = root => [root, ...root.children.flatMap(descendants)];
+  const find = predicate => descendants(container).find(predicate);
+  const error = find(item => item.className === "live-error aoc-error");
+  const clear = () => find(item => item.className === "lc-button lc-message-dismiss");
+  return { client, calls, find, error, clear };
+}
+
+test("Console Stop errors clear locally while unknown results and enabled Stops remain visible", async () => {
+  const f = stopPanelFixture(async path => { if (path === "stop") throw new Error("Offline"); return { items: [] }; });
+  await tick(); await f.client.send("stage"); await tick();
+  const saved = JSON.stringify(f.client.items), requests = f.calls.length;
+  assert.equal(f.error.hidden, false);
+  assert.equal(f.clear().textContent, "清除消息"); f.clear().onclick();
+  assert.equal(f.error.hidden, true);
+  assert.equal(f.calls.length, requests);
+  assert.equal(JSON.stringify(f.client.items), saved);
+  assert.equal(f.find(item => item.textContent === "Stage: unknown").hidden, false);
+  assert.equal(f.find(item => item.dataset.stopTarget === "stage").disabled, false);
+  await f.client.refresh();
+  assert.equal(f.error.hidden, true);
+  assert.equal(f.calls.filter(call => call.path === "stop").length, 1);
+  await f.client.send("stage"); await tick();
+  assert.equal(f.error.hidden, false);
+  assert.equal(f.calls.filter(call => call.path === "stop").length, 2);
+  f.client.stop();
+});
+
+test("a recovered Stop history failure or changed Console identity can show a new message", async () => {
+  let offline = true;
+  const f = stopPanelFixture(async () => { if (offline) throw new Error("Offline"); return { items: [] }; });
+  await tick(); f.clear().onclick(); await f.client.refresh();
+  assert.equal(f.error.hidden, true);
+  offline = false; await f.client.refresh();
+  offline = true; await f.client.refresh();
+  assert.equal(f.error.hidden, false);
+  f.clear().onclick();
+  f.client.setContext("live", { command_boot_id: "new-boot" });
+  assert.equal(f.error.hidden, false);
+  f.client.stop();
+});
+
+test("clearing Stop audit details preserves an incomplete-history status and saved audit data", async () => {
+  const f = stopPanelFixture(async () => ({ items: [], audit: { status: "failed", error: "Storage unavailable", dropped_records: 1 } }));
+  await tick();
+  const audit = JSON.stringify(f.client.audit), requests = f.calls.length;
+  const auditButton = f.find(item => item.children.some(child => child.textContent.startsWith("Stop history could not"))).children.find(item => item.tag === "button");
+  auditButton.onclick();
+  assert.equal(f.find(item => item.textContent === "Stop history: incomplete.").hidden, false);
+  assert.equal(JSON.stringify(f.client.audit), audit);
+  assert.equal(f.calls.length, requests);
+  await f.client.refresh(); assert.equal(auditButton.hidden, true);
+  f.client.audit.error = "Different storage failure"; f.client.changed();
+  assert.equal(auditButton.hidden, false);
+  f.client.stop();
+});
+
+test("the shared local portal Stop panel keeps dismissal disabled by default", async () => {
+  const f = stopPanelFixture(async () => { throw new Error("Offline"); }, false);
+  await tick();
+  assert.equal(f.clear().hidden, true);
+  assert.equal(f.error.hidden, false);
+  f.client.stop();
 });

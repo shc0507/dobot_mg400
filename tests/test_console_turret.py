@@ -26,7 +26,8 @@ def rig():
     }
     outcome = {"outcome": "accepted", "result": state}
 
-    def read(device, path):
+    def read(device, path, *, timeout=None):
+        assert timeout is None
         calls.append(("read", device, path))
         return state
 
@@ -70,7 +71,10 @@ def rig():
 
 def test_rig_stubs_match_the_real_console_methods():
     """The stubs below stand in for these Console methods; a removed method fails here."""
-    expected = {"read": ["device", "path"], "operator": ["device", "page", "path", "data"]}
+    expected = {
+        "read": ["device", "path", "timeout"],
+        "operator": ["device", "page", "path", "data"],
+    }
     expected["control"] = ["page"]
     for name, params in expected.items():
         assert list(inspect.signature(getattr(Console, name)).parameters)[1:] == params
@@ -97,12 +101,20 @@ def test_record_uses_operator_lease_once_and_returns_unwrapped_state(rig):
     ]
 
 
-def test_initial_5x_capture_relays_without_a_motor_command(rig):
-    response = rig.client.post(ROOT + "/record_initial", json={}, headers=HEADERS)
+def test_encoder_zero_uses_existing_operator_lease_with_no_motion_parameters(rig):
+    response = rig.client.post(ROOT + "/zero", json={}, headers=HEADERS)
     assert response.status_code == 200
-    assert rig.calls == [
-        ("operator", "microscope", "page-one", "api/turret-calibration/record_initial", {})
-    ]
+    assert rig.calls == [("operator", "microscope", "page-one", "api/turret-calibration/zero", {})]
+    assert (
+        rig.client.post(ROOT + "/zero", json={"rotations": 1}, headers=HEADERS).status_code == 400
+    )
+    assert len(rig.calls) == 1
+
+
+def test_removed_initial_5x_capture_is_not_relayed(rig):
+    response = rig.client.post(ROOT + "/record_initial", json={}, headers=HEADERS)
+    assert response.status_code == 404
+    assert rig.calls == []
 
 
 @pytest.mark.parametrize(
@@ -233,5 +245,5 @@ def test_download_accepts_only_profile_identifiers(rig):
 
 
 def test_proxy_does_not_expose_synthetic_camera_on_live_service(rig):
-    assert rig.client.get(ROOT + "/frame").status_code == 404
+    assert rig.client.get(ROOT + "/frame").status_code == 405
     assert rig.calls == []

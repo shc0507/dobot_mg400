@@ -170,6 +170,59 @@ test("legacy starts asleep and releases images and requests when disabled", asyn
   assert.equal(page.ws._state().enabled, true);
   await set(false);
 });
+test("legacy activation errors clear locally and an explicit retry reports a new failure", async t => {
+  const page = await mounted(t, { enabled: () => { throw new Error("Activation unavailable"); } }, false, true);
+  const toggle = () => page.rootNode.all().find(node => node.getAttribute("role") === "switch");
+  toggle().listeners.change({ target: { checked: true } }); await settle();
+  const calls = page.calls.length;
+  page.find("Clear message").click();
+  assert.equal(page.calls.length, calls); assert.equal(page.ws._state().enabled, false);
+  assert.equal(page.rootNode.all().find(node => node.getAttribute("data-role") === "finder-enable-error").hidden, true);
+  assert.equal(toggle().disabled, false);
+  toggle().listeners.change({ target: { checked: true } }); await settle();
+  assert.match(page.rootNode.textContent, /Activation unavailable/);
+});
+test("Position Finder dismisses a failed capture without clearing saved evidence or server warnings", async t => {
+  const initial = state(); initial.warning = "The saved profile is unavailable.";
+  initial.calibration.profile.endpoints.x_low = { captured_at: STAMP, detections: [{ id: 18 }] };
+  const page = await mounted(t, { state: () => clone(initial), capture: () => { throw new Error("Tags unreadable"); } });
+  page.find("Calibration").click(); page.find("Snap X low · Left").click(); await settle();
+  assert.match(page.rootNode.textContent, /Tags unreadable/);
+  const calls = page.calls.length, before = clone(page.ws._state().state), frames = page.frameRequests.length;
+  page.find("Clear message").click();
+  assert.equal(page.calls.length, calls); assert.equal(page.frameRequests.length, frames);
+  assert.doesNotMatch(page.rootNode.textContent, /Tags unreadable/);
+  assert.match(page.rootNode.textContent, /The saved profile is unavailable/);
+  assert.deepEqual(page.ws._state().state, before); assert.equal(page.find("Snap X low · Left").disabled, false);
+  page.find("Snap X low · Left").click(); await settle(); assert.match(page.rootNode.textContent, /Tags unreadable/);
+});
+test("Position Finder keeps repeated sampling errors dismissed until recovery or a new failure", async t => {
+  let failure = "Frame unavailable";
+  t.mock.method(Date, "now", () => 1000);
+  const page = await mounted(t, { measure: () => { if (failure) throw new Error(failure); return clone(SAMPLE); } });
+  await page.runSample();
+  const calls = page.calls.length, timers = page.timers.size;
+  page.find("Clear message").click();
+  assert.equal(page.calls.length, calls); assert.equal(page.timers.size, timers);
+  assert.equal(page.ws._state().running, true);
+  await page.runTimer(1000); assert.doesNotMatch(page.rootNode.textContent, /Frame unavailable/);
+  failure = "Camera disconnected"; await page.runTimer(1000); assert.match(page.rootNode.textContent, /Camera disconnected/);
+  page.find("Clear message").click(); failure = ""; await page.runTimer(1000);
+  failure = "Camera disconnected"; await page.runTimer(1000); assert.match(page.rootNode.textContent, /Camera disconnected/);
+  assert.equal(page.ws._state().display.x.held, true);
+});
+test("a rejected Position Finder capture detail clears without changing native calibration status", async t => {
+  const initial = state(); initial.calibration.endpoint_status = { x_low: { status: "missing", message: "Calibration pending" } };
+  const page = await mounted(t, { state: () => clone(initial), capture: () => ({ state: clone(initial), accepted: false, tuning: { reason: "No usable tags in this frame" } }) });
+  page.find("Calibration").click(); page.find("Snap X low · Left").click(); await settle();
+  const dismiss = () => page.rootNode.all().find(node => node.getAttribute("data-role") === "finder-dismiss-capture-x_low");
+  const calls = page.calls.length;
+  assert.equal(dismiss().hidden, false); dismiss().click();
+  assert.equal(page.calls.length, calls); assert.equal(dismiss().hidden, true);
+  assert.doesNotMatch(page.rootNode.textContent, /No usable tags/); assert.match(page.rootNode.textContent, /Calibration pending/);
+  assert.equal(page.ws._state().state.calibration.profile.endpoints.x_low, undefined);
+  page.find("Snap X low · Left").click(); await settle(); assert.equal(dismiss().hidden, false);
+});
 
 test("legacy compact monitor samples the saved calibration without calibration controls or preview requests", async t => {
   const page = await mounted(t, {}, true);

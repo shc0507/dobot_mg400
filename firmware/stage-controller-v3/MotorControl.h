@@ -82,7 +82,7 @@ void stopAll();      // Immediately cancel every motor's pulses/target.
 // LOW and releases them. No A4988 EN pin is controlled here.
 bool isRotating(Motor motor);
 bool getStatus(Motor motor, Status &status);
-bool clearFault(); // Selected idle motor; healthy encoder required; never starts motion.
+bool clearFault(bool recoverLost = false); // Explicit recovery may replace a lost reference and its limits.
 bool resetPosition(); // Fresh healthy/trusted idle axis: zero position, clear BOTH limits.
 bool setLimit(); // Public positive position sets upper/CCW, negative sets lower/CW; zero rejected.
 bool clearUpperLimit(); // Idle, any health; restore positive/CCW public default, no movement.

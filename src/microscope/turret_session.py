@@ -1,24 +1,15 @@
 """Manual turret teaching under the microscope service's existing lease."""
 
 import copy
-import math
 import threading
-import time
 import uuid
 from dataclasses import dataclass, field
 
 from labkit.errors import ServiceError
 
+from .encoder_profile import new_profile, ready, record
 from .side_capture import SideCaptureCancelled
-from .turret_calibration import (
-    ProfileLocator,
-    TurretProfileStore,
-    new_focus_profile,
-    stable_capture,
-    upgrade_focus_profile,
-    validate_profile,
-    visual_ready,
-)
+from .turret_calibration import TurretProfileStore, validate_profile
 
 
 @dataclass
@@ -63,16 +54,13 @@ class TurretCalibrationMixin:
             self._objective_id = self._objective_offset = None
 
     def _turret_compatible(self, profile):
-        return bool(visual_ready(profile) and profile["camera"] == self.config.side_stream)
+        return bool(ready(profile) and profile.get("simulated") is self.demo)
 
     def turret_calibration_state(self):
         self.lease.poll()
         with self._lock:
             draft = copy.deepcopy(self._turret_draft)
             session = self._turret_session
-            dimensions = list(self.config.side_mode[:2]) if self.config.side_mode else None
-            if draft and draft["captures"]:
-                dimensions = list(next(iter(draft["captures"].values()))["shape"])[::-1]
             selection_error = None
             try:
                 selection = self._turret_store.selection_status()
@@ -88,14 +76,17 @@ class TurretCalibrationMixin:
                 },
                 "draft": draft,
                 "profiles": [
-                    dict(item, id=item["profile_id"]) for item in self._turret_store.list()
+                    dict(
+                        item,
+                        id=item["profile_id"],
+                        ready=item["ready"] and item.get("simulated") is self.demo,
+                    )
+                    for item in self._turret_store.list()
                 ],
                 "selected_profile": selection["profile_id"],
                 "selection_error": selection_error,
-                "camera": {"stream": self.config.side_stream, "dimensions": dimensions},
-                "alignment": "image_x_and_rough_5x_start",
-                "dictionary": "DICT_4X4_50",
-                "switch_focus": self.config.switch_focus,
+                "encoder": self._encoder_summary(),
+                "alignment": "encoder_rotations",
                 "compatible_for_switch": self._turret_compatible(draft),
             }
 
@@ -111,7 +102,7 @@ class TurretCalibrationMixin:
         allowed = {
             "begin": {"name", "new"},
             "record": {"objective_id"},
-            "record_initial": set(),
+            "zero": set(),
             "finish": set(),
             "cancel": set(),
             "save": {"name"},
@@ -150,15 +141,17 @@ class TurretCalibrationMixin:
                     raise ServiceError(503, "Microscope is not connected")
                 if self._fault:
                     raise ServiceError(409, "Microscope is locked; only stop is allowed")
+                if self._monitor_issue:
+                    raise ServiceError(503, self._monitor_issue["message"])
                 session = self._turret_session
                 if session and session.client != client:
                     raise ServiceError(409, "Another client owns turret calibration")
                 if self._job is not None or self._stopping or self._recording is not None:
                     raise ServiceError(409, "Microscope is busy")
-                session_actions = {"record", "record_initial", "finish", "cancel"}
+                session_actions = {"record", "finish", "cancel"}
                 if action in session_actions and session is None:
                     raise ServiceError(409, "Begin turret calibration first")
-                if session and action not in session_actions:
+                if session and action not in session_actions | {"zero"}:
                     raise ServiceError(409, "Finish turret calibration first")
                 token = session.cancel if session else _AuthorityCancel(self._clock, deadline)
                 operation = _Operation("turret_" + action, client, token)
@@ -183,8 +176,8 @@ class TurretCalibrationMixin:
                 self._begin_turret(operation, args)
             elif action == "record":
                 self._record_turret(operation, args["objective_id"])
-            elif action == "record_initial":
-                self._record_turret(operation, 0, initial=True)
+            elif action == "zero":
+                self._zero_turret(operation)
             else:
                 with self._lease.control(client):
                     with self._lock:
@@ -198,12 +191,16 @@ class TurretCalibrationMixin:
                             profile["name"] = args.get("name", profile["name"])
                             self._turret_draft = self._turret_store.save(profile)
                         elif action == "select":
+                            selected = self._turret_store.load(args["id"])
+                            if not self._turret_compatible(selected):
+                                raise ValueError("Select a complete encoder turret profile")
                             self._turret_draft = self._turret_store.select(args["id"])
+                            self._objective_id = self._objective_offset = None
                             self._turret_draft_context = None
                             self._visual_nudge_reference = None
                             self._focus_verified = None
                         elif action == "load":
-                            self._turret_draft = upgrade_focus_profile(
+                            self._turret_draft = validate_profile(
                                 self._turret_store.load(args["id"])
                             )
                             self._turret_draft_context = None
@@ -252,17 +249,18 @@ class TurretCalibrationMixin:
         if status.objective.moving or status.focus.moving or status.homing:
             raise ServiceError(409, "Stop both axes before turret calibration")
         with self._lock:
-            context = (status.session, status.reference_epoch, status.focus.position)
+            context = self._encoder_context(status)
             resume = self._turret_draft is not None and not args.get("new") and "name" not in args
             if resume:
                 draft = copy.deepcopy(self._turret_draft)
-                if draft["camera"] != self.config.side_stream:
-                    raise ServiceError(409, "Draft camera changed; create a new profile")
-                draft = upgrade_focus_profile(draft)
+                if draft.get("schema_version") != 7:
+                    raise ServiceError(
+                        409,
+                        "Create a new encoder profile; image profiles cannot control the turret",
+                    )
+                draft = validate_profile(draft)
             else:
-                draft = new_focus_profile(
-                    args.get("name", "Turret and focus calibration"), self.config.side_stream
-                )
+                draft = new_profile(args.get("name", "Turret calibration"), simulated=self.demo)
             self._objective_id = self._objective_offset = None
         errors = []
         for disable in (self._motor.objective_disable, self._motor.focus_disable):
@@ -271,7 +269,7 @@ class TurretCalibrationMixin:
             except Exception as error:
                 errors.append(error)
         self._reference = None
-        self._visual_response_cache = self._visual_nudge_reference = None
+        self._visual_nudge_reference = None
         self._focus_verified = None
         self._check_job(operation)
         status = self._fresh_status(operation)
@@ -315,72 +313,67 @@ class TurretCalibrationMixin:
                 or status.homing
             ):
                 raise ServiceError(409, "Keep both motors released and stationary while recording")
+        return status
 
-    def _capture_turret(self, operation, objective_id):
-        self._check_turret_focus(operation)
-        try:
-            self._side.open()
-            self._check_job(operation)
-            latest = self._side.get_frame_packet(wait=False, copy=False)
-            cursor = latest[0] if latest is not None else None
-            if cursor is not None and (type(cursor) is not int or cursor < 0):
-                raise ServiceError(503, "Invalid side-camera frame ID")
-            not_before = time.monotonic()
-            deadline = not_before + 2.0
-            images = []
-            while len(images) < 3 and time.monotonic() < deadline:
-                self._check_job(operation)
-                packet = self._side.get_frame_packet(after_id=cursor, timeout=0.2, copy=True)
-                if packet is None:
-                    continue
-                frame_id, captured_at, pixels = packet
-                if (
-                    type(frame_id) is not int
-                    or frame_id < 0
-                    or isinstance(captured_at, bool)
-                    or not isinstance(captured_at, (int, float))
-                    or not math.isfinite(captured_at)
-                ):
-                    raise ServiceError(503, "Invalid side-camera frame metadata")
-                if (cursor is not None and frame_id <= cursor) or captured_at < not_before:
-                    continue
-                cursor = frame_id
-                images.append(pixels)
-            self._check_job(operation)
-            if len(images) != 3:
-                raise ServiceError(409, "No fresh side-camera burst; try Record again")
-            captured = stable_capture(images, objective_id)
-        finally:
-            self._side.close()
-        self._check_turret_focus(operation)
-        return captured
-
-    def _record_turret(self, operation, objective_id, *, initial=False):
-        with self._lock:
-            draft = copy.deepcopy(self._turret_draft)
-        captured = self._capture_turret(operation, objective_id)
+    def _zero_turret(self, operation):
+        status = self._fresh_status(operation)
+        if status.objective.moving or status.focus.moving or status.homing:
+            raise ServiceError(409, "Stop both axes before setting the 5x reference")
+        errors = []
+        for disable in (self._motor.objective_disable, self._motor.focus_disable):
+            try:
+                disable(cancel_event=operation.cancel)
+            except Exception as error:
+                errors.append(error)
+        before = self._fresh_status(operation)
+        if before.objective.enabled or before.focus.enabled:
+            raise ServiceError(409, "Release both motors before setting the 5x reference")
+        if errors:
+            raise ServiceError(
+                503, "Motor release acknowledgement failed; set 5x zero again"
+            ) from errors[0]
+        self._motor.objective_zero(cancel_event=operation.cancel)
+        status = self._fresh_status(operation)
+        encoder = self._require_encoder(status)
+        old = before.objective_reference
+        if (
+            old is None
+            or encoder.boot != old.boot
+            or encoder.revision != (old.revision + 1) % 2**32
+            or encoder.counts != 0
+            or status.objective.moving
+            or status.focus.moving
+        ):
+            raise RuntimeError("Firmware did not confirm the new 5x encoder reference")
         with self._lease.control(operation.client):
             with self._lock:
                 self._check_job_locked(operation)
-                if initial:
-                    draft["initial_5x_capture"] = captured
-                else:
-                    draft["captures"][str(objective_id)] = captured
+                self._objective_id = self._objective_offset = None
+                self._encoder_nudge = None
+                self._focus_verified = None
+                if self._turret_session is not None:
+                    draft = copy.deepcopy(self._turret_draft)
+                    draft["positions"]["0"] = record(encoder)
+                    self._turret_draft = validate_profile(draft)
+                    self._turret_draft_context = (status.session, encoder.boot, encoder.revision)
+
+    def _record_turret(self, operation, objective_id):
+        if objective_id == 0:
+            raise ValueError("Use Set 5x zero to record the 5x reference")
+        status = self._check_turret_focus(operation)
+        encoder = self._require_encoder(status)
+        with self._lease.control(operation.client):
+            with self._lock:
+                self._check_job_locked(operation)
+                draft = copy.deepcopy(self._turret_draft)
+                if "0" not in draft["positions"]:
+                    raise ValueError("Set the manual 5x zero before recording other lenses")
+                context = (status.session, encoder.boot, encoder.revision)
+                if self._turret_draft_context != context:
+                    raise ValueError("Encoder reference changed; set the manual 5x zero")
+                draft["positions"][str(objective_id)] = record(encoder)
                 self._turret_draft = validate_profile(draft)
+                self._objective_id = self._objective_offset = None
 
     def _turret_profile_for_switch(self):
-        try:
-            selected = self._turret_store.selected()
-            selection = self._turret_store.selection_status()
-            if selected is None:
-                if selection["ever_selected"]:
-                    raise ValueError("Select a complete turret profile before switching")
-                return None
-            if not self._turret_compatible(selected):
-                raise ValueError("Select a complete turret profile for the configured side camera")
-            return selected
-        except ValueError as error:
-            raise ServiceError(409, str(error)) from error
-
-    def _profile_locator(self, profile):
-        return ProfileLocator(profile, height="focus")
+        return self._require_visual_profile()

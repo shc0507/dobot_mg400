@@ -209,6 +209,9 @@ def _holder(service, device, value, page):
 
 def _robot(state):
     result = _pick(state, ROBOT_FIELDS)
+    link = state.get("controller_link")
+    if isinstance(link, dict):
+        result["controller_link"] = _pick(link, ("hung",))
     result["last_command"] = _last_command(state.get("last_command"))
     return result
 

@@ -31,11 +31,12 @@ General multi-step planning and generic physical outcome verification remain fut
 | Workspace | Current purpose |
 | --- | --- |
 | Overview | Device state, current run, events, and separate heat and gas Stop controls. |
-| Motion | Dobot MG400 arm, vacuum suction, bench cameras, keyboard jog, and encoder stage controls. |
+| Motion | Dobot MG400 arm, vacuum suction, wrist view, keyboard jog, encoder stage controls and the manual microscope map. |
 | Cameras | Bench camera, thermal camera, and Toupcam previews. |
 | Furnace | Furnace and gas operation, microscope operation, recordings, and human calibration. |
 | Sample Transfer | Encoder stage moves and saved positions. It implements neither chip recognition nor robot transfer. |
-| Twin | A read-only 3D bench view. Encoder rotations have no calibrated mapping to its stage geometry. |
+| Sample Search | Find a marked chip feature at 5x and refine its position at 20x and 50x. Start each objective separately. |
+| Twin | A read-only 3D bench view with calibrated stage geometry. Unknown axis positions stay unverified. |
 | Agent Connect | Invitations, connected agents, operator control, and test views. |
 | Optional | Position Finder (legacy), disabled by default. Its image measurements do not drive Motion or Sample Transfer. |
 
@@ -66,14 +67,13 @@ Use short labels and omit descriptions that the layout makes unnecessary. Keep S
 | Furnace | Preserve temperature and ramp caps, fixed gas channels, and explicit heat and gas Stop. Command completion can precede thermal sequence completion. |
 | Agent control loss | Revoke the grant, cancel further agent work, release its device leases, and show a warning. Preserve native device recovery. Do not add automatic furnace shutdown or change cooling or gas policy. |
 
-Microscope objective selection permits any lens in any order at the current focus height, without prior autofocus. Selection aligns recorded X and starts no autofocus.
+Microscope objective selection permits any lens in any order at the current focus height, without prior autofocus. Selection moves to the saved encoder position without starting autofocus.
 The operator must establish physical clearance. Image sharpness does not measure clearance. The current Console requires no user-set focus zero.
 Separate autofocus remains available. The optional 5x, 10x, 20x, 50x sequence advances only after verified autofocus.
 
-A human records each lens's X alignment and 1 separate focused 5x initial image. Both motors remain released during calibration.
-Only the initial 5x Y reference guides coarse positioning. Fine focus uses microscope-image sharpness.
+A human aligns 5x, sets encoder zero, and records the shaft rotations at 10x, 20x, and 50x with both motors released. The turret uses AS5600 encoder feedback to select an objective. After an Arduino restart, the human restores the 5x zero. Autofocus measures image sharpness from the current operator-prepared height. It requires no initial-height calibration.
 
-Agents can select saved profiles and change supported per-lens search ranges and manual/rough travel limits. Agents cannot create, capture, edit, upload, or delete turret calibration.
+Agents can select saved profiles and change supported per-lens search ranges and manual travel limits. Agents cannot create, capture, edit, upload, or delete turret calibration.
 Search range and cumulative movement budget are separate values. These relative pulse bounds are not physical end stops.
 
 The physical emergency stop must stay within reach during hardware operation. A web button is not a safety interlock.

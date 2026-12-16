@@ -13,9 +13,9 @@
     { id: "z+", axis: "z", sign: 1, label: "Z ↑" }, { id: "r+", axis: "r", sign: 1, label: "R +" },
     { id: "z-", axis: "z", sign: -1, label: "Z ↓" }, { id: "r-", axis: "r", sign: -1, label: "R −" },
   ];
-  const CAMERAS = ["camera2", "camera4", "camera3"];
+  const CAMERAS = ["camera2", "camera4"];
   // Each station shows the view of its own device first. Any of its views can take the frame.
-  const STATION_VIEWS = { arm: ["camera2", "camera4", "camera3", "camera1", "microscope", "thermal"], stage: ["microscope", "camera1", "camera3", "camera2", "camera4", "thermal"] };
+  const STATION_VIEWS = { arm: [...CAMERAS, "camera1", "microscope", "thermal"], stage: ["microscope", "camera1", ...CAMERAS, "thermal"] };
   // Keyboard jog: the robot service moves while it sees a key held (lease 0.4 s).
   const KEYS = "WASDQERFZX";
   // The keyboard jog keys in pairs, each with the label of its pair. The first key of a pair moves out, +, up or opens.
@@ -58,11 +58,27 @@
     return result;
   }
 
-  function encoderFresh(stage, motor) {
+  // A live report can carry an untrusted turn count. Keep it out of motion and position displays.
+  function telemetryFresh(stage, motor) {
     const elapsed = stage?._receivedAt ? Math.max(0, Date.now() - stage._receivedAt) : 0;
     const fresh = age => typeof age === "number" && Number.isFinite(age) && age >= 0 && age + elapsed <= 1000;
-    return Boolean(stage?.connected && stage.closed_loop && motor?.encoder === "ok"
+    return Boolean(stage?.connected && stage.closed_loop && motor
       && (!stage.telemetry_streaming || fresh(motor.telemetry_age_ms)));
+  }
+
+  function encoderFresh(stage, motor) {
+    return motor?.encoder === "ok" && telemetryFresh(stage, motor);
+  }
+
+  // Only calibration can move an axis that has lost its turn count. The controller
+  // checks the encoder again before starting the switch search.
+  function canRecoverByCalibration(stage, motor, mask) {
+    const lost = motor.encoder === "untrusted" && motor.fault === "none";
+    const encoderFault = motor.fault === "encoder" && ["ok", "untrusted"].includes(motor.encoder);
+    return (lost || encoderFault) && !stage.busy && !stage.fault
+      && stage.microstep === (stage.required_microstep ?? 8) && [0, 1, 2].includes(mask)
+      && stage.motors.every(axis => axis.mode === "idle" && !(axis.cooldown > 0)
+        && axis.warning !== "direction_pause" && !["lower", "upper", "center"].includes(axis.calibration));
   }
 
   /** Measured positions and configured travel ranges, in shaft rotations. */
@@ -279,6 +295,7 @@
 
   const i18n = {
     en: {
+      "message.clear": "Clear message", "message.fault": "Fault",
       "axis.encoderDetails": "Raw angle {raw} · I²C channel {channel} · magnet status {magnet} · remaining {remaining} rot · tolerance {tolerance} rot",
       "arm.title": "Robot arm", "stage.title": "Stage",
       "position.title": "Search map", "map.clear": "Clear map", "map.hint": "Double-click to move the stage here.",
@@ -356,7 +373,7 @@
       "res.ok": "ok", "res.failed": "failed", "res.refused": "refused",
       "cam.offline": "OFFLINE",
       "view.arm": "Arm view", "view.stage": "Stage view", "view.camera2": "Insert rail", "view.camera4": "Crucible",
-      "view.camera3": "Microscope side", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
+      "view.camera5": "Wrist", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
 
       "position.waiting": "Waiting for fresh encoder feedback",
       "fold.stage": "Moves, limits and calibration",
@@ -381,6 +398,8 @@
       "axis.limits": "Limits {lower} → {upper} rot · {calibration}",
       "axis.stale": "Feedback stale",
       "axis.encoderState": "Encoder {encoder}",
+      "axis.trackingLost": "Position tracking lost",
+      "axis.recovery": "After tracking loss, Clear fault sets this axis to zero and removes both limits. For absolute moves, choose {section} → {calibrate}.",
       "axis.switches": "Switches: {switches}",
       "axis.switchUpper": "upper",
       "axis.switchLower": "lower",
@@ -407,6 +426,7 @@
       "axis.maxSpeed": "Maximum {speed} rot/s",
     },
     zh: {
+      "message.clear": "清除消息", "message.fault": "故障",
       "axis.encoderDetails": "原始角度 {raw} · I²C 通道 {channel} · 磁铁状态 {magnet} · 剩余 {remaining} 圈 · 容差 {tolerance} 圈",
       "position.title": "搜索图", "map.clear": "清除搜索图", "map.hint": "双击把位移台移到此处。",
       "scope.hint": "双击把此点移到中心。", "scope.stale": "位置过期", "scope.noGrid": "{lens} · 无网格",
@@ -484,7 +504,7 @@
       "res.ok": "完成", "res.failed": "失败", "res.refused": "被拒绝",
       "cam.offline": "离线",
       "view.arm": "机械臂视图", "view.stage": "位移台视图", "view.camera2": "插入导轨", "view.camera4": "坩埚",
-      "view.camera3": "显微镜侧视", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
+      "view.camera5": "腕部", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
 
       "position.waiting": "等待编码器反馈",
       "fold.stage": "移动、限位和标定",
@@ -509,6 +529,8 @@
       "axis.limits": "限位 {lower} → {upper} 圈 · {calibration}",
       "axis.stale": "反馈过期",
       "axis.encoderState": "编码器 {encoder}",
+      "axis.trackingLost": "位置跟踪丢失",
+      "axis.recovery": "位置跟踪丢失后，清除故障会将该轴当前位置设为零，并清除上下限。要恢复绝对定位，请选择“{section}” → “{calibrate}”。",
       "axis.switches": "开关：{switches}",
       "axis.switchUpper": "上限",
       "axis.switchLower": "下限",
@@ -549,7 +571,7 @@
     const model = {
       step: 2, speed: null, pose: { x: "", y: "", z: "", r: "" }, views: { arm: STATION_VIEWS.arm[0], stage: STATION_VIEWS.stage[0] },
       axis: {}, local: [], confirm: null, inflight: new Set(), describing: false,
-      port: "", refView: {}, stageTarget: null, stopPresses: { robot: 0, stage: 0 },
+      port: "", refView: {}, stageTarget: null, stopPresses: { robot: 0, stage: 0 }, messages: {},
     };
     let refs = {};
 
@@ -560,6 +582,38 @@
       return action;
     };
     const el = (tag, props, ...children) => api.el(tag, props, ...children);
+
+    // Dismiss display text only. Device state and command admission stay unchanged.
+    function messageView(key, className) {
+      refs[key] = el("span", { class: "lc-message-text" });
+      refs[key + "Clear"] = el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"),
+        onclick: () => { if (model.messages[key]) model.messages[key].dismissed = true; update(); } });
+      return refs[key + "Box"] = el("div", { class: className + " lc-message-row", role: "status", hidden: true }, refs[key], refs[key + "Clear"]);
+    }
+
+    function messageHidden(key, message, identity = message) {
+      const signature = message ? JSON.stringify(identity) : "";
+      if (model.messages[key]?.signature !== signature) model.messages[key] = { signature, dismissed: false };
+      return !message || model.messages[key]?.dismissed === true;
+    }
+
+    function updateMessage(key, text, identity = text, dismissible = true, collapsed = "") {
+      const hidden = messageHidden(key, text, identity);
+      const display = hidden && collapsed ? collapsed : text;
+      if (refs[key].textContent !== display) refs[key].textContent = display;
+      refs[key + "Box"].hidden = hidden && !collapsed;
+      refs[key + "Clear"].hidden = !dismissible || hidden;
+    }
+
+    function commandMessage(key, device, command) {
+      const result = command?.result;
+      const text = result === "ok" ? "" : lastText(device, command);
+      const uncertain = ["unknown", "unconfirmed"].includes(result);
+      const failed = ["failed", "error", "refused", "rejected"].includes(result);
+      refs[key].className = "lc-message-text" + (failed ? " mo-tone-bad" : "");
+      updateMessage(key, text, command, failed || uncertain,
+        uncertain ? lastText(device, { ...command, message: "" }) : "");
+    }
 
     function note(src, level, message) {
       model.local.push({ ts: Date.now() / 1000, src, level, message, page: true });
@@ -739,8 +793,10 @@
       refs.alarmTitle = el("p", { class: "mo-alarm-title" });
       refs.alarms = el("div", { class: "mo-alarm-items" });
       refs.alarmHelp = el("p", { hidden: true });
-      refs.alarmNote = el("div", { class: "mo-alarm", role: "alert", hidden: true }, refs.alarmTitle, refs.alarms, refs.alarmHelp, el("div", { class: "mo-row" }, refs.clear));
-      refs.armMessage = el("p", { class: "mo-message", role: "status", hidden: true });
+      refs.alarmDismiss = el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"),
+        onclick: () => { model.messages.alarm.dismissed = true; update(); } });
+      refs.alarmNote = el("div", { class: "mo-alarm", role: "alert", hidden: true }, refs.alarmTitle, refs.alarms, refs.alarmHelp, el("div", { class: "mo-row" }, refs.clear, refs.alarmDismiss));
+      messageView("armMessage", "mo-message");
 
       // Keyboard jog: the main arm control.
       refs.kbSwitch = el("button", { type: "button", role: "switch", class: "mo-switch", "aria-checked": "false", onclick: () => (kb.on ? disarm("user") : arm()) },
@@ -845,7 +901,7 @@
         el("label", { class: "mo-speed" }, el("span", { text: t("move.speed") }), refs.speed, refs.speedText),
         el("div", { class: "mo-grid2" }, refs.useActual, refs.execute));
 
-      refs.armLast = el("p", { class: "mo-muted mo-last", role: "status" });
+      messageView("armLast", "mo-muted mo-last");
 
       return el("section", { class: "mo-station mo-station-arm", "aria-labelledby": "mo-arm-title" },
         el("div", { class: "mo-body" },
@@ -856,7 +912,7 @@
           el("div", { class: "mo-armbody" },
             el("div", { class: "mo-arm-visual" }, buildView("arm"), kbBox), readout),
           el("div", { class: "mo-folds" }, jogFold, moveFold),
-          refs.armMessage, refs.armLast));
+          refs.armMessageBox, refs.armLastBox));
     }
 
     function jog(item) {
@@ -1291,8 +1347,10 @@
         onclick: () => { if (sh.on) stageOff(); else if (api.owns("stage")) { sh.on = true; renderHold(); } },
       }, el("span", { class: "mo-knob", "aria-hidden": "true" }), el("span", { text: t("stage.keys") }));
       refs.zeroNote = el("p", { class: "mo-reason", hidden: true, text: t("stage.encoderRequired") });
+      refs.recoveryNote = el("p", { class: "mo-encoder-warning", role: "status", hidden: true,
+        text: t("axis.recovery", { section: t("fold.stage"), calibrate: t("axis.calibrate") }) });
       refs.setupNeed = el("p", { class: "mo-reason", hidden: true, text: t("stage.needControl") });
-      refs.stageBody.replaceChildren(refs.zeroNote, ...rows);
+      refs.stageBody.replaceChildren(refs.zeroNote, ...rows, refs.recoveryNote);
       refs.namedBlock.hidden = true;
       refs.namedBlock.replaceChildren();
       refs.poseBlock.hidden = true;
@@ -1313,7 +1371,8 @@
       refs.portSelect = el("select", { class: "mo-input", "aria-label": t("stage.port"), onchange: event => { model.port = event.target.value; } });
       refs.connect = el("button", { type: "button", class: "mo-btn mo-primary", text: t("stage.connect"), onclick: () => send("stage", "connect", { port: model.port }) });
       refs.connectRow = el("div", { class: "mo-row mo-connect", hidden: true }, el("label", { class: "mo-inline" }, t("stage.port"), refs.portSelect), refs.connect);
-      refs.stageLast = el("p", { class: "mo-last", role: "status" });
+      messageView("stageLast", "mo-last");
+      messageView("stageFault", "mo-tone-bad");
       refs.poseBlock = el("div", { class: "mo-named", hidden: true });
       const card = el("section", { class: "mo-station mo-station-stage", "aria-labelledby": "mo-stage-title" },
         buildView("stage"),
@@ -1322,7 +1381,7 @@
             el("h2", { id: "mo-stage-title", text: t("stage.title") }), refs.stageStatus, refs.stageBadge,
             el("span", { class: "mo-actions" }, controlButton("stage"), refs.stageStop)),
           refs.connectRow, refs.stageBody, refs.stageFoot, confirmSlot("stage"), refs.namedBlock, refs.poseBlock,
-          refs.stageLast));
+          refs.stageFaultBox, refs.stageLastBox));
       buildStage();
       return card;
     }
@@ -1473,6 +1532,10 @@
       position.targetReadout.textContent = item ? t("target.readout", { coordinates: Object.entries(item.target).map(([name, value]) => `${name === "insert" ? t("axis.insert") : name.toUpperCase()} ${fixed(value, 3)} rot`).join(" · ") }) : "";
       position.targetStatus.textContent = !item ? "" : item.status === "failed" && item.message ? t("target.error", { message: item.message }) : t("target." + item.status);
       position.targetStatus.className = "mo-target-status" + (item?.status === "failed" ? " mo-tone-bad" : "");
+      const failedTarget = item?.status === "failed";
+      const hiddenTarget = messageHidden("stageTarget", failedTarget ? item.message || "failed" : "", item);
+      position.targetDismiss.hidden = !failedTarget || hiddenTarget;
+      if (failedTarget && hiddenTarget) position.targetStatus.textContent = t("target.failed");
       position.targetConfirm.hidden = position.targetCancel.hidden = item?.status !== "pending";
       position.targetConfirm.disabled = item?.status !== "pending";
       drawStageView();
@@ -1489,10 +1552,12 @@
       position.insertRange = el("span", { class: "mo-position-range" });
       position.targetReadout = el("p", { class: "mo-target-readout" });
       position.targetStatus = el("p", { class: "mo-target-status", role: "status" });
+      position.targetDismiss = el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"), hidden: true,
+        onclick: () => { model.messages.stageTarget.dismissed = true; updateStagePosition(); } });
       position.targetConfirm = el("button", { type: "button", class: "mo-btn mo-primary mo-target-confirm", text: t("target.confirm"), onclick: confirmStageTarget });
       position.targetCancel = el("button", { type: "button", class: "mo-btn mo-target-cancel", text: t("cancel"), onclick: clearStageTarget });
       position.targetPanel = el("div", { class: "mo-target-panel", hidden: true, onkeydown: event => { if (event.key === "Escape" && model.stageTarget?.status === "pending") clearStageTarget(); } },
-        position.targetReadout, position.targetStatus, el("div", { class: "mo-row" }, position.targetConfirm, position.targetCancel));
+        position.targetReadout, el("div", { class: "lc-message-row" }, position.targetStatus, position.targetDismiss), el("div", { class: "mo-row" }, position.targetConfirm, position.targetCancel));
       const maps = root.LabStageMap;
       position.map = maps?.searchMap && root.document?.createElement ? maps.searchMap(position.mapHost, { t, onPick: target => chooseTarget(target, ["x", "y"]) }) : null;
       return el("section", { class: "mo-station mo-position", "aria-labelledby": "mo-position-title" },
@@ -1516,9 +1581,14 @@
 
     // Stage view: grid on the microscope, search map -------------------------------------
 
-    /** The aspect (height / width) of the stage tile's frames; 3:4 until a frame decodes. */
+    // The calibration and search map apply only to the microscope, never to another station tab.
+    function scopeCamera() {
+      return model.views.stage === "microscope" ? refs.tiles?.stage?.labCameras : null;
+    }
+
+    /** The aspect (height / width) of the microscope frames; 3:4 until a frame decodes. */
     function scopeAspect() {
-      const size = /^(\d+)×(\d+)$/.exec(refs.tiles?.stage?.labCameras?.decodedMode?.() || "");
+      const size = /^(\d+)×(\d+)$/.exec(scopeCamera()?.decodedMode?.() || "");
       return size ? Number(size[2]) / Number(size[1]) : 0.75;
     }
 
@@ -1545,9 +1615,9 @@
     function captureTile(view) {
       const stage = data.stage, map = refs.stagePosition?.map;
       const key = stage?.instance && Number.isInteger(stage.reference_revision) ? stage.instance + ":" + stage.reference_revision : null;
-      if (map && key && refs.mapKey && key !== refs.mapKey) map.clear();
+      if (map && key && refs.mapKey && key !== refs.mapKey) { map.clear(); refs.rest = null; }
       if (key) refs.mapKey = key;
-      const frame = refs.tiles?.stage?.labCameras?.frame?.();
+      const frame = scopeCamera()?.frame?.();
       const idle = stage?.available && !stage.busy && !sh.active && data.stageOperation?.status !== "moving"
         && (stage.motors || []).every(motor => motor.mode === "idle");
       if (!map || !frame || !view.scale || !view.pos || !idle) { refs.rest = null; return; }
@@ -1659,11 +1729,13 @@
         refs.alarms.replaceChildren(...alarms.map(text => el("p", { text })));
         refs.alarmHelp.textContent = help ? t(help) : "";
       }
+      const alarmDismissed = messageHidden("alarm", locked || alarms.length ? alarmText || "locked" : "", [locked, unconfirmed, alarms, robot?.robot_error, help]);
+      refs.alarms.hidden = alarmDismissed;
       refs.alarmHelp.hidden = !locked;
+      refs.alarmDismiss.hidden = alarmDismissed;
       refs.alarmNote.hidden = !locked && !alarms.length;
       const message = robot?.message ? String(robot.message) : "";
-      if (refs.armMessage.textContent !== message) refs.armMessage.textContent = message;
-      refs.armMessage.hidden = !message;
+      updateMessage("armMessage", message, [message, robot?.last_command]);
       const joints = Array.isArray(robot?.joints) ? robot.joints : [];
       refs.joints.forEach((node, i) => {
         node.textContent = typeof joints[i] === "number" ? fixed(joints[i], 1) : "—";
@@ -1709,13 +1781,14 @@
         node.className = "mo-btn" + (operation === "suck" && vac.state === "suck" ? " mo-held" : "");
       }
       // The message line above already says what an ok command did.
-      refs.armLast.textContent = robot && robot.last_command?.result !== "ok" ? lastText("robot", robot.last_command) : "";
+      commandMessage("armLast", "robot", robot?.last_command);
       updateKeyboard(robot, ready);
 
       // Stage.
       const stageMissing = deviceStatus(data.stage);
       refs.stageStatus.textContent = stageMissing || (stage.connected ? t("stage.connected") : t("stage.disconnected"))
-        + (stage.fault?.message ? ": " + stage.fault.message : "");
+        + (stage.fault?.message ? " · " + t("message.fault") : "");
+      updateMessage("stageFault", stage?.fault?.message || "", stage?.fault);
       refs.stageStatus.className = "mo-state" + (stageMissing ? "" : stage.fault?.message ? " mo-bad" : stage.connected ? " mo-ok" : " mo-warn");
       refs.stageBadge.hidden = !(stage && stage.demo);
       updateControl("stage", data.stage);
@@ -1724,7 +1797,8 @@
       for (const motor of stage?.motors || []) {
         const row = refs.axes?.[motor.id];
         if (!row) continue;
-        const fresh = encoderFresh(stage, motor);
+        const live = telemetryFresh(stage, motor);
+        const fresh = live && motor.encoder === "ok";
         const calibrating = ["lower", "upper", "center"].includes(motor.calibration);
         const state = axisState(motor);
         row.state.textContent = calibrating ? t("axis.cal." + motor.calibration) : state.key === "axis.idle" ? "" : t(state.key);
@@ -1739,8 +1813,8 @@
         const faulted = Boolean(motor.fault && motor.fault !== "none");
         // Show only problems: normal feedback, encoder and switch states stay hidden.
         const problems = [
-          !fresh ? t("axis.stale") : "",
-          fresh && motor.encoder && motor.encoder !== "ok" ? t("axis.encoderState", { encoder: motor.encoder }) : "",
+          !live ? t("axis.stale") : "",
+          live && !fresh ? t("axis.encoderState", { encoder: motor.encoder || "unknown" }) : "",
           stage.home_switches && mask !== 0 ? t("axis.switches", { switches: t("axis.switch" + ({ 1: "Upper", 2: "Lower", 3: "Both" }[mask] || "Unknown")) }) : "",
           faulted ? t("axis.fault", { fault: motor.fault }) : "",
         ].filter(Boolean);
@@ -1755,7 +1829,7 @@
         row.limits.textContent = t("axis.limits", {
           lower: motor.lower_limit_set ? fixed(motor.lower_limit_rotations, 3) : "—",
           upper: motor.upper_limit_set ? fixed(motor.upper_limit_rotations, 3) : "—",
-          calibration: t("axis.cal." + (motor.calibration || "none")),
+          calibration: motor.encoder === "untrusted" ? t("axis.trackingLost") : t("axis.cal." + (motor.calibration || "none")),
         });
         row.limits.title = t("axis.encoderDetails", { raw: motor.encoder_raw ?? "—", channel: motor.encoder_channel ?? "—",
           magnet: motor.magnet_status ?? "—", remaining: fixed(motor.remaining_rotations, 3), tolerance: fixed(motor.tolerance, 4) });
@@ -1769,18 +1843,18 @@
         row.setLimit.disabled = !canSetup || !fresh || !stage.travel_limits || !known || motor.position_rotations === 0;
         row.clearUpper.disabled = !canSetup || !stage.travel_limits || motor.upper_limit_set !== true;
         row.clearLower.disabled = !canSetup || !stage.travel_limits || motor.lower_limit_set !== true;
-        row.clearFault.disabled = !canSetup;
-        row.calibrate.disabled = !canStep || !stage.auto_calibration;
+        row.clearFault.disabled = !canSetup || !live || !["ok", "untrusted"].includes(motor.encoder);
+        const canRecover = canSetup && live && canRecoverByCalibration(stage, motor, mask);
+        row.calibrate.disabled = !stage.auto_calibration || !(canStep || canRecover);
         row.goto.disabled = !canStep || motor.positioning_ready !== true;
         row.speedInput.setAttribute("title", t("axis.maxSpeed", { speed: stageSpeedLimit(stage, motor) }));
       }
       if (refs.stageKb) refs.stageKb.disabled = !sh.on && !stageReady;
       if (refs.zeroNote) refs.zeroNote.hidden = !stage?.connected || stage.closed_loop === true;
+      if (refs.recoveryNote) refs.recoveryNote.hidden = !stage?.motors?.some(motor => motor.encoder === "untrusted" && telemetryFresh(stage, motor));
       if (refs.setupNeed) refs.setupNeed.hidden = !stage?.connected || ownsStage;
       renderHold();
-      const stageCommand = stage?.last_command;
-      refs.stageLast.textContent = stageCommand && stageCommand.result !== "ok" ? lastText("stage", stageCommand) : "";
-      refs.stageLast.className = "mo-last" + (["failed", "refused"].includes(stageCommand?.result) ? " mo-tone-bad" : "");
+      commandMessage("stageLast", "stage", stage?.last_command);
       const disconnected = Boolean(stage && stage.connected !== true);
       refs.connectRow.hidden = !disconnected;
       if (disconnected) renderPorts(stage.ports || []);

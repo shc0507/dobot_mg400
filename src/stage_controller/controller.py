@@ -129,10 +129,10 @@ class MotorController(StageContract, EncoderController):
                 self._lock_unconfirmed_stop()
             return self.snapshot()
 
-    def _require_motion_ready(self, motor, speed):
+    def _require_motion_ready(self, motor, speed, *, calibrating=False):
         if self._contract_fault or self._contract_stopping:
             raise ControllerError("The service is locked. Only stop is allowed.")
-        super()._require_motion_ready(motor, speed)
+        super()._require_motion_ready(motor, speed, calibrating=calibrating)
         # Encoder methods refresh telemetry before this hook. Check the pair
         # again under the same serial lock, immediately before their writes.
         self._check_command_reference()

@@ -134,3 +134,61 @@ test("live replay keeps event history bounded and uses its saved cursor",async()
     assert.match(f.channels[1].url,/boot_id=process-1&event_seq=108/);
   }finally{f.reader.stop();}
 });
+
+function workspaceFixture({ failOwner = false } = {}) {
+  const { runInNewContext } = require("node:vm"), { readFileSync } = require("node:fs");
+  let workspace, language = "en", failure = "Diagnostics unavailable", onLanguage;
+  const intervals = [], requests = [], ownerOptions = [], scripts = [];
+  function node(tag, props = {}, ...children) {
+    const value = { tag, children: [], events: {}, hidden: false, className: "", textContent: "",
+      append(...items) { for (const item of items) { item.remove(); item.parent = this; this.children.push(item); } },
+      replaceChildren(...items) { for (const item of [...this.children]) item.remove(); this.append(...items); },
+      remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; },
+      addEventListener(name, callback) { this.events[name] = callback; }, setAttribute(name, item) { this[name] = item; }, focus() {},
+    };
+    for (const [key, item] of Object.entries(props)) if (item != null) value[key === "class" ? "className" : key === "text" ? "textContent" : key] = item;
+    value.append(...children.filter(Boolean)); return value;
+  }
+  const owner = { mount(_container, options) { ownerOptions.push(options); return { start() {}, stop() {}, render() {} }; } };
+  const context = { window: { LabConsole: { register(value) { workspace = value; } }, ...(failOwner ? {} : { AgentOwnerPanel: owner }) },
+    document: { createElement: node, head: { append(item) { scripts.push(item); } } },
+    setInterval(callback) { intervals.push(callback); return intervals.length; }, clearInterval() {},
+  };
+  runInNewContext(readFileSync(new URL("../src/orchestrator/web/static/console/agent-connect.js", import.meta.url), "utf8"), context);
+  const root = node("div"), api = { base: "/lab", el: node, t: key => workspace.i18n[language][key], deviceName: value => value,
+    async request(path) { requests.push(path); if (failure) throw new Error(failure); return { services: [] }; },
+    consoleRequest() { assert.fail("Clearing messages must not send a control request"); },
+    onLanguage(fn) { onLanguage = fn; },
+  };
+  workspace.mount(root, api);
+  const descendants = item => [item, ...item.children.flatMap(descendants)];
+  const find = predicate => descendants(root).find(predicate);
+  return { root, find, requests, ownerOptions, scripts, poll: () => intervals.at(-1)(), setFailure(value) { failure = value; },
+    language(value) { language = value; onLanguage(); }, stop: () => workspace.hide() };
+}
+
+test("Console diagnostics errors stay cleared across polling and return after recovery", async () => {
+  const f = workspaceFixture(); await nextTurn();
+  assert.equal(f.ownerOptions[0].dismissMessages, true);
+  f.find(node => node.id === "ac-tab-testing").events.click(); await nextTurn();
+  const clear = () => f.find(node => node.className === "lc-button lc-message-dismiss");
+  assert.equal(clear().textContent, "Clear message");
+  const reads = f.requests.length; clear().events.click();
+  assert.equal(f.requests.length, reads); assert.equal(clear(), undefined);
+  await f.poll(); assert.equal(clear(), undefined);
+  f.setFailure("New diagnostics error"); await f.poll();
+  assert.ok(clear()); f.language("zh"); assert.equal(clear().textContent, "清除消息");
+  clear().events.click(); f.setFailure(""); await f.poll();
+  f.setFailure("New diagnostics error"); await f.poll(); assert.ok(clear());
+  f.stop();
+});
+
+test("connection-controls loading errors can be cleared without retrying the load", async () => {
+  const f = workspaceFixture({ failOwner: true });
+  f.scripts.find(node => node.tag === "script").onerror(); await nextTurn();
+  const clear = f.find(node => node.className === "lc-button lc-message-dismiss");
+  assert.ok(clear); clear.events.click();
+  assert.equal(f.find(node => node.className === "lc-button lc-message-dismiss"), undefined);
+  assert.equal(f.scripts.filter(node => node.tag === "script").length, 1);
+  assert.equal(f.requests.length, 0); f.stop();
+});

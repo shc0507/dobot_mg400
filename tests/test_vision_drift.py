@@ -530,7 +530,7 @@ def test_invalid_drift_command_never_reads_a_frame(drift_service, bad):
 @pytest.mark.parametrize("device", [None, "", "/dev/video0"])
 def test_invalid_configured_identity_refuses_before_frame_acquisition(drift_service, device):
     rig = drift_service
-    rig.service._devices = (device,)
+    rig.service._devices = {1: device}
     rig.client.post("/api/heartbeat", headers=rig.headers, json={})
     response = rig.client.post("/api/command", headers=rig.headers, json=drift_command())
     assert response.status_code == 400

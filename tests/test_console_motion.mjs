@@ -100,6 +100,78 @@ function calibratedStage() {
     positioning_ready: true, lower_limit_set: true, upper_limit_set: true, lower_limit_rotations: min, upper_limit_rotations: max, tolerance: 0.001 })) };
 }
 
+test("clearing repeated command messages preserves controls and new failures reappear", async () => {
+  const page = await mounted({ robot: { ...ROBOT, last_command: { action: "move", result: "error", message: "Outside limits", id: "c1" } } });
+  const refs = page.ws._test.refs();
+  const before = refs.execute.disabled, calls = page.calls.length;
+  assert.equal(refs.armLastBox.hidden, false);
+  refs.armLastClear.click();
+  page.ws._test.update();
+  assert.equal(refs.armLastBox.hidden, true);
+  assert.equal(refs.execute.disabled, before);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot.last_command = { action: "move", result: "error", message: "Outside limits", id: "c2" };
+  page.ws._test.update();
+  assert.equal(refs.armLastBox.hidden, false);
+});
+
+test("clearing alarm details preserves fault and recovery controls", async () => {
+  const page = await mounted({ robot: { ...ROBOT, robot_mode: 9, robot_error: true, locked: true, recoverable: true } });
+  const refs = page.ws._test.refs(), calls = page.calls.length;
+  refs.alarmDismiss.click();
+  assert.equal(refs.alarms.hidden, true);
+  assert.equal(refs.alarmHelp.hidden, false);
+  assert.equal(refs.alarmNote.hidden, false);
+  assert.equal(refs.clear.hidden, false);
+  assert.equal(refs.home.disabled, true);
+  assert.equal(page.ws._test.data.robot.locked, true);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot = { ...ROBOT };
+  page.ws._test.update();
+  page.ws._test.data.robot = { ...ROBOT, robot_mode: 9, robot_error: true, locked: true };
+  page.ws._test.update();
+  assert.equal(refs.alarmDismiss.hidden, false);
+});
+
+test("unknown command results retain their summary and pending results cannot be cleared", async () => {
+  const page = await mounted({ robot: { ...ROBOT, last_command: { action: "move", result: "unknown", message: "Response lost", id: "c1" } } });
+  const refs = page.ws._test.refs(), calls = page.calls.length;
+  refs.armLastClear.click();
+  assert.equal(refs.armLastBox.hidden, false);
+  assert.match(refs.armLast.textContent, /unknown/);
+  assert.doesNotMatch(refs.armLast.textContent, /Response lost/);
+  assert.equal(page.calls.length, calls);
+  page.ws._test.data.robot.last_command = { action: "move", result: "pending", id: "c2" };
+  page.ws._test.update();
+  assert.equal(refs.armLastClear.hidden, true);
+  assert.match(refs.armLast.textContent, /pending/);
+});
+
+test("the Stage panel hides successes and keeps the fault indicator after dismissal", async () => {
+  const stage = { ...STAGE, last_command: { action: "move", result: "ok" } };
+  const page = await mounted({ stage });
+  const refs = page.ws._test.refs();
+  assert.equal(refs.stageLastBox.hidden, true);
+  stage.last_command = { action: "move", result: "rejected", message: "Outside limits", finished_at: 1 };
+  stage.fault = { message: "Encoder fault" };
+  await page.ws._test.refresh();
+  assert.equal(refs.stageLastClear.hidden, false);
+  assert.match(refs.stageLast.className, /mo-tone-bad/);
+  assert.equal(refs.stageFaultBox.hidden, false);
+  const before = page.calls.length;
+  refs.stageLastClear.click();
+  refs.stageFaultClear.click();
+  assert.equal(page.calls.length, before);
+  assert.equal(refs.stageLastBox.hidden, true);
+  assert.equal(refs.stageFaultBox.hidden, true);
+  assert.match(refs.stageStatus.textContent, /Fault/);
+  assert.equal(page.find("Stop stage").disabled, false);
+  stage.last_command.finished_at = 2;
+  await page.ws._test.refresh();
+  assert.equal(refs.stageLastBox.hidden, false);
+  assert.equal(refs.stageFaultBox.hidden, true);
+});
+
 // X/Y targets come from the microscope view or the search map (browser only); the insert bar takes a double-click.
 function pickTarget(page, kind = "xy", clientX = 160, clientY = 80) {
   const position = page.ws._test.refs().stagePosition, box = { left: 60, top: 30, width: 200, height: 100 };
@@ -202,6 +274,11 @@ test("Insert confirmation sends only Insert and shows a rejected move", async ()
     assert.equal(position.targetStatus.textContent, "Move failed: Encoder feedback is stale.");
     assert.equal(position.insertTarget.hidden, false);
     assert.equal(position.targetConfirm.hidden, true);
+    assert.equal(position.targetDismiss.hidden, false);
+    position.targetDismiss.click();
+    assert.equal(position.targetStatus.textContent, "Move failed");
+    assert.equal(position.targetDismiss.hidden, true);
+    assert.equal(pointRequests(page).length, 1);
   } finally { page.ws.hide(); }
 });
 
@@ -327,6 +404,8 @@ test("reference badges and the activity list", () => {
 
 test("both languages define the same strings", () => {
   assert.deepEqual(Object.keys(i18n.zh).sort(), Object.keys(i18n.en).sort());
+  assert.equal(i18n.en["view.camera5"], "Wrist");
+  assert.equal(i18n.zh["view.camera5"], "腕部");
 });
 
 test("stage charts read live encoder rotations without loading Position Finder", async () => {
@@ -434,6 +513,86 @@ test("limit clearing and fault reset remain available with an encoder fault", as
   assert.ok(page.root.textContent.includes("Fault: tracking_lost"));
 });
 
+test("live lost tracking can start calibration directly, without clearing limits or enabling normal moves", async () => {
+  for (const [encoder, fault] of [["untrusted", "none"], ["untrusted", "encoder"], ["ok", "encoder"]]) {
+    const stage = calibratedStage();
+    const motor = stage.motors[0];
+    Object.assign(motor, { encoder, fault, available: false, motion_ready: false, positioning_ready: false, calibration: "done" });
+    const page = await mounted({ stage });
+    const { axes, recoveryNote } = page.ws._test.refs();
+    const row = axes.top;
+    assert.equal(row.telemetry.hidden, false);
+    assert.match(row.telemetry.textContent, encoder === "untrusted" ? /Encoder untrusted/ : /Fault: encoder/);
+    assert.doesNotMatch(row.telemetry.textContent, /Feedback stale/);
+    assert.equal(recoveryNote.hidden, encoder !== "untrusted");
+    if (encoder === "untrusted") {
+      assert.equal(row.num.textContent, "—");
+      assert.match(row.limits.textContent, /Position tracking lost/);
+      assert.match(recoveryNote.textContent, /removes both limits.*Auto calibrate/);
+    }
+    for (const key of ["minus", "plus", "holdMinus", "holdPlus", "goto"]) assert.equal(row[key].disabled, true);
+    assert.equal(row.clearFault.disabled, false);
+    assert.equal(row.calibrate.disabled, false);
+    row.calibrate.click();
+    row.calibrate.click();
+    await page.settle();
+    assert.deepEqual(page.calls.filter(call => call[0] === "relay"), [
+      ["relay", "stage", "calibrate", { motor: "top", speed: 0.25 }],
+    ]);
+  }
+});
+
+test("clearing lost tracking restores manual moves only after feedback confirms recovery", async () => {
+  const stage = calibratedStage();
+  const motor = stage.motors[0];
+  Object.assign(motor, { encoder: "untrusted", fault: "encoder", available: false, motion_ready: false, positioning_ready: false });
+  const page = await mounted({ stage });
+  const { axes, recoveryNote } = page.ws._test.refs();
+  const row = axes.top;
+  row.clearFault.click();
+  await page.settle();
+  assert.deepEqual(page.calls.filter(call => call[0] === "relay"), [["relay", "stage", "clear_fault", { motor: "top" }]]);
+  assert.equal(row.holdMinus.disabled, true);
+  assert.equal(row.goto.disabled, true);
+  Object.assign(motor, STAGE.motors[0], { id: "top" });
+  await page.ws._test.refresh();
+  assert.equal(recoveryNote.hidden, true);
+  assert.equal(row.holdMinus.disabled, false);
+  assert.equal(row.minus.disabled, false);
+  assert.equal(row.goto.disabled, true);
+  assert.match(row.limits.textContent, /not calibrated/);
+});
+
+test("calibration recovery keeps control, live feedback, switches and stopped-axis requirements", async () => {
+  for (const [change, clearDisabled] of [
+    [({ stage }) => { stage.locked = true; }, true],
+    [({ owns }) => { owns.pop(); }, true],
+    [({ stage }) => { stage.busy = true; }],
+    [({ stage }) => { stage.auto_calibration = false; }],
+    [({ stage }) => { stage.microstep = 4; }],
+    [({ stage }) => { stage.motors[1].cooldown = 0.4; }],
+    [({ stage }) => { stage.motors[1].mode = "continuous"; }],
+    [({ motor }) => { motor.calibration = "lower"; }, true],
+    [({ motor }) => { motor.warning = "direction_pause"; }],
+    [({ motor }) => { motor.fault = "stall"; }],
+    [({ motor }) => { motor.switch_mask = 3; }],
+    [({ motor }) => { motor.limit_telemetry_age_ms = 1500; }],
+    [({ motor }) => { motor.telemetry_age_ms = 1500; }, true],
+    [({ motor }) => { motor.encoder = "offline"; }, true],
+    [({ motor }) => { motor.encoder = "magnet"; }, true],
+  ]) {
+    const stage = calibratedStage(), owns = ["stage"];
+    const motor = stage.motors[0];
+    Object.assign(motor, { encoder: "untrusted", fault: "encoder", available: false, motion_ready: false, positioning_ready: false });
+    change({ stage, motor, owns });
+    const page = await mounted({ stage, owns });
+    const row = page.ws._test.refs().axes.top;
+    assert.equal(row.calibrate.disabled, true, String(change));
+    if (clearDisabled) assert.equal(row.clearFault.disabled, true, String(change));
+    assert.equal(row.stop.disabled, false);
+  }
+});
+
 test("each visible stage axis row clears only its own fault", async () => {
   const motors = ["bottom", "top", "insert"].map(id => ({ ...STAGE.motors[0], id,
     encoder: "untrusted", fault: "tracking_lost", motion_ready: false }));
@@ -518,7 +677,7 @@ test("the arm card shows joints, alarms and the service message; Stop arm needs 
   const note = page.root.all().find(node => node.className === "mo-alarm");
   assert.equal(note.hidden, false);
   assert.equal(note.getAttribute("role"), "alert");
-  assert.match(note.textContent, /^Alarm.*Alarm 22: Joint 2 limit.*Clear alarm$/);
+  assert.match(note.textContent, /^Alarm.*Alarm 22: Joint 2 limit.*Clear alarmClear message$/);
   assert.ok(texts.includes("Robot stop is confirmed. Disable the robot before recovery."));
   assert.equal(page.find("Home…").disabled, true);
   assert.equal(page.find("Suction: Suck").disabled, true);
@@ -533,7 +692,7 @@ test("an unconfirmed stop shows in the alarm note with Recover; a quiet arm has 
   const locked = await mounted({ robot: { ...ROBOT, locked: true, stop_unconfirmed: true, recoverable: true } });
   const note = locked.root.all().find(node => node.className === "mo-alarm");
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /^Stop not confirmed.*Check the arm, then press Recover\..*Recover$/);
+  assert.match(note.textContent, /^Stop not confirmed.*Check the arm, then press Recover\..*RecoverClear message$/);
   assert.equal(clearButton(locked).hidden, false);
   assert.equal(clearButton(locked).disabled, false);
   assert.doesNotMatch(locked.root.all().find(node => node.ownText.startsWith("Enabled")).ownText, /Stop not confirmed|Alarm/);
@@ -596,9 +755,10 @@ test("Disable stays offered while the arm jogs; Enable needs a disabled arm and 
 
 test("each station switches its view with the tabs inside the frame", async () => {
   const page = await mounted();
+  assert.ok(page.ws._test.refs().wristSlot.all().some(node => node.getAttribute("aria-label") === "Wrist, OFFLINE"));
   for (const [station, labels] of [
-    ["stage", ["Microscope", "Stage", "Microscope side", "Insert rail", "Crucible", "Thermal"]],
-    ["arm", ["Insert rail", "Crucible", "Microscope side", "Stage", "Microscope", "Thermal"]],
+    ["stage", ["Microscope", "Stage", "Insert rail", "Crucible", "Thermal"]],
+    ["arm", ["Insert rail", "Crucible", "Stage", "Microscope", "Thermal"]],
   ]) {
     const frame = page.root.all().find(node => node.className === "mo-view mo-view-" + station);
     const tabs = frame.all().filter(node => node.className.startsWith("mo-tab") && node.tagName === "BUTTON");
@@ -1231,6 +1391,47 @@ test("without stage control the Hold buttons and the stage keyboard are unavaila
   const page = await mounted({ owns: [], stage: { ...STAGE, holder: null } });
   assert.equal(page.find("Hold to move Insert Out").disabled, true);
   assert.equal(page.find("Stage keyboard").disabled, true);
+});
+
+test("the search map takes settled frames only from the Stage station's microscope", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100000 });
+  const previous = globalThis.LabStageMap, cameras = globalThis.LabCameras;
+  globalThis.LabStageMap = { logic: require("../src/orchestrator/web/static/console/stage-map.js").logic };
+  globalThis.LabCameras = { tile(view) {
+    const node = el("div");
+    node.labCameras = { frame: () => view, decodedMode: () => view === "microscope" ? "2592×1944" : "1920×1080" };
+    return node;
+  } };
+  try {
+    const stage = { ...calibratedStage(), instance: "stage-a", reference_revision: 1 };
+    const microscope = { available: true, connected: true, image_scale: [[2, 0], [0, -2]] };
+    const page = await mounted({ stage, microscope });
+    const refs = page.ws._test.refs(), frames = [];
+    refs.stagePosition.map = {
+      draw() {}, count: () => frames.length, clear() { frames.length = 0; },
+      addTile(frame) { frames.push(frame); return true; },
+    };
+    const select = view => refs.viewTabs.stage.find(([id]) => id === view)[1].click();
+    select("camera4");
+    t.mock.timers.tick(750);
+    await page.ws._test.refresh();
+    assert.equal(page.ws._test.view().aspect, 0.75);
+    assert.deepEqual(frames, []);
+    select("microscope");
+    assert.deepEqual(frames, []);
+    t.mock.timers.tick(750);
+    await page.ws._test.refresh();
+    assert.deepEqual(frames, ["microscope"]);
+    stage.reference_revision++;
+    await page.ws._test.refresh();
+    assert.deepEqual(frames, []);
+    t.mock.timers.tick(750);
+    await page.ws._test.refresh();
+    assert.deepEqual(frames, ["microscope"]);
+  } finally {
+    if (previous === undefined) delete globalThis.LabStageMap; else globalThis.LabStageMap = previous;
+    if (cameras === undefined) delete globalThis.LabCameras; else globalThis.LabCameras = cameras;
+  }
 });
 
 test("the microscope view gets a grid and double-click only for a calibrated, idle lens", async () => {

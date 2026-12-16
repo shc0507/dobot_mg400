@@ -100,6 +100,8 @@ body:has(:is(#ws-position-finder, .tw-compact):not([hidden])) { background: var(
 :is(#ws-position-finder, .tw-compact) .tw-fit { font-size: 13px; }
 :is(#ws-position-finder, .tw-compact) .tw-guidance { padding: 12px; border-radius: 12px; background: var(--tw-surface); color: var(--tw-muted); font-size: 13px; line-height: 1.5; }
 :is(#ws-position-finder, .tw-compact) .tw-message, :is(#ws-position-finder, .tw-compact) .tw-confirm { padding: 12px 14px; border-radius: 12px; background: var(--tw-warn-soft); color: var(--tw-warn); font-size: 13px; overflow-wrap: anywhere; }
+:is(#ws-position-finder, .tw-compact) .tw-message-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+:is(#ws-position-finder, .tw-compact) .tw-message-row > span { flex: 1 1 220px; }
 :is(#ws-position-finder, .tw-compact) .tw-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media (max-width: 1050px) {
   :is(#ws-position-finder, .tw-compact) .tw-monitor-grid, :is(#ws-position-finder, .tw-compact) .tw-calibration-grid { grid-template-columns: minmax(0, 1fr); }

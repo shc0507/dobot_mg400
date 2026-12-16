@@ -19,20 +19,11 @@ from cameras.usb import reset_usb_device
 from labkit import ports
 
 CAMERAS = camera_configuration(os.environ)
-# A side stream above 1280x720 belongs to the microscope, which runs it only during an
-# objective switch. A relayed view would start it on the shared USB link and the VPN.
-SIDE = os.environ.get("MG400_MICROSCOPE_SIDE_STREAM", "").strip()
-STREAMS = {
-    f"{stream}.jpg": stream
-    for stream in CAMERAS.streams
-    if stream != SIDE or stream in CAMERAS.preloaded
-}
+STREAMS = {f"{stream}.jpg": stream for stream in CAMERAS.streams}
 # go2rtc encodes each camera up to 1280x720 and the microscope preview to H.264 for its first
 # viewer, as fragmented MP4. H.264 needs much less VPN bandwidth than MJPEG at the camera rate.
 # With NVENC, a larger camera has only an H.265 preview at its own resolution.
-VIDEOS = {
-    f"{stream}.mp4": stream for stream in (*CAMERAS.preloaded, *CAMERAS.large(SIDE), "microscope")
-}
+VIDEOS = {f"{stream}.mp4": stream for stream in (*CAMERAS.streams, "microscope")}
 VIDEO_TYPE = re.compile(r'video/mp4; codecs="[A-Za-z0-9.,]{1,100}"')
 MAX_FRAME = 4 * 1024 * 1024
 # A viewer may cap its frame rate with ?fps=. The console asks for less than the camera
@@ -130,18 +121,18 @@ def iter_mjpeg(upstream, *, keep_reading=lambda: True, max_frame=MAX_FRAME):
 
 def still_mode(stream):
     """The mode of a full-resolution still of `stream`."""
-    return CAMERAS.still_mode(CAMERAS.streams.index(stream) + 1)
+    return CAMERAS.still_mode(CAMERAS.numbers[CAMERAS.streams.index(stream)])
 
 
 def still_overlay(stream):
     """Return the go2rtc overlay that streams only `stream`, at its still mode."""
-    width, height, fps = still_mode(stream)
+    mode = still_mode(stream)
     lines = []
     for name, device in zip(CAMERAS.streams, CAMERAS.devices):
-        value = source(device, (width, height, fps)) if name == stream else ""
+        value = source(device, mode) if name == stream else ""
         lines.append(f'  {name}: "{value}"\n')
     lines += [f'  {name}_{codec}: ""\n' for name in CAMERAS.preloaded for codec in ("h264", "h265")]
-    lines += [f'  {name}_h265: ""\n' for name in CAMERAS.large(SIDE)]
+    lines += [f'  {name}_h265: ""\n' for name in CAMERAS.large()]
     return "streams:\n" + "".join(lines)
 
 
@@ -175,15 +166,6 @@ def wait_go2rtc(seconds=5):
             if time.monotonic() > deadline:
                 raise OSError("go2rtc did not answer") from None
             time.sleep(0.1)
-
-
-def microscope_busy():
-    """True while a microscope job runs. An objective switch reads the side stream."""
-    try:
-        with urllib.request.urlopen(ports.url("microscope", "api/state"), timeout=2) as response:
-            return json.load(response).get("busy") is True
-    except (OSError, ValueError, HTTPException):
-        return False
 
 
 def read_still(stream, deadline):
@@ -408,10 +390,6 @@ class Preview(BaseHTTPRequestHandler):
             self.send_error(503, "Another still is in progress")
             return
         try:
-            # Every still overlay stops or resizes the side stream.
-            if SIDE and microscope_busy():
-                self.send_error(409, "A microscope job reads the side camera")
-                return
             body = grab_still(stream)
         except (OSError, ValueError, UnicodeError, HTTPException):
             self.send_error(502)

@@ -33,7 +33,7 @@ Services retain Stop, 1 controller per device, furnace caps, robot speed and ala
 | `labctl <device> call ACTION [NAME=VALUE ...]` | Send 1 described command |
 | `labctl <device> wait [COMMAND_ID] [--timeout S]` | Wait for a command sent with `--no-wait`. For the robot, wait until it is idle |
 | `labctl camera still VIEW [--out PATH]` | Save 1 JPEG from the camera preview, for example `camera1` |
-| `labctl microscope frame microscope\|side [--png] [--out PATH]` | Save 1 microscope or side camera frame |
+| `labctl microscope frame microscope [--png] [--out PATH]` | Save a microscope frame |
 
 Devices: `robot`, `stage`, `furnace`, `microscope`, `vision`, `thermal`.
 
@@ -50,7 +50,7 @@ Shortcuts:
 | `stage goto MOTOR POSITION [--speed N]` | `move_to_position` at an absolute rotation coordinate. Default speed is 0.25 rotations/s |
 | `stage calibrate MOTOR [--speed N]` | `calibrate`. Default speed is 0.25 rotations/s |
 | `stage reset-position MOTOR`, `stage set-limit MOTOR` | `reset_position`, `set_limit` |
-| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`, `clear_lower_limit`, `clear_fault` |
+| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`, `clear_lower_limit`, `clear_fault`. After tracking loss, clearing the fault sets this axis to zero and removes both limits without motion |
 | `stage connect [PORT]` | Connect the stage port. Without PORT, list the ports |
 | `furnace setpoint C --ramp C_PER_MIN` | `apply_setpoint` |
 | `furnace sequence FILE [--start]` | `set_sequence`, or `start_sequence`, from a JSON file |
@@ -58,7 +58,6 @@ Shortcuts:
 | `furnace acknowledge` | Acknowledge the furnace alarm |
 | `microscope objective ID`, `microscope nudge STEPS`, `microscope focus STEPS` | `select_objective`, `objective_nudge`, `focus_move` |
 | `microscope autofocus full\|local` | `autofocus` |
-| `labctl microscope call rough_focus_5x` | Move the seated 5x lens approximately to its initial height, without autofocus |
 | `labctl microscope call autofocus_sequence` | Start at 5x; autofocus 5x, 10x, 20x and 50x in order; stop on failure |
 | `microscope record start [--mode time_lapse\|live] [--name RUN_NAME]` | `start_recording` with a new `recording_id` |
 | `microscope record stop ID` | `stop_recording` |
@@ -66,10 +65,10 @@ Shortcuts:
 | `vision locate markers\|chips CAMERA TOUCH_Z` | `read_markers` or `detect` for the wrist camera, with the current flange pose and `touch_z_mm`. Each marker or detection gets `robot_mm`. `TOUCH_Z` is the flange Z at which the tool tip touches the surface below them. For chips, add the chip thickness. A move to `robot_mm` with the tool rotation of the look puts the cup over the point. Keep the arm still |
 
 Before microscope motion, a human must create and select a complete profile in the Console. See [microscope calibration](microscope.en.md#guided-turret-calibration).
-With both motors released, the human records each lens's X alignment and 1 separate focused 5x initial image. Only 5x Y controls coarse positioning.
-After the human releases control, use `labctl microscope take` before CLI motion. The service reads fresh images for each operation.
-Objective selection permits any lens in any order, without prior autofocus or a fresh sharpness check. It aligns saved X at the current focus height, without focus movement or automatic autofocus. The operator is responsible for physical clearance and selection order. Run `labctl microscope autofocus local` or `labctl microscope autofocus full` separately when needed.
-The human sets each lens's search half-range in Operate. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
+With both motors released, the human sets 5x encoder zero and records shaft rotations at 10x, 20x and 50x. Autofocus starts at the current operator-prepared height without rough positioning.
+After the human releases control, use `labctl microscope take` before CLI motion. The service reads fresh encoder feedback for objective operations.
+Objective selection permits any lens in any order, without prior autofocus or a fresh sharpness check. It moves to the saved encoder rotation at the current focus height, without focus movement or automatic autofocus. The operator is responsible for physical clearance and selection order. Run `labctl microscope autofocus local` or `labctl microscope autofocus full` separately when needed.
+The human sets each lens's search half-range in Operation. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
 The legacy `microscope zero` and `microscope home` shortcuts remain in the CLI parser, but the current profile-based service does not support them.
 
 Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.
@@ -86,9 +85,9 @@ Each command waits for its result. The default `--timeout` is 300 seconds. `--no
 Agent Connect does not expose recipe dispatch.
 
 - Take every device of the recipe first. Otherwise the call fails, and `hint` names the `take` commands.
-- The run borrows the session's devices. The console keeps the leases, so the arm stays enabled. The microscope refreshes its camera reference for each motion operation and releases focus after that operation. During the run, the session cannot command these devices. Stops still work.
+- The run borrows the session's devices. The console keeps the leases, so the arm stays enabled. The microscope checks the encoder reference before an objective move. It uses a fresh relative pulse reference for each motion operation and releases focus afterward. During the run, the session cannot command these devices. Stops still work.
 - The CLI holds the orchestrator lease during the run. A run that holds after a failed step is aborted. When the run ends, the devices return to the session.
-- A completed run sends no stop. Devices return to the session in the state that the last step left, including the arm's enabled state. A failed, held or aborted run stops each device that it used. A microscope stop disables the motors and clears the temporary focus reference. Before the next microscope motion, check the selected complete profile and physical clearance. The service uses fresh images and relative pulse bounds for that operation.
+- A completed run sends no stop. Devices return to the session in the state that the last step left, including the arm's enabled state. A failed, held or aborted run stops each device that it used. A microscope stop disables the motors and clears the temporary focus reference. Check physical clearance before the next microscope motion. For objective selection or autofocus, check the complete profile and current turret zero. Autofocus uses fresh microscope images and relative pulse bounds.
 - Run 1 `do` at a time in a session. During a run, `do` and `chip locate` of the same session fail with `busy`. The run continues.
 - If the CLI stops during the run, the orchestrator lease expires. The run holds and motion stops. Abort it with `POST /lab/api/runs/<run_id>/abort`. See the HTTP routes in [Recipe orchestrator](orchestrator.en.md).
 - The default `--timeout` is 1800 seconds. At the timeout, the CLI aborts the run.

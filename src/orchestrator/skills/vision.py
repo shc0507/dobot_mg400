@@ -92,8 +92,8 @@ def _positive_proof(result, camera, limit):
 
 def check_calibration(ctx, camera: int):
     """Hold on negative evidence; never move or recover a robot to obtain it."""
-    if type(camera) is not int or not 1 <= camera <= 4:
-        raise ValueError("Drift camera must be from 1 to 4.")
+    if type(camera) is not int or camera not in (1, 2, 4):
+        raise ValueError("Drift camera must be 1, 2, or 4.")
     return _check_calibration(ctx, camera, _Transfer(ctx))
 
 
@@ -153,6 +153,8 @@ class _TrayInputs:
             return value
 
         self.camera = integer("TRAY_CAMERA", 1, 4)
+        if self.camera == 3:
+            raise ValueError("TRAY_CAMERA must be 1, 2, or 4.")
         if cup:
             # The round cup needs no chip axis, so a square chip is not ambiguous.
             self.axis = None

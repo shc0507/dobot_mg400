@@ -2,7 +2,7 @@
 
 # Microscope service and algorithms
 
-The `microscope` package provides autofocus, objective switching, image calibration, and side-camera capture on Linux.
+The `microscope` package provides autofocus, encoder-based objective switching, calibration profiles, and microscope capture on Linux.
 It runs without a desktop or Tk.
 The contract service checks the selected profile and objective identity before a turret switch.
 The Furnace workspace of the AI Chemistry Console uses the service for daily controls. Direct algorithm calls do not acquire the service lease or provide its interlocks.
@@ -36,8 +36,7 @@ It reads furnace metadata from `http://127.0.0.1:8769/`.
 `--bind`, `--port`, and `--base-path` (default `/`) change the listen defaults. The furnace address is fixed.
 
 Stop conflicting camera and motor programs before use.
-Start the configured side-camera service with `labctl start camera`, then start `labctl start microscope`.
-The microscope unit does not start the camera service automatically.
+Start the microscope with `labctl start microscope`. The service uses the Toupcam for images and the AS5600 encoder for turret positions.
 Use `labctl logs microscope` to inspect failures and `labctl stop microscope` to stop the service.
 The unit permits cleanup to finish without a systemd stop timeout. A cleanup error requires inspection before restart.
 An operator must complete `H-21` before routine hardware use.
@@ -51,7 +50,7 @@ uv run python -m microscope --help
 uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 ```
 
-Demo mode uses simulated motors and generated microscope and ArUco frames.
+Demo mode uses simulated encoder motors and generated microscope frames.
 It uses synthetic focus limits and clearance. These values do not establish safe settings for hardware.
 The service opens its devices only when it starts. Invalid configuration exits with status `2`, and systemd does not restart the service.
 A device or serving failure exits with status `1`, and systemd restarts the service after 10 s. Each start resets the controller board.
@@ -61,13 +60,12 @@ Cleanup failures produce a nonzero exit status.
 | Setting | Configuration |
 | --- | --- |
 | `MG400_MICROSCOPE_SERIAL` | The controller's stable `/dev/serial/by-id/` path. |
-| `MG400_MICROSCOPE_SIDE_STREAM` | The stream owned by go2rtc for the side camera. |
 | `MG400_TOUPCAM_SERIAL` | Optional camera serial. Set this or the index, never both. |
 | `MG400_TOUPCAM_INDEX` | Optional nonnegative camera index. With both selectors empty, the index is `0`. |
 
 Objective IDs: `0` = 5x, `1` = 10x, `2` = 20x, `3` = 50x.
 
-Real startup requires reference-aware firmware.
+Encoder operation requires microscope-motion-v3 firmware.
 The supervised command-line tools use these fixed values from `src/microscope/calibrate.py`:
 
 | Constant | Value | Meaning |
@@ -89,10 +87,11 @@ The control lease lasts 3 seconds and must be renewed during work.
 | Route | Use |
 | --- | --- |
 | `GET /api/describe` | Contract version, supported commands, objective IDs and names, and lease behavior. |
-| `GET /api/state` | Focus position and reference, limits, objective ID, turret offset, selected profile, visual alignment, motor power, cameras, faults, and command result. |
+| `GET /api/state` | Focus position and reference, limits, objective ID, turret offset, selected profile, turret encoder reference, motor power, cameras, faults, and command result. |
+| `GET /api/camera/microscope/settings` | Read current exposure and gain, hardware ranges, supported controls, and errors without acquiring control. |
 | `GET /api/events` | Service event history. |
 | `GET /api/turret-calibration` | Manual calibration session, draft, saved profiles, and selection. |
-| `POST /api/turret-calibration/<action>` | `begin`, `record`, `record_initial`, `finish`, `cancel`, `save`, `load`, `select`, `delete`, or `upload`, with microscope control. Calibration does not drive motors. |
+| `POST /api/turret-calibration/<action>` | `begin`, `zero`, `record`, `finish`, `cancel`, `save`, `load`, `select`, `delete`, or `upload`, with microscope control. Calibration does not drive motors. |
 | `GET /api/turret-calibration/profile/<id>` | Download a saved profile as JSON. |
 | `GET /api/focus-travel-limit`, `POST /api/focus-travel-limit` | Read `focus_travel_limit_pulses`. A human or authorized agent can set it with `{"pulses": 20000}` while holding an idle microscope lease. This changes no motor position. |
 | `GET /api/autofocus-settings`, `POST /api/autofocus-settings` | Read the 4 search half-ranges. With an idle microscope lease, a human or authorized agent can set any nonempty subset of `five_x_half_range_pulses`, `ten_x_half_range_pulses`, `twenty_x_half_range_pulses`, and `fifty_x_half_range_pulses`. All supplied values must be valid; the service then saves them together and leaves omitted fields unchanged. |
@@ -100,67 +99,60 @@ The control lease lasts 3 seconds and must be renewed during work.
 | `POST /api/command` | Submit an action and its parameters. A `202` response returns a command ID, not a completion proof. |
 | `POST /api/stop` | Stop from any client with an `X-MG400-Client` header, without a controlling lease. Read its `confirmed`, `pending`, or `unconfirmed` result. |
 
+`set_camera_settings` accepts a nonempty subset of `auto_exposure`, `exposure_us`, and `gain` through `POST /api/command`.
+Exposure uses integer microseconds. Gain uses the SDK's integer percent value.
+Manual exposure or gain requires automatic exposure off. The same request can disable automatic exposure and set the manual values.
+`auto_white_balance` accepts no parameters and requests 1 automatic white-balance adjustment. Its completion reports the request, not color convergence.
+Both actions use the ordinary control lease and idle admission checks. Use the camera's reported ranges and support flags.
+After a failed write, refresh the settings because some values may differ from their previous values.
+
 The motion actions include `select_objective` with `id`, `objective_nudge` with `steps`, `autofocus` with `mode` (`full` or `local`), and `focus_move` with relative `steps`.
-`rough_focus_5x` approaches the saved initial 5x camera Y. `autofocus_sequence` runs 5x → 10x → 20x → 50x and stops on failure. Both have no parameters and require a freshly identified 5x objective before movement. `snapshot` accepts an optional `path`.
-All 6 motion actions require a selected, complete `schema_version: 5` profile that matches the configured side camera. Older profiles cannot operate these commands.
-Read the command ID in `last_command` and its result before the next action.
-`select_objective` accepts any objective in any order. It requires neither prior autofocus nor a fresh sharpness check.
-Before it moves, `select_objective` checks the current objective marker against the selected profile. The marker must be clear and fully visible.
-It keeps the current focus height while aligning the target objective by its recorded X. It commands no focus movement. It does not restore a per-lens camera Y or run autofocus on the target lens.
-If an image check fails, the command stops before its next move. `last_command.message` gives the cause.
-The turret has a gap between objective `3` and objective `0`.
-`select_objective` can pass intermediate objectives without autofocus. It never turns across the gap.
-After each turn, the motor holds the turret while the side camera measures and corrects the position. The service then releases the turret and checks the position again.
-Each measurement waits until 2 consecutive side-camera frames agree on the marker position, for a maximum of 3 s.
-If the side camera loses the marker during a turn, the service stops and disables the turret motor. Cleanup releases focus and clears its temporary reference. Successful cleanup does not latch a fault.
-The service starts each turn from the number of steps that the same objective pair needed last time. A service restart clears these numbers.
-If a turret turn fails, `objective_id` is `null`.
+`autofocus_sequence` runs 5x → 10x → 20x → 50x and stops on failure. It has no parameters and requires an encoder-identified 5x objective before movement. Autofocus starts at the current height. `snapshot` accepts an optional `path`.
+Objective selection, nudges, and lens-specific autofocus require a complete schema-7 encoder profile and a current turret zero. Manual `focus_move` keeps its relative pulse limits and requires no encoder profile.
+Read the matching `last_command` result before another action. `select_objective` accepts any lens in any order and keeps focus at its current height. It sends `OBJ GOTO` with the saved shaft rotation and waits for measured completion. Movement does not wrap across the unused gap between 50x and 5x.
 
-`objective_nudge` turns the turret `steps` full steps at the current focus position. It does not move to the clearance position first. The `steps` value is `-10`, `-1`, `1`, or `10`.
-A nudge uses the turret call of the supervised setup console: `MICRO 4`, turret speed `40` pulses/second, and `4` pulses for each full step.
-The service checks the end position, then disables the turret motor.
-A nudge requires a ready profile and a known turret offset. Before movement, the service checks the current marker and establishes a relative focus reference.
+The Uno reads the AS5600 on A4/SDA and A5/SCL while the motors are released as well as during movement. A restart invalidates the accumulated rotation reference. `turret_encoder` reports `boot_id`, `reference_revision`, `referenced`, current and target rotations, health, and sample age. Align 5x manually and set its zero after restart. This does not change saved lens positions.
 
-In `GET /api/state`, `objective_offset_steps` is the turret offset: the full steps of nudges after `select_objective` aligned an objective.
-`objective_offset_limit_steps` is the value of `NUDGE_WINDOW`.
-The allowed offset is inclusive, from minus the limit to plus the limit. Outside this range, the service refuses the nudge with HTTP 409 before motion.
+The Console and autofocus recognize a stationary lens within ±100 accumulated encoder counts of its saved position. If more than 1 lens matches, the objective is unknown. Selecting the lens again uses the firmware positioning tolerance of ±5 counts at quarter stepping.
 
-When `select_objective` turns the turret, the side camera aligns the turret on the target objective. The offset is then `0`.
-If the target objective is already in place, `select_objective` does not turn the turret, and the offset does not change.
-If the identified objective differs from the objective of the offset, the offset becomes `null`.
+The firmware retries isolated encoder-read glitches. It stops objective pulses if fresh feedback is absent beyond its configured grace period. Invalid magnet feedback and lost reference are explicit faults. The service does not replay an unknown movement outcome.
 
-The offset is `null` when the service starts, and after a nudge or a turret turn fails or stops.
-While the offset is `null`, the service refuses nudges. First select an objective other than the current one.
+`objective_nudge` retains `steps` values `-10`, `-1`, `1`, and `10`, in full motor steps. The service converts these to an encoder target at 200 full steps per shaft rotation. The existing `NUDGE_WINDOW` limits cumulative nudges. `objective_offset_steps` reports this relative adjustment and becomes unknown after a failed or interrupted turn. Selecting a lens restores its saved encoder target, including when that lens was manually moved away.
 
-Focus moves and autofocus use a fresh relative pulse reference. Only rough 5x positioning uses camera Y. It can make small automatic moves to measure direction and response before approaching the initial point.
+Focus moves and autofocus use a fresh relative pulse reference. Autofocus starts at the current height that the operator prepares. It requires no initial-height record.
 Autofocus uses microscope-image sharpness. Each objective has its own configurable search half-range in quarter-step pulses. Defaults are `5000` for 5x, 10x and 20x, and `3000` for 50x. Saved settings override these defaults. Neither the search range nor the cumulative travel budget proves a physical travel range.
 Autofocus fails when the focus scores are flat or the best score is at a window edge that is not a focus limit.
 During a recording, autofocus does not change stabilization.
 Snapshot creates a new PNG under the run root. It refuses an existing destination with HTTP 400 before dispatch.
-Its returned `captured_at` preserves the source clock. Real and demo main-camera frames use host wall time. Side-camera frames use monotonic receive time.
-These values do not measure sensor exposure time.
+The snapshot's `captured_at` uses host wall time for both live and simulated microscope frames.
+This timestamp does not measure sensor exposure time.
 
 ## Focus reference and control handoff
 
-The Console uses 4 turret X records and 1 initial 5x image. It has no **Set focus zero** button.
-The initial image provides a rough starting point, not proof that the current sample is in focus. Other objectives do not use recorded camera Y for focus.
+The Console uses 4 turret encoder positions. It has no **Set focus zero** or rough-position button.
+The operator prepares the current height. Autofocus uses image sharpness within the selected lens's range.
 Select objectives directly in any order. Run **Autofocus** separately when needed. The operator is responsible for physical clearance and selection order.
-The optional combined sequence starts at 5x, approaches its initial point, and verifies autofocus before each next objective. It keeps focus powered between objectives and checks the final lens again after releasing focus. Failure or Stop prevents further steps.
+The optional combined sequence starts at the current 5x height and verifies autofocus before each next objective. It keeps focus powered between objectives and checks the final lens again after releasing focus. Failure or Stop prevents further steps.
 Focus pulse counts are relative measurements. The gears can slip, and the released focus motor does not hold position.
-The service checks fresh camera observations before profile-based movement. `focus_reference: "relative_command"` means the pulse position belongs to the current command, not an absolute physical coordinate.
-The manual/rough budget defaults to `20000` quarter-step pulses. It must be an integer from `1` to `2147483647`. Choose a value suitable for the mechanism. The service saves it in `/var/lib/mg400/calibration/microscope/focus-travel-limit.json`.
-Each autofocus half-range accepts integers from `4` to `1000000`. The service saves all ranges in `/var/lib/mg400/calibration/microscope/autofocus-settings.json`. An older file with only the 5x setting keeps that value and uses the defaults for the other lenses. A single autofocus command has a cumulative budget of `16` times its half-range, plus the manual/rough budget for 5x positioning. The combined budget is `16` times the sum of the 4 half-ranges, plus the manual/rough budget. Each command freezes its settings when accepted. The service does not silently shrink the search to the manual budget.
+The service checks the current encoder reference before objective movement. `focus_reference: "relative_command"` means the pulse position belongs to the current command, not an absolute physical coordinate.
+The manual budget defaults to `20000` quarter-step pulses. It must be an integer from `1` to `2147483647`. Choose a value suitable for the mechanism. The service saves it in `/var/lib/mg400/calibration/microscope/focus-travel-limit.json`.
+Each autofocus half-range accepts integers from `4` to `1000000`. The service saves all ranges in `/var/lib/mg400/calibration/microscope/autofocus-settings.json`. An older file with only the 5x setting keeps that value and uses the defaults for the other lenses. A single autofocus command has a cumulative budget of `16` times its half-range, with no additional positioning budget. The combined budget is `16` times the sum of the 4 half-ranges, with no additional positioning budget. Each command freezes its settings when accepted. The service does not silently shrink the search to the manual budget.
 
 After work, release control through `POST /api/release` before another client acquires control.
 Release does not extend the lease. A later operation must check the current reference again.
 
-Successful motion releases focus and clears its internal pulse reference. Autofocus success also requires a final sharpness check after release. The next motion requires a new camera observation.
-Explicit stop, lease expiry, firmware reset, and focus-reference changes also invalidate the reference.
+Successful motion releases focus and clears its internal pulse reference. Autofocus success also requires a final sharpness check after release. The next objective move uses fresh encoder readings.
+Explicit stop, lease expiry, firmware reset, and focus-reference changes also invalidate the pulse reference.
 The service checks each requested focus move against the active firmware bounds before sending its movement pulses.
 A command can pass admission with HTTP `202`, then fail an image or travel check in its worker. Read `last_command.result` and `last_command.message`.
 Accepted visual commands that fail request Stop/Disable cleanup and clear the reference. Failure to identify an objective does not preserve that reference.
 A request rejected during admission starts no command. For example, a missing ready profile or a known out-of-range turret nudge returns HTTP `409`.
-A refused or failed camera-only command (snapshot, recording, stabilization) does not stop the motors, change the reference, or lock the service.
+A refused or failed camera-only command (snapshot, recording, stabilization, camera settings, white balance) does not stop the motors, change the reference, or lock the service.
+If an idle status read fails, the service retries on the open serial connection.
+It checks `VERSION` before requesting a fresh `STATUS`. It never repeats a move.
+If the encoder goes offline, the Arduino continues to check it.
+When readings resume, check the 5x reference. If the reference is lost, align 5x by hand and select **Set 5x zero**.
+
 Unknown command or stop outcomes latch a fault and lock ordinary commands.
 Stop remains available, but successful stop does not clear that fault.
 `stop_recording` and `record_with_sequence` with `enabled: false` also remain available.
@@ -172,14 +164,19 @@ Never retry unknown motion automatically or establish a reference from a cached 
 The microscope service has no web page. Operate the microscope in the Furnace workspace of the AI Chemistry Console:
 
 1. On the microscope card, select **Take control**. If another client holds the lease, the console cannot get control. It does not take over automation control.
-2. Open **Operate**. Read the selected profile, autofocus status, last rough-position observation, and motor power state.
-3. Choose a saved complete profile in **Lens calibration** beside the objective buttons. The 5x, 10x, 20x and 50x buttons use its recorded X. The selection persists after a service restart. Buttons show the objective magnifications from `id.names` of `select_objective` in `GET /api/describe`. An objective without a name shows its ID.
+2. Open **Operation**. Read the selected profile, autofocus status, and motor power state.
+3. Choose a complete saved profile in **Lens calibration** beside the objective buttons. The 5x, 10x, 20x and 50x buttons use the recorded motor shaft rotations. The selection persists after a service restart. Buttons show the objective magnifications from `id.names` of `select_objective` in `GET /api/describe`. An objective without a name shows its ID.
 4. At working focus, open **Turret** and use **−10**, **−1**, **+1**, or **+10** to turn the turret in full steps. The text beside them shows the turret offset and its limit.
-5. Use **Autofocus** for the current lens. It uses the configured half-range and the service's `local` mode. At 5x, the service first approaches the initial point. To run the full order automatically, seat 5x, then select **Focus 5× → 50×**.
+5. Use **Autofocus** for the current lens. It uses the configured half-range and the service's `local` mode. It starts at the current height for every lens. To run the full order automatically, seat 5x, then select **Focus 5× → 50×**.
 6. Enter a pulse count between **−** and **+**, then use **−** or **+** to jog within the limits.
 7. Open **Recording** and use **Save snapshot** to save a snapshot.
 
-When no ready profile is selected, the objective, nudge, jog, rough-position, and autofocus buttons are unavailable. With a ready profile and control, any objective can be selected while idle, without prior autofocus.
+After switching between 5×, 20×, and 50×, use **Lens offset** in **Operation** to bring the same feature back toward the center.
+Keep microscope control and select **Take stage control**. Choose a complete [Lens Offsets profile](sample-search.en.md) and the **Lens change** direction.
+Check the signed X/Y shifts in rotations. Select **Apply offset** once per change.
+Each application adds the shift to the current encoder position and moves Y, then X. The objective, focus, and Insert stay unchanged. Use **Stop stage** to interrupt the move.
+
+When no ready profile is selected, the objective, nudge, jog, and autofocus buttons are unavailable. With a ready profile and control, any objective can be selected while idle, without prior autofocus.
 A nudge button is unavailable when the turret offset is unknown, or when the nudge would move the offset outside its limit.
 When `objective_offset_limit_steps` is `0`, the card shows no nudge buttons.
 When a microscope command fails, the card shows the command and its cause until the next command result.
@@ -187,30 +184,50 @@ The console sends each command 1 time and does not retry it. Read the command re
 **Stop** does not require control.
 When the console stops renewing, lease expiry stops and disables both motors and invalidates the reference.
 
-Use **Rough position 5×** to approach the initial 5x image without an autofocus scan. The service checks the seated lens from a fresh frame.
-Set **Manual / rough travel limit** with a custom whole number or a preset: `200`, `500`, `1000`, `2000`, or `20000`. Select **Apply** while idle. This limits cumulative manual/rough focus pulses, not absolute position. For autofocus, select **Lens**, enter **Search half-range**, then select **Apply**. Presets are `100`, `300`, `500`, `1500`, `3000`, `5000`, and `10000`. A half-range of `5000` means ±`5000`, a total span of `10000`. The page shows all 4 saved ranges. Switching the lens retains unsaved edits; Apply saves only the selected lens. An authorized agent can change these operating settings. Calibration editing remains human-only.
+Set **Manual travel limit** with a custom whole number or a preset: `200`, `500`, `1000`, `2000`, or `20000`. Select **Apply** while idle. This limits cumulative manual focus pulses, not absolute position. For autofocus, select **Lens**, enter **Search half-range**, then select **Apply**. Presets are `100`, `300`, `500`, `1500`, `3000`, `5000`, and `10000`. A half-range of `5000` means ±`5000`, a total span of `10000`. The page shows all 4 saved ranges. Switching the lens retains unsaved edits; Apply saves only the selected lens. An authorized agent can change these operating settings. Calibration editing remains human-only.
 **Autofocus status** shows the lens, phase, scan stage, score, verified steps, actual scan half-range, total movement budget, and failure cause. `autofocus_run.search_half_range_pulses` reports the range frozen for the active or last scan. The total movement budget shows cumulative pulses used and allowed, not the search span. Completed steps come from service verification. During the combined sequence, intermediate steps are verified while powered; the final lens also receives a release check.
 **Calibration** contains the human calibration procedure and profile management. **Stop** remains visible in both subsections.
 Motor power shows whether each motor is enabled, released, or asleep. Movement wakes a sleeping driver before pulses start.
-Camera Y is the last rough 5x observation. It is not continuous position tracking while the service is idle.
+Retained marker observations are not continuous tracking while the service is idle. Marker Y does not control autofocus.
 The focus motor releases after a completed visual operation. It stays enabled between moves within that operation, including an autofocus scan.
-Long inactivity puts the drivers to sleep. See [motor firmware](../firmware/microscope-motion-v2/README.en.md).
+Long inactivity puts the drivers to sleep. See [motor firmware](../firmware/microscope-motion-v3/README.en.md).
+
+### Camera settings
+
+In **Furnace**, open the microscope's **Operation** tab, then **Camera settings**.
+Opening the panel reads the current camera values. **Refresh** updates these readings and preserves unsaved edits.
+
+1. Take microscope control and wait until the service is idle.
+2. Set **Auto exposure**. The checkbox changes the draft until you select **Apply**.
+3. For manual control, turn **Auto exposure** off. Enter **Exposure (ms)** and **Gain (%)** within the camera's displayed ranges.
+4. Select **Apply**. Inspect the returned values and live image after the command finishes.
+5. To adjust color automatically, select **Auto white balance**. This requests 1 adjustment, not continuous white balance.
+
+Manual fields are available when the draft has automatic exposure off and the camera reports support and valid ranges.
+Read errors or unsupported controls remain visible. After a failed write, use **Refresh** to inspect the actual settings before another change.
+The panel reads settings on demand, not during routine dashboard polling.
+These runtime settings affect the shared microscope feed in both Consoles. They do not change other cameras.
+The Console does not save or reapply these settings on service restart.
 
 | Preview route | Result |
 | --- | --- |
-| `GET /api/camera/microscope/mjpeg`, `GET /api/camera/side/mjpeg` | MJPEG views from the existing camera owners. They send each new frame at the camera frame rate. The image shrinks by a whole factor to fit in `1296x972`, and each side is cut to a multiple of 8. A `2592x1944` frame becomes `1296x968`. |
-| `GET /api/camera/microscope/frame.jpg`, `GET /api/camera/side/frame.jpg` | One JPEG at the full camera size, or `204` when no newer frame is available. |
-| `GET /api/camera/microscope/still.png`, `GET /api/camera/side/still.png` | The latest frame as a lossless PNG at full size, or `204` when no frame is available. It takes no query parameters. |
+| `GET /api/camera/microscope/mjpeg` | The service sends new MJPEG frames at the camera frame rate. It reduces each image by an integer factor to fit within `1296x972`. It crops the width and height to multiples of 8. A `2592x1944` frame becomes `1296x968`. |
+| `GET /api/camera/microscope/full.mjpeg` | Native-size MJPEG for compressed video, at up to 15 fps. The configured frame size is `2592x1944`. It reads the existing camera owner without resizing or cropping. |
+| `GET /api/camera/microscope/diagnostics` | Read-only camera timing and SDK settings. It takes no query parameters and does not acquire control or change camera settings. |
+| `GET /api/camera/microscope/frame.jpg` | One JPEG at the full camera size, or `204` when no newer frame is available. |
+| `GET /api/camera/microscope/still.png` | The latest frame as a lossless PNG at full size, or `204` when no frame is available. It takes no query parameters. |
 
-The side reader runs during objective switching, visual focus operations, and calibration captures. Outside these operations, the side routes can return `503`.
+Diagnostics report exposure, gain, camera speed, SDK frame rate, acquisition counts, and processing time. Unsupported readings remain unknown with an error description. Read this route when diagnosing performance; normal dashboard state polling does not query the SDK. The preview limit is a ceiling, not a guaranteed camera frame rate. Encoding time counts within its frame interval.
+
+Use `labctl microscope frame microscope [--png] [--out PATH]` to save a frame. The default format is JPEG.
 Preview requests accept an optional nonnegative `after_id` cursor.
-Each JPEG carries `X-Frame-Id` and `X-Captured-At` headers. Main-camera timestamps use host wall time, while side-camera timestamps use monotonic receive time.
+Each JPEG carries `X-Frame-Id` and `X-Captured-At` headers. The timestamp uses host wall time.
 Do not compare timestamps across cameras or treat them as sensor exposure times.
 All viewers of an MJPEG view share 1 JPEG encode of each frame.
-go2rtc reads `/api/camera/microscope/mjpeg` and encodes it to H.264 for the console microscope view. See [Cameras](olares.en.md#cameras).
+go2rtc reads `/api/camera/microscope/full.mjpeg` over HTTP for both Consoles. It encodes H.264 at up to 3 Mbit/s and, with NVENC, H.265 at up to 2 Mbit/s. The reduced `/api/camera/microscope/mjpeg` fallback remains unchanged. The video frame-rate limit does not change full-resolution capture, autofocus, or recording. See [Cameras](olares.en.md#cameras).
 At most 4 MJPEG responses can remain open. Extra streams return `503`. Close another preview before reconnecting.
 This limit leaves workers available for control requests, but does not guarantee a stop response time.
-Preview reads do not acquire or renew control, and shutdown waits for accepted reads before closing camera owners.
+Preview reads do not acquire or renew control. During shutdown, the service waits for accepted reads to finish before it closes the camera.
 
 ## Recording and furnace sequences
 
@@ -225,10 +242,11 @@ The other devices that the page holds keep the 3-second heartbeat timeout. **Rel
 | `start_recording` | Supply a new `recording_id` containing exactly 32 lowercase hexadecimal characters. Optional fields are `run_name`, `mode`, `capture_interval_seconds`, and `output_fps`. |
 | `stop_recording` | Supply the active `recording_id` owned by the same client. Completion includes capture shutdown, summary compilation, and the archive copy when `MG400_FURNACE_ARCHIVE_DIR` is set. |
 | `record_with_sequence` | Use `enabled: true`, a new `recording_id`, and optional recording fields to arm once. Use `enabled: false` with that ID to cancel. |
-| `set_stabilization` | Supply the boolean `enabled` to change camera stabilization. Stabilization is on when the service starts. |
+| `set_stabilization` | Supply the boolean `enabled` to change camera stabilization. Stabilization is off when the service starts. |
 
 The console offers **Start recording** and **Stop recording**. **Record next furnace sequence** arms sequence recording, and **Cancel sequence recording** cancels it.
-**Turn stabilization on** and **Turn stabilization off** change camera stabilization.
+The **Image stabilization** toggle in **Furnace > Operate** shows the current state and changes camera stabilization. Take microscope control to use it.
+Keep stabilization off while moving the stage. When enabled, it shifts preview and recording images and fills exposed edges with mirrored pixels. Sample Search raw frames bypass stabilization.
 The card sends **Run name**, **Mode**, **Interval s** and **Output fps** as `run_name`, `mode`, `capture_interval_seconds` and `output_fps`. In **Live** mode it sends no interval.
 An optional run name contains at most 80 printable characters. It does not select a file path.
 The `time_lapse` defaults are a 30-second capture interval and 1 output frame per second.
@@ -287,12 +305,12 @@ Use simulated objects for software tests.
 | Interface | Purpose |
 | --- | --- |
 | `microscope.autofocus.AutoFocuser` | Continuous coarse focus scan and adaptive fine focus scan. |
-| `microscope.aruco_locator.Locator` | Measure marker displacement from supplied reference images. |
-| `microscope.aruco_switch.ArucoObjectiveSwitcher` | Switch or align an objective using side-camera markers. |
+| `microscope.aruco_locator.Locator` | Measure marker displacement in historical images. |
+| `microscope.encoder_control.EncoderTurretMixin` | Position an objective using the AS5600 reference and saved shaft rotations. |
+| `microscope.aruco_switch.ArucoObjectiveSwitcher` | Historical camera-guided algorithm, not used by the v3 service. |
 | `microscope.objective_calibration.ObjectiveCalibrator` | Calibrate objective motion against an image displacement map. |
 | `microscope.light_calibration.LightObjectiveCalibrator` | Align a known reference view with a short scan and autofocus. |
 | `microscope.motors.MotorController` | Manage explicit serial connections and command replies. |
-| `cameras.uvc.USBCamera` | Read side-camera frames from the local go2rtc owner. |
 | `cameras.usb.enumerate_usb_cameras` | List Linux camera metadata and stable device paths without opening capture. |
 
 Image displacement, commanded motor travel, and firmware position are separate values.
@@ -303,7 +321,7 @@ The caller must handle cancellation, close camera connections, and stop or disab
 
 | Directory | Contents |
 | --- | --- |
-| `/var/lib/mg400/calibration/microscope` | Calibration CSV files, reference images, and side-camera calibration captures. |
+| `/var/lib/mg400/calibration/microscope` | Turret encoder profiles, calibration CSV files, and reference images. |
 | `/var/lib/mg400/runs` | Autofocus curves, objective-switch logs, and image analysis outputs. |
 
 Use `microscope.paths.calibration_path()` for calibration paths and `microscope.paths.run_path()` for run paths.
@@ -312,10 +330,9 @@ Absolute output paths must remain inside that root.
 The roots must be absolute and must not contain parent traversal.
 Resolving a path creates no files.
 
-Keep `objective_views/`, `objective_reference.png`, and `side_camera_images/` under the calibration root.
-The locator reads the filenames in `microscope.aruco_locator.REFERENCES` from `side_camera_images/`.
-It requires matching image dimensions and the expected marker IDs.
-Recalibrate after changing the camera position or markers.
+The v3 service uses encoder profiles in `turret_profiles/`. Removing the side camera does not change these profiles.
+For offline analysis, the legacy locator reads the files in `microscope.aruco_locator.REFERENCES` from `side_camera_images/` under the calibration root.
+The images must match the expected dimensions and marker IDs.
 Historical CSV files and images are not included with the package.
 
 Output helpers create directories with mode `0750` and files with mode `0640`.
@@ -324,83 +341,40 @@ Existing output directories and files must belong to the current user and retain
 Writers reject parent traversal, symbolic links, and files with multiple hard links.
 Do not substitute repository paths or shared public directories for the configured roots.
 
-## Side-camera stream
-
-The microscope side camera is the AC410 on fixed hub port `6.1`. It watches the objective turret.
-Set `MG400_MICROSCOPE_SIDE_STREAM=camera3` for the current stream order.
-For the service and preview, go2rtc owns its V4L2 capture.
-During a camera-guided operation, `USBCamera` keeps 1 connection to `http://127.0.0.1:1984/api/stream.mjpeg` open.
-The reader closes after the operation. The preview relay does not serve a side stream above `1280x720`.
-It uses the newest complete JPEG, drops incomplete frames, and reconnects after a connection failure.
-It rejects redirects and ignores environment proxy settings.
-Keep the cameras on their fixed ports and never reset the shared USB hub.
-
-| Setting | Configuration |
-| --- | --- |
-| `MG400_CAMERA_DEVICES` | Stable device paths in the order used by the camera preview installer. |
-| `MG400_MICROSCOPE_SIDE_STREAM` | The configured go2rtc stream for the side camera. There is no default stream. |
-| `MG400_CAMERA_MODES` | Optional comma-separated `WIDTHxHEIGHT@FPS` values, with 1 value for each configured device. |
-| `MG400_CAMERA_CAPTURE_SIZES` | Optional older `WIDTHxHEIGHT` list at 30 fps. Do not set it with `MG400_CAMERA_MODES`. |
-
-Map the side-camera device path to its stream before enabling capture.
-Configure only one mode or size list. The installer rejects configurations with both lists.
-Explicit values control each stream. When both lists are empty, the selected side stream uses `3840x2160@30`.
-Other camera streams retain `1280x720@30`. Large streams start on demand.
-The microscope service expects the side stream's configured mode and rejects frames with a different size. Without camera settings, it expects `3840x2160`.
-The side reference images are `3840x2160`. A side stream with the same aspect ratio, for example `1280x720@30`, uses these references directly.
-The locator converts marker positions to reference pixels. Other aspect ratios need new reference images. `H-21` checks objective switching at the configured mode.
-Set the side stream to `1280x720@30`. Offsets, `near_px`, and the switch tolerance use reference pixels.
-While the side stream runs at `3840x2160`, the shared USB 2 link truncates `camera2` frames.
-`cameras.side` in `GET /api/state` is `true` only while the side reader runs without an error.
-The supervised `H-21` checks must cover USB 2 bandwidth and microscope operation before lab use.
-
-`USBCamera.get_frame_packet()` returns a frame ID, a monotonic receive time, and an image.
-The receive time is not a sensor exposure timestamp.
-Use `after_id` when a calculation requires a newer frame.
-Capture errors stop acquisition and remain visible to the caller.
-
 ## Motor compatibility
 
-Set `MG400_MICROSCOPE_SERIAL` to the board's `/dev/serial/by-id/` path.
-`MotorController.connect()` explicitly opens the port at `115200` baud and asks `VERSION`.
-The `VERSION microscope-axes 1.x.y` and `VERSION microscope-axes 2.x.y` replies enable waits for focus completion replies.
-Modern focus moves wait for `DONE FOCUS POS` after command acceptance.
-Only the exact `ERR UNKNOWN_COMMAND` reply selects the legacy computed wait.
-An unknown version or failed handshake refuses the connection.
+Set `MG400_MICROSCOPE_SERIAL` to the Uno's stable `/dev/serial/by-id/` path. The service opens it at `115200` baud and queries `VERSION`. Encoder positioning requires `VERSION microscope-axes 3.x.y`. The protocol parser retains old focus-protocol support, but old firmware cannot perform the new encoder calibration or positioning.
 
-`focus_move_async()` returns a move ticket so autofocus can sample images during motion.
-`wait_focus_done()` waits for completion using that ticket.
-`focus_move()` combines these operations.
-`objective_move()` waits for command acceptance, while the calling algorithm retains its objective travel estimate.
-Stop requests can interrupt a completion wait.
-Unknown transport or completion outcomes latch a fault and require an explicit reconnect.
-See the [firmware guide](../firmware/legacy-firmware/microscope-motion-v1/README.en.md) for commands, wiring, and firmware limits.
+`OBJ ZERO` establishes the manually aligned 5x origin. `OBJ GOTO <rotations>` requests a signed absolute shaft position. `OBJ_REF` status reports boot identity, zero revision, raw angle, accumulated counts, health and target. The controller waits for measured objective completion. Stop can interrupt completion waits; an unknown result requires explicit recovery, not command replay.
 
-The [motion firmware](../firmware/microscope-motion-v2/README.en.md) adds timer pulses, speed ramps, and sleep outputs on D6 and D7.
-It releases idle focus after 30 seconds and sleeps each inactive axis after 120 seconds. The service can release focus earlier after an operation.
-Autofocus with this firmware samples settled positions because speed changes during a move. The search is centered on the current focus position after any rough 5x positioning.
+Focus retains the existing relative pulse protocol, timer-driven pulses, speed ramps, D6/D7 sleep outputs, 30-second focus release and 120-second inactive-axis sleep. Autofocus samples settled positions from the current height. See the [v3 firmware guide](../firmware/microscope-motion-v3/README.en.md) for wiring, commands, timing and manual upload. V2 remains under `firmware/legacy-firmware/microscope-motion-v2/`.
+
+The Python helpers retain `focus_move_async()`, `wait_focus_done()`, and `focus_move()`. Modern focus commands wait for `DONE FOCUS POS`; only the exact legacy `ERR UNKNOWN_COMMAND` version response selects a computed wait.
 
 ## Guided turret calibration
 
-Open **Furnace → Microscope → Calibration** and take microscope control. Objective markers use `DICT_4X4_50` and have sides of about `8 mm`: `0` = 5x, `1` = 10x, `2` = 20x, and `3` = 50x.
+Open **Furnace → Microscope → Calibration** and take microscope control.
 
-1. Enter a profile name and select **Start calibration**. The service releases both motors and checks that they are disabled. All calibration adjustment is by hand.
-2. Choose any objective in the page, then turn that lens into its detent by hand. Use Camera3 to check the marker. Select **Record** to save its turret X after checking a short burst of fresh frames. No motor moves.
-3. Repeat for all 4 objectives, with 1 X record per lens. A retake replaces only that lens's turret record.
-4. Seat 5x and focus the sample by hand using the live microscope image. Select **Record 5× starting point**. This separate image provides rough camera Y only. Select **Finish calibration**, then **Save & use**.
-5. To stop early, select **End session**, then **Save profile**. Use **Load draft** to resume. **Upload JSON**, **Download**, and **Delete** manage profiles. Uploads must match the format and stay within `2 MiB`. Each accepted upload receives a new profile ID.
+1. Select **New profile** and keep or edit the date-based name. Select **Start calibration**. Both motors remain released.
+2. Turn to 5x by hand. Select **Set 5x zero** to reset the encoder rotation count and record 5x.
+3. Turn by hand to 10x, 20x and 50x in order. Record each position once. The service reads shaft rotations and sends no movement or image-capture command.
+4. Select **Finish calibration**, then **Save & use**. Load a saved profile to edit it. Incomplete drafts remain saveable. The list supports selection, upload, download and deletion.
 
-The service stores profiles under `/var/lib/mg400/calibration/microscope/turret_profiles`. A ready profile needs all 4 turret records and the separate initial 5x capture. The service checks 3 fresh frames for each capture and stores marker corners and a preview. The selected profile persists after restart.
+JSON uploads must match schema 7 and stay within `2 MiB`. Each upload receives a new profile ID.
 
-The selected profile must match the configured side camera. Marker X aligns the turret. Only the initial 5x capture supplies camera Y for rough positioning. Fine focus uses the microscope image. Image coordinates are not a physical height measurement.
+After an Arduino restart, align 5x by hand and use **Set 5x zero** in Operation. This restores the live reference without rewriting the saved profile. A zero change during an operation invalidates that operation's reference.
 
-Keep the camera position, orientation, focus, and zoom fixed. After changing any of them, repeat all 4 turret records and the initial 5x capture. A profile does not prove mechanical clearance. The operator must check that the mechanism permits the autofocus search and the chosen objective switches.
+Profiles live in `/var/lib/mg400/calibration/microscope/turret_profiles`. Schema 7 stores `positions` for IDs `0`, `1`, `2`, and `3`, with measured `rotations` and recording evidence. The `simulated` flag distinguishes preview profiles from hardware measurements; a live service cannot select a simulated profile. 5x is zero; the remaining positions follow one signed, non-wrapping sequence. No side-camera images, marker coordinates or focus-height records are required.
 
-The format uses `schema_version: 5` and `dictionary: "DICT_4X4_50"`. `captures` stores turret records; `initial_5x_capture` stores the separate initial image. Each capture has `shape`, `objective_corners`, and `preview_jpeg`. Reference coordinates use a width of `3840` pixels. Both X and Y scale by the image width, so the reference height follows the actual aspect ratio. Older profiles remain readable and uploadable. **Load draft** copies their turret X records into a new profile ID and requires a new initial 5x capture. It does not change the old saved file or reuse other lenses' Y as focus targets.
+The migration deletes only retired side-camera turret profiles and their embedded calibration images. Sample Search XY and Lens Offsets profiles are preserved. Their old turret-profile bindings remain recorded and are not silently relabelled. A profile bound to the deleted turret profile can show a compatibility mismatch.
 
-Only a human operator creates, edits, uploads, or deletes turret profiles. An agent can select a saved ready profile and use the commands in **Operate**. Selecting a profile starts no motion.
+Stop profile writers before using `scripts/remove_legacy_turret_profiles.py --profiles-dir <turret_profiles-directory>`. It previews the exact legacy files and embedded image count. Add `--apply` to delete those files. It preserves encoder profiles and other directories, and refuses unknown or linked files. No cleanup runs automatically at service startup.
+
+Only a human creates, records, edits, uploads, deletes or zeroes turret calibration. Agents can select saved ready profiles and use the published Operation commands. The human remains responsible for mechanical clearance. Autofocus starts at the current prepared height.
 
 ## Supervised calibration
+
+The following tools use microscope images for the legacy calibration procedure. They do not create v3 encoder profiles. For the v3 controller, use the guided turret calibration above.
 
 These commands require a person at an interactive terminal. Both input and output must be TTYs.
 Do not run them from an agent, service contract, orchestrator, AI Chemistry Console, or unattended script.
@@ -413,17 +387,11 @@ Calibration selects the main camera with `MG400_TOUPCAM_SERIAL` or `MG400_TOUPCA
 Their motion also requires the measured `H-06` limits, clearance, and home-switch configuration listed above.
 Missing measurements refuse startup. Do not substitute demonstration values.
 
-Calibration acquires the main camera, any required side camera, and exclusive serial access before motion.
-Each required camera must supply a valid first frame.
-Side capture uses `MG400_CAMERA_DEVICES`, `MG400_CAMERA_MODES`, and `MG400_MICROSCOPE_SIDE_STREAM` to select the physical device and mode.
-The supervised adapter opens the stable device directly through `CAP_V4L2` and requires the `uvcvideo` driver.
-It retains the same MMAP capture queue until cleanup. An occupied go2rtc capture queue refuses startup.
-It never changes the format, reopens the device, or reconnects after capture starts.
-This ownership excludes competing capture on that device. It does not exclude unrelated control-only ioctls.
+Before motion, the calibration tool must receive a valid first frame from the microscope camera. It must also obtain exclusive serial access.
 
 ### Reference and motion rules
 
-These rules apply to the interactive command-line calibration tools below. The Console's guided turret and initial-focus calibration uses its own procedure above.
+These rules apply to the interactive command-line calibration tools below. The Console's guided turret calibration uses its own procedure above.
 The supervised setup console has separate manual measurement rules below.
 
 The measured limits and clearance use `MICRO 4` coordinates.

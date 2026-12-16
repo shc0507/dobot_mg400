@@ -59,7 +59,7 @@ uv run ruff format --check .
 ```
 
 Firmware code changes also require native tests and a build for the target board. Editing only a firmware guide remains a documentation change.
-Follow the [stage firmware guide](../firmware/stage-controller-v3/README.en.md#build-and-local-checks) or [microscope firmware guide](../firmware/microscope-motion-v2/README.en.md#build-and-manual-upload), as applicable.
+Follow the [stage firmware guide](../firmware/stage-controller-v3/README.en.md#build-and-local-checks) or [microscope firmware guide](../firmware/microscope-motion-v3/README.en.md#build-and-offline-checks), as applicable.
 For another firmware target, follow its own guide. Compile checks do not authorize flashing or physical motion.
 If the PC lacks a required platform or compiler, use an isolated compatible environment with the same source revision.
 Record incomplete checks explicitly. Do not treat skipped hardware or platform checks as passed.
@@ -154,7 +154,7 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 | `src/mg400/sim/` | Loopback controller simulator, with a shared test model |
 | `src/stage_controller/` | Stage service: Flask interface and serial protocol |
 | `src/labkit/` | Shared service contract, leases, events, access checks, and HTTP client. See [ADR 0001](adr/0001-instrument-service-contract.en.md) |
-| `src/cameras/` | AC410 camera modes and go2rtc frame reading |
+| `src/cameras/` | USB camera slots, MJPEG and YUYV modes, and go2rtc frame reading |
 | `src/vision/` | [Vision service](vision.en.md): localization, QR reading, trays, and camera calibration |
 | `src/thermal_cam/` | [Thermal camera service](thermal.en.md) |
 | `src/furnace/` | [Furnace and gas service](furnace.en.md) |
@@ -163,7 +163,7 @@ Exception: a `labctl` stop goes to the orchestrator and also directly to the dev
 | `recipes/` | TOML recipes |
 | `config/trays/`, `config/proxy/`, `config/udev/` | Tray geometry, proxy template, and USB access rule templates |
 | `firmware/stage-controller-v3/` | Current stage firmware and [wiring guide](../firmware/stage-controller-v3/README.en.md) |
-| `firmware/microscope-motion-v2/` | Current turret and focus firmware. See the [firmware guide](../firmware/microscope-motion-v2/README.en.md) |
+| `firmware/microscope-motion-v3/` | Current turret and focus firmware. See the [firmware guide](../firmware/microscope-motion-v3/README.en.md) |
 | `firmware/legacy-firmware/` | [Older stage and microscope controllers](../firmware/legacy-firmware/README.en.md) |
 | `scripts/` | Camera preview, control mode switching, console screenshots (`console_shots.py`), test selection (`select_tests.py`), document pair checks (`check_doc_pairs.py`), detector evaluation (`vision_eval.py`), and the console font (`console_font.py`) |
 | `examples/` | Single-file tutorials and notebooks |
@@ -406,12 +406,12 @@ The Arduino broadcasts encoder and switch state. The service drains telemetry ev
 | `move_guarded` | `motor`, `direction`, `speed`, `rotations`, `stop_epoch` | Relative move with cancellation check |
 | `move_to_position` | `motor`, `position`, `speed` | Absolute encoder target after calibration |
 | `move_to_position_guarded` | `motor`, `position`, `speed`, `stop_epoch` | Absolute target with cancellation check |
-| `calibrate` | `motor`, `speed` | Seek lower, seek upper, then move to center |
+| `calibrate` | `motor`, `speed` | Recover lost encoder tracking if necessary. Seek lower, seek upper, then move to center |
 | `reset_position` | `motor` | Set position to zero and clear both bounds |
 | `set_limit` | `motor` | Record positive upper or negative lower bound; reject zero |
 | `clear_upper_limit` | `motor` | Remove upper bound |
 | `clear_lower_limit` | `motor` | Remove lower bound |
-| `clear_fault` | `motor` | Reset feedback fault without motion |
+| `clear_fault` | `motor`, optional `preserve_reference` | Clear without motion. Lost tracking resets the position and removes both limits. Set `preserve_reference` to `true` to reject a reset, as Sample Search does |
 | `hold` | `motor`, `direction`, `speed`, `hold_id`, `sampled_at` | Start continuous movement |
 | `keepalive` | `motor`, `hold_id` | Renew matching hold |
 | `release_hold` | `motor`, `hold_id` | End matching hold |

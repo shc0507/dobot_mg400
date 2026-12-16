@@ -33,6 +33,7 @@
       "error.page": "The service returned an invalid record page.", "error.chip": "The record page does not match the selected chip.",
       "error.next": "The record page has an invalid continuation.", "error.artifactId": "The artifact identifier is invalid.",
       "error.runId": "The run identifier is invalid.",
+      "message.clear": "Clear message",
       "pv.title": "Recorded furnace PV", "pv.none": "No explicit furnace PV points in the loaded measurements and events.",
       "pv.count": "{n} recorded points loaded. Lines connect recorded points. Unloaded pages are not included.",
       "pv.label": "Recorded furnace PV in degrees Celsius, ordered by recorded time",
@@ -84,6 +85,7 @@
       "error.page": "服务返回的记录页无效。", "error.chip": "记录页与所选芯片不符。",
       "error.next": "记录页的续页无效。", "error.artifactId": "文件标识无效。",
       "error.runId": "运行标识无效。",
+      "message.clear": "清除消息",
       "pv.title": "炉子 PV 记录", "pv.none": "已加载的测量和事件中没有明确的炉子 PV 点。",
       "pv.count": "已加载 {n} 个记录点。连线连接记录点，不含未加载的页。",
       "pv.label": "炉子 PV 记录（摄氏度），按记录时间排序",
@@ -136,6 +138,14 @@
   function status(message, error = false) {
     $("passport-status").textContent = text(message);
     $("passport-status").className = "notice" + (error ? " error" : "");
+    if (error) clearableError($("passport-status"), message);
+  }
+  function clearableError(element, message) {
+    const dismiss = node("button", t("message.clear"), "lc-button lc-message-dismiss");
+    dismiss.type = "button";
+    dismiss.addEventListener("click", () => element.replaceChildren());
+    element.className = (element.className || "").replace(/\s*pp-message\b/g, "") + " pp-message";
+    element.replaceChildren(node("span", message), dismiss);
   }
   function date(value) {
     if (!Number.isFinite(value)) return t("time.none");
@@ -303,7 +313,11 @@
       result.append(link);
       button.hidden = true;
     } catch (error) {
-      if (savedGeneration === generation) result.replaceChildren(node("p", error.message, "record-error"));
+      if (savedGeneration === generation) {
+        const message = node("p", undefined, "record-error");
+        clearableError(message, error.message);
+        result.replaceChildren(message);
+      }
     } finally { button.disabled = false; }
   }
 
@@ -348,7 +362,7 @@
       if (kind === "samples" || kind === "events") renderPV(run);
     } catch (error) {
       if (savedGeneration === generation) {
-        section.info.textContent = t("records.error", { error: text(error.message) });
+        clearableError(section.info, t("records.error", { error: text(error.message) }));
         section.button.textContent = t("retry." + kind);
       }
     } finally { section.loading = false; section.button.disabled = false; }
@@ -457,7 +471,7 @@
       $("location-conflict").hidden = !sample.conflict;
       $("location-conflict").textContent = sample.conflict ? t("location.conflict", { text: sample.conflict }) : "";
     } catch {
-      if (savedGeneration === generation) $("location-status").textContent = t("location.unavailable");
+      if (savedGeneration === generation) clearableError($("location-status"), t("location.unavailable"));
     }
   }
 

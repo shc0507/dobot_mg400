@@ -72,7 +72,7 @@ class ServiceAdapter:
         return state.get("connected") is True
 
     def _slow(self, timeout):
-        """A client with a longer timeout; the lease heartbeat keeps its own deadline."""
+        """A separate transport timeout; the lease heartbeat keeps its own deadline."""
         client = self._client_type(self._http.base_url, self.identity, timeout=timeout)
         client._opener = self._http._opener
         client._version_checked = self._http._version_checked
@@ -84,8 +84,19 @@ class ServiceAdapter:
             return self._slow(CONNECT_TIMEOUT_S).command(action, **params)
         return self._http.command(action, **params)
 
-    def request(self, path, data=None):
+    def request(self, path, data=None, *, timeout=None):
         """Send one request with this identity (a read without data). Never retried."""
+        if timeout is not None:
+            if (
+                data is not None
+                or type(timeout) not in (int, float)
+                or not math.isfinite(timeout)
+                or timeout <= 0
+            ):
+                raise ValueError("A bounded read needs a positive timeout and no command data.")
+            # A fresh transport can require describe followed by the requested
+            # read. Give each at most half the caller's remaining read budget.
+            return self._slow(min(self.timeout, timeout / 2))._call(path)
         calibration_timeouts = {
             "api/turret-calibration/begin": 15,
             "api/turret-calibration/record": 15,

@@ -22,7 +22,7 @@ This repository owns the migrated WuLab code and keeps its repository name. The 
 | `src/toupcam_camera`, `src/cameras`, `src/microscope` | Shared Toupcam support, UVC cameras, and microscope control |
 | `src/orchestrator` | Recipes, run storage, and the AI Chemistry Console |
 | `apps/control_panel`, `apps/layout-studio`, `recipes`, `config`, `deploy` | Robot service, offline layout editor, TOML recipes, configuration, and installation |
-| `firmware/stage-controller-v3`, `firmware/microscope-motion-v2`, `firmware/pressure-sensor` | Current stage, microscope, and pressure sensor firmware |
+| `firmware/stage-controller-v3`, `firmware/microscope-motion-v3`, `firmware/pressure-sensor` | Current stage, microscope, and pressure sensor firmware |
 | `firmware/legacy-firmware` | Older stage and microscope firmware |
 | `docs`, `docs/adr`, `docs/agents`, `tests` | Human guides, decisions, agent procedures, and offline tests |
 

@@ -59,6 +59,14 @@ AREAS = [
     ("config/robot.toml", ROBOT),
     ("examples/*", ["test_joint_example.py"]),
     (
+        "src/orchestrator/sample_search/*",
+        ["test_sample_search*.py", "test_console_sample_search*.py"],
+    ),
+    (
+        "src/orchestrator/web/sample_search*.py",
+        ["test_sample_search*.py", "test_console_sample_search*.py", "test_console_preview.py"],
+    ),
+    (
         "src/orchestrator/transfer_profiles.py",
         ["test_transfer_profiles.py", "test_console_sample_transfer.py", "test_console_preview.py"],
     ),
@@ -127,10 +135,13 @@ AREAS = [
     ("src/microscope/*", MICROSCOPE),
     ("firmware/legacy-firmware/microscope-motion-v1/*", MICROSCOPE),
     ("firmware/microscope-motion-v2/*", MICROSCOPE),
+    ("firmware/microscope-motion-v3/*", MICROSCOPE),
+    ("firmware/legacy-firmware/microscope-motion-v2/*", MICROSCOPE),
     ("src/toupcam_camera/*", ["test_toupcam_camera.py", *MICROSCOPE]),
     (
         "src/cameras/*",
         [
+            "test_camera_config.py",
             "test_deploy_install.py",
             "test_camera_preview.py",
             "test_console_cameras.py",

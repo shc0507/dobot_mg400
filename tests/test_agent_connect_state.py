@@ -116,6 +116,13 @@ def test_actual_device_shapes_and_schema():
             "focus_limits_pulses": [-200, 300],
             "focus_travel_limit_pulses": 1000,
             "focus_reference": "relative_command",
+            "turret_encoder": {
+                "boot_id": 7,
+                "reference_revision": 3,
+                "referenced": True,
+                "position_rotations": 1.25,
+                "health": "ok",
+            },
             "cameras": {"microscope": True, "side": False},
             "turret_profile": {
                 "id": "height-profile",
@@ -182,6 +189,7 @@ def test_actual_device_shapes_and_schema():
     assert devices["microscope"]["values"]["focus_zero_known"] is False
     for field in (
         "turret_profile",
+        "turret_encoder",
         "visual_focus",
         "autofocus_run",
         "autofocus_settings",

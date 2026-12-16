@@ -33,6 +33,10 @@ class _LocalAdapter(ServiceAdapter):
         self._lease_seconds = 0
         self._http = _LocalClient(app, identity)
 
+    def _slow(self, timeout):
+        # Timed completion reads must use the same in-process stage as the move.
+        return self._http
+
 
 class StagePreview:
     """Use the production command, lease, and telemetry paths without sockets."""

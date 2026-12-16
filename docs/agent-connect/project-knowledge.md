@@ -82,21 +82,19 @@ The 3D Twin shows device state without commands. Its stage geometry has no calib
 ## Microscope objectives and focus
 
 A human creates the microscope calibration in the Console's **Calibration** subsection.
-The profile stores each lens's marker X alignment and 1 separate initial 5x image.
-The human manually focuses 5x on the sample before recording this initial image. Both motors stay released during calibration.
-Only the initial 5x marker Y guides coarse height positioning. Other lenses have no saved Y target.
-If 5x is already near its recorded height, the service skips coarse movement and starts the requested autofocus scan.
+The profile stores AS5600 motor-shaft rotations at 5x, 10x, 20x and 50x. The human sets 5x to zero and records the other lenses with both motors released.
+Autofocus starts at the current operator-prepared height. It requires no initial-height record and sends no rough-positioning moves.
 Autofocus uses microscope-image sharpness, not marker Y movement.
-Keep the camera mount, view, and marker mounting consistent with the profile.
+After an Arduino restart or lost encoder reference, ask the human to align 5x and set its zero again. The saved relative positions remain unchanged. Read `turret_encoder.boot_id`, `reference_revision`, and `referenced`; do not infer continuity from the service connection alone.
 The human must establish that the chosen switches at the current focus height clear the furnace. Image sharpness does not measure physical clearance.
 
 Agents can select a saved profile with `turret.select`.
 Selection causes no movement. Agents cannot create, capture, edit, upload, or delete turret profiles.
-An old profile requires the new 5x initial record before this workflow. Existing profile files are preserved.
+Use a complete schema-7 encoder profile. Side-camera turret profiles cannot drive the new controller. Calibration and setting the 5x encoder zero remain human operations.
 Do not send `microscope.set_focus_zero` or `microscope.home_focus`; these are not Agent Connect actions.
 
 Use `microscope.select_objective` to select any lens in any order, without prior autofocus or a fresh sharpness check.
-Selection aligns saved X at the current focus height. It commands no focus movement or automatic autofocus.
+Selection moves to the saved absolute encoder rotation without wrapping across the unused turret gap. It commands no focus movement or automatic autofocus.
 The operator is responsible for physical clearance and selection order. Run `microscope.autofocus` separately when needed.
 For a new sample, the optional `microscope.autofocus_sequence` starts with 5x and runs 5x, 10x, 20x, then 50x.
 It advances only after verified autofocus. Failure, cancellation, or lost control prevents further steps.
@@ -104,13 +102,13 @@ The sequence requires 5x at the start. If another lens is seated, follow the ava
 The service verifies final sharpness and permits at most 1 bounded refinement per autofocus scan.
 A verified sharpness peak does not identify which sample surface or feature produced that peak.
 
-`microscope.rough_focus_5x` moves only the seated 5x lens near its initial image height. It does not establish verified focus.
+`microscope.rough_focus_5x` is unavailable. Do not request rough positioning before autofocus.
 The former `microscope.focus_to_saved_height` and `microscope.focus_to_clearance` actions are unavailable.
 `microscope.focus_move` accepts signed quarter-step pulse counts. These are not stage rotations or millimetres.
 The existing objective nudge, camera, recording, and Stop actions remain available through the reviewed catalog.
 
-A human or an authorized agent sets the manual/coarse travel budget and separate autofocus half-ranges for 5x, 10x, 20x and 50x in Operate.
-Defaults are 20000 quarter-step pulses for manual/coarse travel, a 5000-pulse half-range for 5x, 10x and 20x, and a 3000-pulse half-range for 50x. Saved settings override these defaults.
+A human or an authorized agent sets the manual travel budget and separate autofocus half-ranges for 5x, 10x, 20x and 50x in Operation.
+Defaults are 20000 quarter-step pulses for manual travel, a 5000-pulse half-range for 5x, 10x and 20x, and a 3000-pulse half-range for 50x. Saved settings override these defaults.
 A 5000-pulse half-range searches up to 5000 pulses in each direction from the scan center.
 Each lens uses its own saved range in both separate autofocus and the combined sequence. Use `microscope.autofocus` with `{"mode":"local"}` to match the single Console Autofocus button. The native service retains full mode for older clients; Agent Connect does not expose it.
 Autofocus has a separate cumulative travel budget derived from its search range. A combined sequence shares 1 budget across all its steps.
@@ -119,15 +117,15 @@ These limits count commanded pulses. They are not physical distances or mechanic
 Agents can read `focus_travel_limit_pulses` and `autofocus_settings`. Use `microscope.set_focus_travel_limit` or `microscope.set_autofocus_settings` to change these operating settings while the microscope is idle. These actions save settings without moving equipment. Calibration editing remains human-only.
 If a command exhausts its budget, report the result. Do not repeat commands to bypass the limit.
 
-Focus releases after an operation. Firmware v2 also disables idle focus after 30 seconds and sleeps each idle driver after 120 seconds.
+Focus releases after an operation. Firmware v3 also disables idle focus after 30 seconds and sleeps each idle driver after 120 seconds.
 Read requests do not prevent sleep. The controller wakes the required motor automatically.
 After release, sleep, or reset, pulse counts do not establish current physical height.
 The next operation uses fresh images and its own relative pulse reference. Objective selection does not require a previous autofocus result.
 Read `autofocus_run` for the current lens, scan phase, score, verified result, completed lenses, and failure reason.
 Its `search_half_range_pulses` is the frozen range for the active or last scan. Saved settings apply to the next command.
 An accepted command or a stationary motor does not establish successful focus.
-Missing markers, a changed camera view, or incomplete calibration can block movement.
-Ask the human to correct these conditions. Do not bypass the profile or manufacture a zero reference.
+An unavailable or unhealthy turret encoder, a lost zero reference, or an incomplete encoder profile can block objective selection and lens-specific autofocus.
+Ask the human to correct these conditions. Do not bypass the profile or manufacture a zero reference. Raw focus movement keeps its own pulse limits and does not require a turret profile or encoder reference.
 
 ## Capabilities and control
 

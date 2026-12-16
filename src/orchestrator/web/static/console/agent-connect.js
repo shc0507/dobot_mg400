@@ -2,7 +2,7 @@
   "use strict";
   const { LabConsole } = window;
   const DOCS = "https://github.com/shc0507/dobot_mg400/blob/main/";
-  const view = { api: null, root: null, timer: null, busy: false, body: null, error: null, owner: null,
+  const view = { api: null, root: null, timer: null, busy: false, body: null, error: null, dismissedError: null, owner: null,
     visible: false, tab: "connections", tabs: {}, panels: {} };
   const i18n = {
     en: {
@@ -14,6 +14,7 @@
       "ac.stream": "Message stream", "ac.connections": "Connected readers", "ac.events": "Saved events for reconnect", "ac.discovery": "Open the data agreement discovery", "ac.samples": "Browse chip records (JSON)",
       "ac.service": "Service", "ac.state": "Cache state", "ac.age": "Cache age", "ac.instance": "Process instance",
       "ac.details": "Observed fields", "ac.missing": "Not published", "ac.wait": "Waiting for cache diagnostics.",
+      "ac.clearMessage": "Clear message",
     },
     zh: {
       "ac.title": "智能体连接", "ac.mode": "连接与控制", "ac.source": "共用设备缓存",
@@ -24,9 +25,14 @@
       "ac.stream": "消息流", "ac.connections": "已连接读取端", "ac.events": "重连可读取的事件", "ac.discovery": "打开数据协议发现接口", "ac.samples": "浏览芯片记录（JSON）",
       "ac.service": "服务", "ac.state": "缓存状态", "ac.age": "缓存时长", "ac.instance": "进程实例",
       "ac.details": "观测字段", "ac.missing": "未发布", "ac.wait": "等待缓存诊断数据。",
+      "ac.clearMessage": "清除消息",
     },
   };
   function age(value) { return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)} s` : "—"; }
+  function clearButton(action) {
+    const button = view.api.el("button", { type: "button", class: "lc-button lc-message-dismiss", text: view.api.t("ac.clearMessage") });
+    button.addEventListener("click", action); return button;
+  }
   function render() {
     if (!view.root) return;
     const { el, t, deviceName } = view.api;
@@ -41,7 +47,9 @@
         el("p", {}, el("a", { href: "api/agent/discovery", target: "_blank", rel: "noopener noreferrer", text: t("ac.discovery") })),
         el("p", {}, el("a", { href: "api/agent/v1/samples?selection=all", target: "_blank", rel: "noopener noreferrer", text: t("ac.samples") }))) : null,
       el("section", { class: "lc-card" }, el("h2", { text: t("ac.source") }),
-        view.error ? el("p", { class: "ac-error", text: view.error }) : null,
+        view.error && view.error !== view.dismissedError ? el("div", { class: "ac-message" },
+          el("p", { class: "ac-error", role: "alert", text: view.error }),
+          clearButton(() => { view.dismissedError = view.error; render(); })) : null,
         view.body ? el("div", { class: "ac-scroll" }, table) : el("p", { text: t("ac.wait") })),
       el("section", { class: "lc-card" }, el("h2", { text: t("ac.details") }),
         el("div", { class: "ac-observations" }, ...(view.body?.services || []).map(row => el("article", {},
@@ -50,8 +58,8 @@
   }
   async function refresh() {
     if (view.busy || !view.visible || view.tab !== "testing") return; view.busy = true;
-    try { view.body = await view.api.request("status"); view.error = null; }
-    catch (error) { view.error = error.message; }
+    try { view.body = await view.api.request("status"); view.error = null; view.dismissedError = null; }
+    catch (error) { if (view.error !== error.message) view.dismissedError = null; view.error = error.message; }
     finally { view.busy = false; render(); }
   }
   function loadOwnerPanel(api) {
@@ -120,10 +128,15 @@
       selectTab("connections");
       loadOwnerPanel(api).then(module => {
         view.owner = module.mount(owner, { testContainer: tests, stopContainer: stops, messageContainer: messages,
+          dismissMessages: true, clearMessageLabel: () => t("ac.clearMessage"),
           request: (path, body) => api.consoleRequest(`/api/agent/control/${path}`, body), changed: status => LabConsole.setAuthority?.(status) });
         if (!view.visible) view.owner.stop();
-      }).catch(error => { owner.textContent = error.message; owner.className = "ac-error"; });
-      api.onLanguage(() => { for (const [node, key] of labels) node.textContent = t(`ac.${key}`); nav.setAttribute("aria-label", t("ac.tabs")); render(); });
+      }).catch(error => {
+        const message = el("p", { class: "ac-error", role: "alert", text: error.message });
+        const clear = clearButton(() => { message.remove(); clear.remove(); });
+        labels.push([clear, "clearMessage"]); owner.replaceChildren(message, clear);
+      });
+      api.onLanguage(() => { for (const [node, key] of labels) node.textContent = t(`ac.${key}`); nav.setAttribute("aria-label", t("ac.tabs")); view.owner?.render(); render(); });
       render(); start();
     },
     show: start, hide: stop,

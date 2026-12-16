@@ -67,6 +67,10 @@
 | 测试代理 | `mg400-twin-proxy.service`：VPN 端口 `8082`，`/etc/mg400/twin-test.Caddyfile` | 转发测试面板、摄像头和紧急备用路径 |
 | 紧急网关 | `mg400-agent-emergency-test.service`：`127.0.0.2:8874` | 独立的固定 Stop 和状态路由 |
 
+测试代理通过 `8082` 提供面板。两个 Console 均通过共享摄像头监听端口 `8081` 读取 `/camera/*` 下的视频流。
+转发面板请求时，代理将上游请求头 `X-MG400-Camera-Port` 设为 `8081`。
+更新代理配置时，保留 `8082` 上现有的紧急 Stop 和状态路由。
+
 两个 Console 共用上方清单中的设备和摄像头服务。共享后端修改可能影响两个面板。
 测试单元不在该清单中。`labctl start all`、`labctl stop all` 和 `labctl status` 不管理或报告它们。
 [紧急网关指南](agent-connect.md#独立-stop-网关)说明开机启动、代理路由、检查和单独重启流程。
@@ -108,7 +112,8 @@ systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecSt
   ```
 
   没有大于 `1280x720` 的摄像头时，可以用 [go2rtc 发布页](https://github.com/AlexxIT/go2rtc/releases/tag/v1.9.14) 的 1.9.14 版。
-- 使用显微镜录像或摄像头 H.264 预览时，主机已安装 `ffmpeg` 和 `ffprobe`。在 Debian 或 Ubuntu 上，`ffmpeg` 软件包提供这两个程序：`apt-get install ffmpeg`。
+- 使用显微镜录像、压缩视频预览或 Arducam B0497 采集时，请安装 `ffmpeg` 和 `ffprobe`。
+  在 Debian 或 Ubuntu 上，运行 `apt-get install ffmpeg` 安装这两个程序。
   ffmpeg 必须为 5.1 或更高版本，因为预览编码使用 `-fps_mode passthrough`。
   使用 NVENC 时，ffmpeg 必须支持 `h264_nvenc` 和 `hevc_nvenc`，主机须安装 NVIDIA 驱动。
 
@@ -205,7 +210,7 @@ systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecSt
 - 只更改控制台静态 JavaScript/CSS 时，不重启服务。
 - 后端代码或模板更改时，重启 `mg400-twin-test`。
 - 下述相机覆盖配置已生效且通过检查时，相机代码或依赖更改会重启 `mg400-camera-preview.service`。
-  此次重启也会停止 go2rtc 和所有相机流，包括显微镜侧视流。只在没有显微镜或视觉任务运行时部署此类更改。
+  此次重启会停止 go2rtc，并中断两个控制台的摄像头视频流。只在没有显微镜或视觉任务运行时部署此类更改。
 
 脚本保留校准配置和运行数据目录。
 部署后，脚本检查服务健康状态，不运行测试。
@@ -287,9 +292,9 @@ systemctl restart mg400-twin-test.service
 
 使用 `mg400-microscope.service`，保持 1 个显微镜设备所有者。
 端口 `8080` 的主控制台和端口 `8082` 的测试控制台共用其端口 `8770` 的 API。
-图像高度后端请使用 `8082` 的显微镜界面。旧版 `8080` 显微镜控件不提供此校准流程。
+请使用 `8082` 的显微镜界面校准 AS5600 物镜转盘。物镜转盘不再使用侧视摄像头。
 
-下方显微镜专用覆盖配置选择 `/opt/mg400-microscope-v2-20261125`，并使用 `/opt/mg400/.venv/bin/python -m microscope`。
+下方的历史覆盖配置示例选择 `/opt/mg400-microscope-v2-20261125`，并使用 `/opt/mg400/.venv/bin/python -m microscope`。
 其他覆盖文件可以选择不同的导入路径。更新或恢复前，先[确认实际后端](#确认实际后端)。
 先复制当前运行源码作为候选目录，再应用经过检查的显微镜修改。保留运行基线中其他开发者的修改。
 主机配置仍位于 `/etc/mg400/mg400.env`。保留所选后端保存的操作设置和校准配置。
@@ -411,7 +416,7 @@ systemctl restart mg400-microscope.service
 服务 `orch` 在 `/opt/mg400/.venv` 中使用 `orchestrator` 依赖组。
 此组含 Flask、waitress，以及自有演示服务所需的 `stage`、`thermal` 和 `furnace` 组。
 安装器准备 `runs` 和 `zones` 目录。它不会生成区域配置，也不会启动服务。
-同一服务还提供主操作面板 [AI Chemistry Console](dashboard.md#ai-chemistry-console)。工作区包括 Overview、Motion、Cameras、Furnace、Sample Transfer、Twin、Agent Connect 和 Optional。Optional 包含 Position Finder (legacy)。运动、加热和气体各有停止操作。
+同一服务还提供主操作面板 [AI Chemistry Console](dashboard.md#ai-chemistry-console)。工作区包括 Overview、Motion、Cameras、Furnace、Sample Search、Sample Transfer、Twin、Agent Connect 和 Optional。Optional 包含 Position Finder (legacy)。运动、加热和气体各有停止操作。
 控制台没有配方运行控制。启动、终止和恢复运行使用[配方服务接口](orchestrator.md#http-服务)。
 
 服务 `proxy` 不增加 Python 依赖组。首次安装时通过 `--caddy PATH` 提供 Caddy 2，并配置[单端口入口](olares.md#单端口代理)。
@@ -552,8 +557,8 @@ VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查�
 | `MG400_PROXY_PORT` | `8080` | 代理端口，范围为 `1024` 到 `65534`。摄像头端口为该值加 1 |
 | `MG400_OPTIONAL_SERVICES` | 空 | 服务清单中的可选服务名称，用逗号分隔 |
 | `MG400_ROBOT_HOST` | `config/robot.toml` 中的地址 | 机械臂地址 |
-| `MG400_CAMERA_DEVICES` | 空 | 1 到 5 个不同的摄像头设备，用逗号分隔。为空时关闭摄像头 |
-| `MG400_CAMERA_MODES` | 空 | 每台设备对应 1 个允许的 `WIDTHxHEIGHT@FPS` 模式，顺序与设备相同 |
+| `MG400_CAMERA_DEVICES` | 空 | 第 1、2、4、5 项填写 1 到 4 个不同的 USB 摄像头路径。第 3 项留空。列表为空时关闭 USB 摄像头 |
+| `MG400_CAMERA_MODES` | 空 | 每台设备对应 1 个允许的 `WIDTHxHEIGHT@FPS` 模式。按设备列表顺序填写，第 3 项同样留空 |
 | `MG400_STAGE_SERIAL` | 空 | Arduino 的串口路径，见 [位移台配置项](stage-panel.md#配置项) |
 | `MG400_VISION_WEIGHTS` | `/var/lib/mg400/models/chip-arm-yolo26s-seg-v1.pt` | 已校验的本地模型权重 |
 | `MG400_VISION_DEVICE` | 空 | CUDA 可用时选 `cuda`，否则选 `cpu` |
@@ -563,17 +568,23 @@ VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查�
 按[炉控配置](furnace.md#配置)配置炉温上限和气体映射。
 按[显微镜指南](microscope.md#契约服务)配置设备选择、调焦限位和相机视频流。
 
-摄像头使用 `/dev/v4l/by-path/` 下不同的设备路径，按 USB 接口区分同型号摄像头。腕部摄像头使用 `/dev/v4l/by-id/` 下的名称。
-摄像头服务只提供已配置的视频流，按设备顺序命名为 `camera1` 到 `camera5`。
-模式列表为空时，普通摄像头使用 `1280x720@30`。配置的 `MG400_MICROSCOPE_SIDE_STREAM` 使用 `3840x2160@30`。
-删除旧的 `MG400_CAMERA_CAPTURE_SIZES` 项。它与 `MG400_CAMERA_MODES` 同时设置时，安装器、`labctl` 和预览服务拒绝运行。
-显式模式列表覆盖这些默认值。数量、路径或模式无效时，安装器在修改主机前退出。
-只有宽度不超过 1280 且高度不超过 720 的流会预加载。
-浏览器关闭后，预加载的流继续采集。更大的流按需启动。
-实验室配置中，`camera1` 使用 `3840x2160@30`，其他 3 台摄像头使用 `1280x720@30`。
-多台摄像头使用大于 `640x480` 的模式时，先安装 [USB 带宽补丁](olares.md#usb-带宽补丁)。
-修改设备或模式后，重新运行安装器，生成新的 `go2rtc.yaml`，再运行 `labctl restart camera vision microscope orch`。未启用 `vision` 时，从命令中去掉 `vision`：`restart` 拒绝未启用的可选服务。
-允许的模式和托盘摄像头配置见[摄像头](olares.md#摄像头)。
+位移台（`camera1`）和插入导轨（`camera2`）使用 `/dev/v4l/by-path/` 下的路径。
+Arducam 坩埚摄像头（`camera4`）和腕部摄像头（`camera5`）使用 `/dev/v4l/by-id/` 下的名称。
+两个列表都用逗号分隔，第 3 项留空（`,,`）。后续各项保持原位。
+服务会跳过旧列表中已停用的 `camera3`，并忽略 `MG400_MICROSCOPE_SIDE_STREAM`。
+
+未指定模式或尺寸时，MJPEG 摄像头使用 `1280x720@30`，Arducam 使用 `1920x1080@30` YUYV。
+设置 `MG400_CAMERA_MODES` 前，先删除 `MG400_CAMERA_CAPTURE_SIZES`。
+两者同时设置时，安装器、`labctl` 和预览服务拒绝运行。
+数量、路径或模式无效时，安装器在修改主机前退出。
+
+Olares 使用 `MG400_CAMERA_MODES=3840x2160@30,1280x720@30,,1920x1080@30,3840x2160@30`。
+go2rtc 持续打开不超过 `1280x720` 的流。无论分辨率多大，Arducam 和腕部摄像头也保持打开。
+按上述配置，浏览器关闭后，`camera2`、`camera4` 和 `camera5` 继续采集。`camera1` 按需启动。
+多台 MJPEG 摄像头使用大于 `640x480` 的模式时，先安装 [USB 带宽补丁](olares.md#usb-带宽补丁)。
+修改设备或模式后，重新运行安装器，生成新的 `go2rtc.yaml`。
+再运行 `labctl restart camera vision microscope orch`。未启用 `vision` 时，从命令中去掉 `vision`。`restart` 拒绝未启用的可选服务。
+设备路径和支持的模式见[摄像头](olares.md#摄像头)。
 
 ## 日常命令
 
@@ -597,7 +608,7 @@ VPN 是访问边界。设备服务不检查令牌。Agent Connect 会话检查�
 | `labctl calibration import microscope DIR` | 导入已有的显微镜校准数据，不覆盖已有文件，见[显微镜](microscope.md) |
 | `labctl run`、`labctl rehearse`、`labctl runs`、`labctl station` | 运行、演练和查看配方，管理工位，见[配方服务](orchestrator.md) |
 | `labctl robot state` | 智能体设备命令组，见[智能体命令行](agent-cli.md) |
-| `labctl camera-url` | 为每台摄像头显示 1 个 `/camera/cameraN.mjpeg` 链接，链接使用代理地址。高于 1280x720 的显微镜侧视流没有链接 |
+| `labctl camera-url` | 为每台已启用的 USB 摄像头显示 1 个 `/camera/cameraN.mjpeg` 链接。链接使用代理地址 |
 | `labctl camera-check` | 依次检查摄像头设备、服务和采集流，见 [摄像头故障](olares.md#摄像头故障) |
 
 `gpu` 以 UID `1000` 运行 `nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv`。

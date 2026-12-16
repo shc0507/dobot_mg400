@@ -112,7 +112,7 @@ def test_connect_negotiates_current_and_legacy_grammar(connect):
 
 
 @pytest.mark.parametrize(
-    "version", ["VERSION other 1.0.0", "VERSION microscope-axes 3.0.0", "ERR BAD"]
+    "version", ["VERSION other 1.0.0", "VERSION microscope-axes 4.0.0", "ERR BAD"]
 )
 def test_unknown_version_is_not_legacy(version):
     port = FakePort(version=version)

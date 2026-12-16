@@ -67,29 +67,47 @@
     return node;
   }
   class OwnerPanel {
-    constructor(container, { request, changed = () => {}, testContainer = null, stopContainer = null, messageContainer = null }) {
+    constructor(container, { request, changed = () => {}, testContainer = null, stopContainer = null, messageContainer = null,
+      dismissMessages = false, clearMessageLabel = () => "Clear message" }) {
       this.container = container; this.request = request; this.changed = changed;
       this.testContainer = testContainer; this.stopContainer = stopContainer;
       this.messageContainer = messageContainer;
+      this.dismissMessages = dismissMessages; this.clearMessageLabel = clearMessageLabel;
       this.status = null; this.invitation = null; this.error = ""; this.busy = false; this.reading = false; this.generation = 0;
       this.copying = false; this.copyMessage = "";
       this.stopPanel = null; this.stopSource = "live";
       this.build(); this.start();
       loadStopPanel().then(module => {
-        this.stopPanel = module.mount(this.nodes.stopPanel, { request: this.request });
+        this.stopPanel = module.mount(this.nodes.stopPanel, { request: this.request, dismissMessages, clearMessageLabel });
         this.stopPanel.setContext(this.stopSource, this.status);
         if (!this.timer) this.stopPanel.stop();
-      }).catch(error => { this.nodes.stopPanel.textContent = error.message; });
+      }).catch(error => { this.stopLoadError = error.message; this.render(); });
     }
     button(text, action, body = () => ({})) {
       return element("button", { type: "button", text, onclick: () => this.action(action, body()) });
     }
+    messageVisible(slot, key) {
+      if (!this.messages) this.messages = new Map();
+      if (this.messages.get(slot)?.key !== key) this.messages.set(slot, { key, dismissed: false });
+      return Boolean(key) && !this.messages.get(slot)?.dismissed;
+    }
+    clearMessage(slot) {
+      const message = this.messages?.get(slot);
+      if (message) message.dismissed = true;
+      this.render();
+    }
+    clearButton(slot) {
+      return element("button", { type: "button", class: "lc-button lc-message-dismiss", text: this.clearMessageLabel?.() || "Clear message",
+        onclick: () => this.clearMessage(slot) });
+    }
     build() {
       const n = this.nodes = {};
-      n.error = element("p", { class: "aoc-error", role: "alert", hidden: true });
+      n.errorText = element("p", { class: "aoc-error", role: "alert" }); n.clearError = this.clearButton("error");
+      n.error = element("div", { class: "aoc-message", hidden: true }, n.errorText, n.clearError);
       n.warning = element("p", { class: "aoc-error", role: "alert", hidden: true });
+      n.clearWarning = this.clearButton("warning");
       n.dismissWarning = this.button("Dismiss warning", "acknowledge-warning");
-      n.warningPanel = element("div", { hidden: true }, n.warning, n.dismissWarning);
+      n.warningPanel = element("div", { hidden: true }, n.warning, element("div", { class: "aoc-actions" }, n.clearWarning, n.dismissWarning));
       n.boundary = element("p", { class: "aoc-boundary", text: "Checking the equipment connection." });
       n.operator = element("strong", { class: "aoc-operator-name", text: "Checking operator…" });
       n.version = element("span", { class: "aoc-help" });
@@ -99,8 +117,10 @@
       n.invitationCode = element("code");
       n.copy = element("button", { type: "button", text: "Copy", onclick: () => this.copy() });
       n.copyStatus = element("span", { class: "aoc-help aoc-copy-status", role: "status" });
+      n.clearCopy = this.clearButton("copy");
+      n.copyMessage = element("div", { class: "aoc-message" }, n.copyStatus, n.clearCopy);
       n.invitation = element("div", { class: "aoc-invitation", hidden: true }, element("strong", { text: "Single-use invitation" }),
-        element("div", { class: "aoc-invitation-row" }, n.invitationCode, n.copy), n.copyStatus,
+        element("div", { class: "aoc-invitation-row" }, n.invitationCode, n.copy), n.copyMessage,
         element("p", { class: "aoc-help", text: "Use this invitation in the PC portal to grant connection access. Grant operator control separately." }));
       n.clients = element("div", { class: "aoc-clients" });
       n.clientCount = element("span", { class: "aoc-help aoc-client-count" });
@@ -138,13 +158,19 @@
     }
     render() {
       const n = this.nodes, state = stateView(this.status);
-      n.error.hidden = !this.error; n.error.textContent = this.error;
+      if (this.status) this.messageIdentity = JSON.stringify([this.status.command_boot_id, this.status.boot_id, state.principal?.id || state.principal?.session_id]);
+      const errorVisible = this.messageVisible("error", this.error ? JSON.stringify([this.messageIdentity, this.messageAttempt, this.error]) : "");
+      n.error.hidden = !this.error || (this.dismissMessages && !errorVisible); n.errorText.textContent = this.error;
+      n.clearError.hidden = !this.dismissMessages || !errorVisible;
       n.boundary.textContent = this.status?.equipment_mode === "physical" ? "Physical equipment · An operator grant permits explicit agent commands." : this.status?.equipment_mode === "simulated" ? "Simulated equipment · Commands use the local simulation." : "Physical commands are unavailable for the current Console contract.";
       const warning = this.status?.watchdog?.active;
+      const warningVisible = this.messageVisible("warning", warning ? JSON.stringify([this.messageIdentity, warning]) : "");
       n.warningPanel.hidden = !warning;
       n.warning.hidden = !warning;
       n.dismissWarning.disabled = !state.manager || this.busy;
       n.warning.textContent = warning ? `${warning.sender?.name ? warning.sender.name + ": " : ""}Agent connection lost. Motion control is released. Furnace follows its existing run/recovery behavior.` : "";
+      if (this.dismissMessages && warning && !warningVisible) n.warning.textContent = `${warning.sender?.name ? warning.sender.name + ": " : ""}Agent connection lost.`;
+      n.clearWarning.hidden = !this.dismissMessages || !warningVisible;
       n.operator.textContent = state.operator ? (state.operator.kind === "human" ? "Human operator" : state.operator.name || state.operator.client_id || "Agent") : "No operator";
       n.version.textContent = this.status ? `Control version: ${this.status.control_epoch ?? "Unknown"}` : "Waiting for connection controls.";
       n.take.disabled = !state.manager || state.mine || this.busy;
@@ -153,19 +179,31 @@
       n.invitation.hidden = !this.invitation;
       n.invitationCode.textContent = formatInvitation(this.invitation?.invitation);
       n.copy.disabled = this.copying || !this.invitation;
-      n.copyStatus.textContent = this.copyMessage; n.copyStatus.hidden = !this.copyMessage;
+      const copyVisible = this.messageVisible("copy", this.copyMessage || "");
+      n.copyStatus.textContent = this.copyMessage; n.copyStatus.hidden = !this.copyMessage || (this.dismissMessages && !copyVisible);
+      n.copyMessage.hidden = n.copyStatus.hidden;
+      n.clearCopy.hidden = !this.dismissMessages || !copyVisible;
+      for (const button of [n.clearError, n.clearWarning, n.clearCopy]) button.textContent = this.clearMessageLabel?.() || "Clear message";
       const clients = state.manager ? (this.status?.clients || []).filter(client => client.status !== "revoked") : [];
       n.clientCount.textContent = `${clients.length} ${clients.length === 1 ? "agent" : "agents"}`;
       this.renderClients(clients, state);
       const simulation = state.simulation;
       const title = !simulation ? "No test running" : state.running ? "Waiting for the next step" : simulation.status === "completed" ? "Test completed" : "Test cancelled";
+      const reasonVisible = this.messageVisible("test", simulation?.reason ? JSON.stringify([this.messageIdentity, simulation.id || simulation.operation_id, simulation.status, simulation.reason]) : "");
       n.test.replaceChildren(...[element("strong", { text: title }), simulation ? element("span", { class: "aoc-help", text: `Steps completed: ${simulation.completed_steps ?? simulation.step ?? 0} / ${simulation.total_steps ?? 3}` }) : null,
-        simulation?.reason ? element("p", { class: "aoc-help", text: simulation.reason }) : null].filter(Boolean));
+        simulation?.reason && (!this.dismissMessages || reasonVisible) ? element("div", { class: "aoc-message" },
+          element("p", { class: "aoc-help", text: simulation.reason }), this.dismissMessages ? this.clearButton("test") : null) : null].filter(Boolean));
       n.start.disabled = !state.mine || state.running || this.busy;
       n.step.disabled = !state.mine || !state.running || this.busy;
       n.stop.disabled = false;
       if (this.status) this.stopSource = this.status.equipment_mode === "simulated" && this.status.physical_commands_enabled === false ? "mock" : "live";
       this.stopPanel?.setContext(this.stopSource, this.status);
+      if (this.stopLoadError) {
+        const visible = this.messageVisible("stopLoad", this.stopLoadError);
+        n.stopPanel.replaceChildren(element("p", { class: "aoc-error", role: "alert", text: "Device Stop controls unavailable." }),
+          ...(!this.dismissMessages || visible ? [element("div", { class: "aoc-message" }, element("p", { class: "aoc-help", text: this.stopLoadError }),
+            this.dismissMessages ? this.clearButton("stopLoad") : null)] : []));
+      }
     }
     clientRow(client, state) {
       const id = client.id || client.client_id, nodes = {};
@@ -241,6 +279,7 @@
       if (this.busy && !stopping) return;
       if (!stopping) this.busy = true;
       const generation = ++this.generation;
+      this.messageAttempt = (this.messageAttempt || 0) + 1;
       this.error = ""; this.render();
       try {
         const result = await this.request(path, body);

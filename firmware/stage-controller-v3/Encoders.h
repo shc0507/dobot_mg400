@@ -3,6 +3,7 @@
 #include <Arduino.h>
 namespace Encoders {
 enum class Health : uint8_t { Ok, Offline, Magnet, Untrusted };
+enum class Recovery : uint8_t { Failed, Preserved, Rebased };
 struct Reading {
   long counts;
   unsigned long sampledAt;
@@ -14,6 +15,7 @@ struct Reading {
 };
 void begin();
 void update();
+void setActive(uint8_t axis, bool active); // Includes calibration, even while waiting for a switch.
 Reading get(uint8_t axis);
 bool refresh(uint8_t axis); // Synchronous fresh read; never restores lost trust.
 // Commit zero for an already-fresh, validated count sample without another I2C read.
@@ -21,7 +23,7 @@ bool refresh(uint8_t axis); // Synchronous fresh read; never restores lost trust
 bool zeroFromSample(uint8_t axis, long sampledCounts);
 bool resetPosition(uint8_t axis); // Fresh healthy/trusted encoder required; no motion.
 // Explicit recovery; resets counts only when continuity was lost.
-bool recover(uint8_t axis, bool allowRebase = true);
+Recovery recover(uint8_t axis, bool allowRebase);
 const __FlashStringHelper *healthName(Health health);
 }
 #endif

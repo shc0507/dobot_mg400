@@ -195,6 +195,11 @@ ACTION_SPECS = [
             {"motor": MOTOR},
             {"motor": "insert"},
             description={
+                "clear_fault": (
+                    "Clear a stopped axis fault without motion. If tracking was lost, this "
+                    "resets that axis to zero and removes both travel limits. Calibrate again "
+                    "before absolute moves."
+                ),
                 "reset_position": (
                     "Set the current position to zero and clear both travel limits. No movement."
                 ),
@@ -351,9 +356,9 @@ ACTION_SPECS = [
         "microscope",
         {"id": {"type": "integer", "enum": [0, 1, 2, 3]}},
         {"id": 0},
-        revision=7,
+        revision=8,
         description=(
-            "Select any objective at the current focus height and align its saved X position. "
+            "Select any objective at the current focus height using its saved encoder rotation. "
             "Prior autofocus and a fixed lens order are not required. "
             "The operator must provide physical clearance. Run autofocus separately if needed."
         ),
@@ -364,9 +369,9 @@ ACTION_SPECS = [
         "microscope",
         {"steps": {"type": "integer", "enum": [-10, -1, 1, 10]}},
         {"steps": 1},
-        revision=6,
+        revision=7,
         description=(
-            "Nudge within the native objective window using the selected X calibration. "
+            "Nudge the encoder-controlled turret within the native objective window. "
             "This does not run autofocus."
         ),
     ),
@@ -376,7 +381,7 @@ ACTION_SPECS = [
         "microscope",
         {"steps": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}},
         {"steps": 1},
-        revision=6,
+        revision=7,
         description=(
             "Move focus by signed quarter-step pulses. Positive pulses raise the objectives. "
             "The saved manual travel budget applies. This invalidates verified focus."
@@ -388,30 +393,20 @@ ACTION_SPECS = [
         "microscope",
         {"mode": string(enum=["local"])},
         {"mode": "local"},
-        revision=8,
+        revision=10,
         description=(
             "Run bounded autofocus on the current lens and verify final sharpness. "
             "Use the current search range for that lens. "
-            "5x first uses its rough starting reference. Lens selection does not run autofocus."
-        ),
-    ),
-    _action(
-        "microscope.rough_focus_5x",
-        "Position 5x near its starting height",
-        "microscope",
-        revision=6,
-        description=(
-            "Use the saved 5x marker Y only for coarse positioning. Requires the 5x lens. "
-            "This does not verify focus or start autofocus."
+            "Start at the operator-prepared height. Lens selection does not run autofocus."
         ),
     ),
     _action(
         "microscope.autofocus_sequence",
         "Focus 5x through 50x",
         "microscope",
-        revision=7,
+        revision=9,
         description=(
-            "Start with the 5x lens. Position it approximately, then autofocus 5x, 10x, 20x "
+            "Start with the 5x lens at the operator-prepared height. Autofocus 5x, 10x, 20x "
             "and 50x in order, using each lens's configured search range. "
             "Advance only after verified focus. Stop on any failure."
         ),
@@ -437,9 +432,7 @@ ACTION_SPECS = [
         {"pulses": {"type": "integer", "minimum": 1, "maximum": MAX_FOCUS_TRAVEL}},
         route="operating-settings",
         command="focus-travel-limit",
-        description=(
-            "Set the manual and rough focus travel budget while microscope work is stopped."
-        ),
+        description=("Set the manual focus travel budget while microscope work is stopped."),
     ),
     _action(
         "microscope.set_stabilization",
@@ -482,9 +475,9 @@ ACTION_SPECS = [
         {"id": IDENTIFIER},
         route="turret",
         command="select",
-        revision=6,
+        revision=7,
         description=(
-            "Activate a human-created calibration profile without moving equipment. "
+            "Activate a human-created encoder turret profile without moving equipment. "
             "Agents cannot create, record, edit, import or delete turret calibration profiles."
         ),
     ),

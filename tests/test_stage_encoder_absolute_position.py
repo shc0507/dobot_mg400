@@ -317,18 +317,21 @@ def test_trusted_fault_clear_keeps_completed_calibration(positioned):
     assert transport.commands[-1] == "goto 0.75"
 
 
-def test_untrusted_recovery_requires_clearing_bounds_and_new_calibration(positioned):
+def test_untrusted_recovery_restores_relative_motion_only(positioned):
     controller, transport, _ = positioned
     state = transport.motors["bottom"]
     state.encoder, state.fault = "untrusted", "tracking"
-    with pytest.raises(ControllerError, match="Clear both travel limits"):
-        controller.clear_fault("bottom")
-    controller.clear_lower_limit("bottom")
-    controller.clear_upper_limit("bottom")
-    controller.clear_fault("bottom")
+    controller.poll()
+    before = controller.snapshot()["reference_revision"]
+    result = controller.clear_fault("bottom")
+    assert result["reference_revision"] > before
+    assert transport.commands == ["motor bottom", "clear recover"]
+    assert not axis(controller)["reference_valid"] and axis(controller)["motion_ready"]
     assert not axis(controller)["positioning_ready"] and axis(controller)["calibration"] == "none"
     with pytest.raises(ControllerError, match="Auto calibrate"):
         controller.move_to_position("bottom", 0, 0.25)
+    controller.move("bottom", "ccw", 0.25, 0.1)
+    assert transport.commands[-1] == "rev 0.1"
 
 
 @pytest.mark.parametrize(

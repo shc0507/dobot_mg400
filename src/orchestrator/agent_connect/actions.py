@@ -195,6 +195,11 @@ ACTION_SPECS = [
             {"motor": MOTOR},
             {"motor": "insert"},
             description={
+                "clear_fault": (
+                    "Clear a stopped axis fault without motion. If tracking was lost, this "
+                    "resets that axis to zero and removes both travel limits. Calibrate again "
+                    "before absolute moves."
+                ),
                 "reset_position": (
                     "Set the current position to zero and clear both travel limits. No movement."
                 ),

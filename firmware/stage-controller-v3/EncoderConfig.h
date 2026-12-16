@@ -19,6 +19,7 @@ constexpr uint32_t I2cClockHz = 400000UL;
 constexpr uint32_t I2cTimeoutUs = 1000UL;
 constexpr uint32_t SampleIntervalMs = 4; // One axis per tick; 12 ms per axis.
 constexpr uint32_t MaxGapMs = 60; // At <=5 shaft rev/s this is < half a turn.
+constexpr uint32_t MaxIdleGapMs = 95; // Idle samples only, with at most sensor noise between them.
 constexpr long CountsPerRotation = 4096;
 // Keep every subtraction of two count positions inside a signed 32-bit long.
 constexpr long CountLimit = 1000000000L;
@@ -38,6 +39,7 @@ static_assert(TopChannel < 8 && InsertChannel < 8 && BottomChannel < 8,
 static_assert(TopChannel != InsertChannel && TopChannel != BottomChannel &&
               InsertChannel != BottomChannel, "Encoders require separate mux channels.");
 static_assert(SampleIntervalMs * 3 < MaxGapMs, "Encoder sample interval is too long.");
+static_assert(MaxIdleGapMs * MaxShaftSpeed < 500, "An idle gap must span less than half a turn.");
 static_assert(MuxAddress >= 0x70 && MuxAddress <= 0x77, "Invalid TCA9548A address.");
 }
 #endif

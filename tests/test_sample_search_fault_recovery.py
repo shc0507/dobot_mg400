@@ -9,9 +9,18 @@ from test_sample_search_scan import scan as scan
 from test_sample_search_scan import start, wait
 from test_sample_search_settlement import Clock
 
+from orchestrator.sample_search.acquisition import LiveAcquisition
 from orchestrator.sample_search.scan_fault_statistics import FaultStatistics
 from orchestrator.sample_search.scan_runtime import ScanRun
 from orchestrator.transfer_motion import motors
+
+
+def test_live_search_recovery_requires_reference_preservation():
+    calls = []
+    console = SimpleNamespace(command=lambda *args: calls.append(args))
+    live = LiveAcquisition(SimpleNamespace(console=console))
+    live.clear_stage_fault("page", "top")
+    assert calls == [("stage", "page", "clear_fault", {"motor": "top", "preserve_reference": True})]
 
 
 def install(scan, monkeypatch):

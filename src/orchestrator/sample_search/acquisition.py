@@ -96,7 +96,11 @@ class LiveAcquisition:
         return self.service.console.read("stage", "api/state", **options)
 
     def clear_stage_fault(self, page, motor):
-        return self.service.console.command("stage", page, "clear_fault", {"motor": motor})
+        # Tracking can fail between the search's last observation and serial dispatch.
+        # A scan must never reset the coordinate system under its saved grid.
+        return self.service.console.command(
+            "stage", page, "clear_fault", {"motor": motor, "preserve_reference": True}
+        )
 
     def microscope(self, *, timeout=None):
         if self.microscope_reader is not None:

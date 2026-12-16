@@ -493,6 +493,85 @@ test("limit clearing and fault reset remain available with an encoder fault", as
   assert.ok(page.root.textContent.includes("Fault: tracking_lost"));
 });
 
+test("live lost tracking can start calibration directly, without clearing limits or enabling normal moves", async () => {
+  for (const [encoder, fault] of [["untrusted", "none"], ["untrusted", "encoder"], ["ok", "encoder"]]) {
+    const stage = calibratedStage();
+    const motor = stage.motors[0];
+    Object.assign(motor, { encoder, fault, available: false, motion_ready: false, positioning_ready: false, calibration: "done" });
+    const page = await mounted({ stage });
+    const { axes, recoveryNote } = page.ws._test.refs();
+    const row = axes.top;
+    assert.match(row.telemetry.textContent, /Live · 20 ms/);
+    assert.doesNotMatch(row.telemetry.textContent, /Feedback stale/);
+    assert.equal(recoveryNote.hidden, encoder !== "untrusted");
+    if (encoder === "untrusted") {
+      assert.equal(row.num.textContent, "—");
+      assert.match(row.limits.textContent, /Position tracking lost/);
+      assert.match(recoveryNote.textContent, /removes both limits.*Auto calibrate/);
+    }
+    for (const key of ["minus", "plus", "holdMinus", "holdPlus", "goto"]) assert.equal(row[key].disabled, true);
+    assert.equal(row.clearFault.disabled, false);
+    assert.equal(row.calibrate.disabled, false);
+    row.calibrate.click();
+    row.calibrate.click();
+    await page.settle();
+    assert.deepEqual(page.calls.filter(call => call[0] === "relay"), [
+      ["relay", "stage", "calibrate", { motor: "top", speed: 0.25 }],
+    ]);
+  }
+});
+
+test("clearing lost tracking restores manual moves only after feedback confirms recovery", async () => {
+  const stage = calibratedStage();
+  const motor = stage.motors[0];
+  Object.assign(motor, { encoder: "untrusted", fault: "encoder", available: false, motion_ready: false, positioning_ready: false });
+  const page = await mounted({ stage });
+  const { axes, recoveryNote } = page.ws._test.refs();
+  const row = axes.top;
+  row.clearFault.click();
+  await page.settle();
+  assert.deepEqual(page.calls.filter(call => call[0] === "relay"), [["relay", "stage", "clear_fault", { motor: "top" }]]);
+  assert.equal(row.holdMinus.disabled, true);
+  assert.equal(row.goto.disabled, true);
+  Object.assign(motor, STAGE.motors[0], { id: "top" });
+  await page.ws._test.refresh();
+  assert.equal(recoveryNote.hidden, true);
+  assert.equal(row.holdMinus.disabled, false);
+  assert.equal(row.minus.disabled, false);
+  assert.equal(row.goto.disabled, true);
+  assert.match(row.limits.textContent, /not calibrated/);
+});
+
+test("calibration recovery keeps control, live feedback, switches and stopped-axis requirements", async () => {
+  for (const [change, clearDisabled] of [
+    [({ stage }) => { stage.locked = true; }, true],
+    [({ owns }) => { owns.pop(); }, true],
+    [({ stage }) => { stage.busy = true; }],
+    [({ stage }) => { stage.auto_calibration = false; }],
+    [({ stage }) => { stage.microstep = 4; }],
+    [({ stage }) => { stage.motors[1].cooldown = 0.4; }],
+    [({ stage }) => { stage.motors[1].mode = "continuous"; }],
+    [({ motor }) => { motor.calibration = "lower"; }, true],
+    [({ motor }) => { motor.warning = "direction_pause"; }],
+    [({ motor }) => { motor.fault = "stall"; }],
+    [({ motor }) => { motor.switch_mask = 3; }],
+    [({ motor }) => { motor.limit_telemetry_age_ms = 1500; }],
+    [({ motor }) => { motor.telemetry_age_ms = 1500; }, true],
+    [({ motor }) => { motor.encoder = "offline"; }, true],
+    [({ motor }) => { motor.encoder = "magnet"; }, true],
+  ]) {
+    const stage = calibratedStage(), owns = ["stage"];
+    const motor = stage.motors[0];
+    Object.assign(motor, { encoder: "untrusted", fault: "encoder", available: false, motion_ready: false, positioning_ready: false });
+    change({ stage, motor, owns });
+    const page = await mounted({ stage, owns });
+    const row = page.ws._test.refs().axes.top;
+    assert.equal(row.calibrate.disabled, true, String(change));
+    if (clearDisabled) assert.equal(row.clearFault.disabled, true, String(change));
+    assert.equal(row.stop.disabled, false);
+  }
+});
+
 test("each visible stage axis row clears only its own fault", async () => {
   const motors = ["bottom", "top", "insert"].map(id => ({ ...STAGE.motors[0], id,
     encoder: "untrusted", fault: "tracking_lost", motion_ready: false }));

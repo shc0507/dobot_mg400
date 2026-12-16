@@ -64,7 +64,18 @@ Auto calibrate clears both bounds before it moves. The seeks ignore limits from 
 
 **Reset position** sets the measured position to 0 and clears both bounds. **Set limit here** records positive coordinates as upper bounds and negative coordinates as lower bounds. It rejects 0. **Clear upper** and **Clear lower** remove only the selected bound. Each change invalidates completed calibration.
 
-Normal switch contact stops travel toward that switch. It permits travel away from it and does not zero the coordinate. Configured soft limits also restrict travel, except during Auto calibrate. Direction pauses and warning counts do not start calibration. **Clear fault** clears feedback faults without moving. Lost tracking with saved bounds requires clearing both bounds before fault recovery.
+Normal switch contact stops travel toward that switch. It permits travel away from it and does not zero the coordinate. Configured soft limits also restrict travel, except during Auto calibrate. Direction pauses and warning counts do not start calibration.
+
+### Recover a lost position
+
+**Position tracking lost** means the encoder reports its angle but the controller cannot confirm the number of turns. **Feedback stale** means the Console lacks a current report. If the encoder is offline or reports a magnet fault, restore the signal first.
+
+In **Motion**, select **Take control**. Wait for the axis to stop. Choose 1 action for that axis.
+
+- For absolute positioning, open **Moves, limits and calibration** and select **Auto calibrate**. The controller recovers tracking and starts the full switch search. Wait for the axis to return to the midpoint.
+- For manual motion, select **Clear fault**. The motor stays still. If tracking was lost, the current position becomes zero. This removes both limits and invalidates calibration. If tracking stayed valid, the controller keeps the position and limits.
+
+Neither action requires you to clear the limits first. Recovery does not resume the interrupted move.
 
 Position, bounds and calibration state reside in Arduino RAM. Reset or power loss invalidates them. Each connect resets the Arduino. After a connect clears bounds or calibration, the service logs a warning. Recalibrate before using saved absolute targets. Sample Transfer stores named coordinates on disk, but a saved profile does not restore the Arduino reference.
 

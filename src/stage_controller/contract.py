@@ -164,6 +164,11 @@ class StageContract:
             "clear_fault",
         ):
             commands[action] = spec(dict(motor=motor))
+        commands["clear_fault"]["params"]["properties"]["preserve_reference"] = parameter(
+            "boolean",
+            default=False,
+            description="Reject lost tracking instead of resetting the coordinate and its limits.",
+        )
         for action in (
             "move",
             "move_guarded",

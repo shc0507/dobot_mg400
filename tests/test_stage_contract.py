@@ -3,9 +3,11 @@
 import math
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from contract_helpers import check_contract
@@ -295,6 +297,70 @@ def test_encoder_controls_use_contract_lease_and_selected_axis(contract, action,
     assert not controller.snapshot()["busy"]
 
 
+def test_lost_tracking_recovery_requires_operator_intent_and_preserves_other_axes(contract):
+    controller, transport, clock, web, _ = contract
+    calibrate(controller, clock)
+    calibrate(controller, clock, "top")
+    transport.commands.clear()
+    transport.motors["bottom"].encoder = "untrusted"
+    controller.poll()
+    before = controller.snapshot()
+    params = controller.describe()["commands"]["clear_fault"]["params"]
+    assert params["properties"]["preserve_reference"]["type"] == "boolean"
+    assert params["required"] == ["motor"]
+    clear = dict(action="clear_fault", motor="bottom")
+    assert post(web, "command", clear).status_code == 409
+    acquire(web)
+    assert post(web, "command", {**clear, "preserve_reference": 1}).status_code == 400
+    assert post(web, "command", {**clear, "preserve_reference": True}).status_code == 409
+    assert transport.commands == []
+    assert transport.motors["bottom"].upper_limit_set
+    response = post(web, "command", clear)
+    assert response.status_code == 202
+    after = response.json["state"]
+    assert after["last_command"]["result"] == "ok"
+    assert after["reference_revision"] > before["reference_revision"]
+    assert after["motors"][1]["reference_valid"]
+    assert not after["motors"][0]["reference_valid"]
+    assert transport.commands == ["motor bottom", "clear recover"]
+
+
+def test_reference_preserving_clear_uses_plain_clear_and_keeps_revision(contract):
+    controller, transport, clock, web, _ = contract
+    calibrate(controller, clock)
+    transport.commands.clear()
+    transport.motors["bottom"].fault = "direction"
+    acquire(web)
+    before = controller.snapshot()
+    clear = dict(action="clear_fault", motor="bottom", preserve_reference=True)
+    response = post(web, "command", clear)
+    assert response.status_code == 202
+    after = response.json["state"]
+    assert after["reference_revision"] == before["reference_revision"]
+    assert after["stop_epoch"] == before["stop_epoch"] + 1
+    assert after["motors"][0]["reference_valid"]
+    assert transport.commands == ["motor bottom", "clear"]
+
+
+def test_tracking_loss_during_reference_preserving_clear_does_not_rebase(contract, monkeypatch):
+    _, transport, _, web, _ = contract
+    acquire(web)
+    state = transport.motors["top"]
+    state.position, state.fault = 0.25, "direction"
+    original = transport.command
+
+    def lose_tracking(command):
+        if command == "motor top":
+            state.encoder = "untrusted"
+        original(command)
+
+    monkeypatch.setattr(transport, "command", lose_tracking)
+    clear = dict(action="clear_fault", motor="top", preserve_reference=True)
+    assert post(web, "command", clear).status_code == 409
+    assert transport.commands == ["motor top", "clear"]
+    assert state.position == 0.25 and state.encoder == "untrusted" and state.fault == "direction"
+
+
 def test_snapshot_uses_encoder_rotations_and_unset_bounds_are_absent(contract):
     controller, transport, clock, _, _ = contract
     state = controller.snapshot()
@@ -422,7 +488,8 @@ def test_stop_can_wait_for_idle_feedback_without_blocking_another_stop(contract,
         assert response == "confirmed"
 
     monkeypatch.setattr(transport, "command", delayed_stop)
-    monkeypatch.setattr("stage_controller.contract.time.sleep", wait_for_feedback)
+    # Keep other service watchdog threads on the real process-wide sleep.
+    monkeypatch.setattr("stage_controller.contract.time", Mock(wraps=time, sleep=wait_for_feedback))
     response = post(web, "stop", {"wait_s": 1})
     assert response.status_code == 200
     assert response.json["stop"] == "confirmed"
@@ -471,7 +538,9 @@ def test_disconnect_during_stop_cannot_hide_motion_or_replace_the_board(
     monkeypatch.setattr(transport, "command", ignore_stop)
     if replace_connection:
         monkeypatch.setattr(controller, "_factory", replace_transport)
-    monkeypatch.setattr("stage_controller.contract.time.sleep", disconnect_during_wait)
+    monkeypatch.setattr(
+        "stage_controller.contract.time", Mock(wraps=time, sleep=disconnect_during_wait)
+    )
     response = post(web, "stop", {"wait_s": 1})
     assert response.json["stop"] == "unconfirmed"
     assert response.json["state"]["locked"] is True

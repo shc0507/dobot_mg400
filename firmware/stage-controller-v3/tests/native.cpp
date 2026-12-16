@@ -321,12 +321,13 @@ void testFaultsAndRecovery() {
   assert(state().rotating && state().fault==Fault::None && state().position<kept);
   MotorControl::stopRotation(); advance(20); assert(!state().rotating);
   finite(.1f);
-  // A longer dropout cannot prove continuity: untrusted, and clear rebases to 0.
+  // A longer dropout during motion requires an explicit rebase even without limits.
   reset(); assert(MotorControl::startHold()); advance(200); online[0]=false; advance(80);
   assert(!state().rotating && state().fault==Fault::Encoder);
   online[0]=true; advance(20);
   assert(state().encoder==Encoders::Health::Untrusted);
-  assert(MotorControl::clearFault()); assert(state().position==0); assert(!state().rotating);
+  assert(!MotorControl::clearFault() && state().fault==Fault::Encoder);
+  assert(MotorControl::clearFault(true)); assert(state().position==0); assert(!state().rotating);
   finite(.1f);
   reset(); assert(MotorControl::rotateRevolutions(1)); advance(100); magnet[0]=false; advance(20);
   assert(!state().rotating && state().fault==Fault::Encoder);
@@ -342,7 +343,8 @@ void testFaultsAndRecovery() {
   assert(!state().rotating && state().fault==Fault::Tracking);
   reset(); online[0]=false; MotorControl::begin();
   assert(!MotorControl::rotateRevolutions(.1f)); online[0]=true; advance(30);
-  assert(!MotorControl::rotateRevolutions(.1f)); assert(MotorControl::clearFault()); finite(.1f);
+  assert(!MotorControl::rotateRevolutions(.1f) && !MotorControl::clearFault());
+  assert(MotorControl::clearFault(true)); finite(.1f);
 }
 void testSlowMovesAndSleep() {
   reset(); assert(MotorControl::setSpeed(.001f));
@@ -439,7 +441,7 @@ void testRegisterReadsAndLiveDiagnostics() {
     shortRaw[0]=shortStatus[0]=false; advance(20);
     // The gap between good samples exceeded MaxGapMs: continuity is not provable.
     assert(Encoders::get(0).health==Encoders::Health::Untrusted);
-    assert(MotorControl::clearFault() && state().position==0);
+    assert(!MotorControl::clearFault() && MotorControl::clearFault(true) && state().position==0);
   }
   reset(); magnet[0]=false; advance(20);
   assert(Encoders::get(0).health==Encoders::Health::Magnet);
@@ -828,9 +830,18 @@ void testLimitTrackingLossAndSerialContract() {
   const long counts=state().positionCounts;
   assert(!MotorControl::clearFault() && !MotorControl::resetPosition() && !MotorControl::setLimit());
   assert(state().positionCounts==counts && state().bounds==3);
-  assert(MotorControl::clearLowerLimit() && !MotorControl::clearFault());
-  assert(MotorControl::clearUpperLimit() && MotorControl::clearFault());
+  const long stopped=pulseCount[0];
+  Serial.input="clear\nclear typo\nclear recover extra\n";
+  advanceLoop(50);
+  assert(Serial.output.find("OK: bottom clear")==std::string::npos);
+  assert(state().fault==Fault::Encoder && state().bounds==3);
+  Serial.input="clear recover\n"; advanceLoop(50);
+  assert(Serial.output.find("OK: bottom clear\r\n")!=std::string::npos);
+  assert(!state().rotating && pulseCount[0]==stopped);
   assert(state().positionCounts==0 && state().bounds==0 && state().fault==Fault::None);
+  assert(state().encoder==Encoders::Health::Ok && state().calibration==Calibration::None);
+  assert(!MotorControl::goToPosition(0) && MotorControl::startHold());
+  MotorControl::stopAll();
   reset(); captureTestBounds(-500,500); online[0]=false; advance(20);
   assert(MotorControl::clearLowerLimit() && MotorControl::clearUpperLimit());
   assert(!MotorControl::resetPosition() && !MotorControl::setLimit());
@@ -1275,6 +1286,82 @@ void finishCalibration(Motor motor,unsigned long limit=15000) {
              <<" fault="<<int(state(motor).fault)<<" pos="<<state(motor).positionCounts<<"\n";
   assert(!state(motor).rotating && state(motor).calibration==Calibration::Done && state(motor).fault==Fault::None);
 }
+void testStationaryEncoderGaps() {
+  // A short interruption on an idle, calibrated axis can retain its exact reference.
+  reset(); plantForCalibration(0); assert(MotorControl::calibrate()); finishCalibration(Bottom);
+  advance(40); assert(Encoders::refresh(0));
+  const auto before=state();
+  const long pulses=pulseCount[0];
+  online[0]=false; advance(73);
+  assert(state().encoder!=Encoders::Health::Ok && !MotorControl::goToPosition(0));
+  online[0]=true; advance(20);
+  assert(state().encoder==Encoders::Health::Ok && state().bounds==3);
+  assert(state().calibration==Calibration::Done && state().positionCounts==before.positionCounts);
+  assert(state().lowerCounts==before.lowerCounts && state().upperCounts==before.upperCounts);
+  assert(MotorControl::clearFault(true) && state().calibration==Calibration::Done);
+  assert(state().positionCounts==before.positionCounts && state().bounds==3 && pulseCount[0]==pulses);
+
+  // Handle wrap at zero and millis rollover, including the exact quiet-gap limit.
+  reset(); clockUs=(uint64_t(UINT32_MAX)-50)*1000; MotorControl::begin();
+  manualPosition(0,15); assert(Encoders::get(0).raw==4095);
+  clockUs+=EncoderConfig::MaxIdleGapMs*1000; physical[0]+=4;
+  assert(Encoders::refresh(0) && state().positionCounts==-19 && Encoders::get(0).raw==3);
+  clockUs+=(EncoderConfig::MaxIdleGapMs+1)*1000;
+  assert(!Encoders::refresh(0) && state().encoder==Encoders::Health::Untrusted);
+  // Good later samples can never recover an already-lost reference by themselves.
+  advance(80); clockUs+=75000;
+  assert(!Encoders::refresh(0) && !MotorControl::clearFault());
+  reset(); clockUs+=75000; physical[0]+=5;
+  assert(!Encoders::refresh(0) && state().encoder==Encoders::Health::Untrusted);
+
+  // Motion or calibration anywhere inside the interval excludes the idle exception,
+  // even if Stop was pressed before the next successful sample and the angle is unchanged.
+  for(bool calibrating: {false,true}) {
+    reset();
+    if(calibrating) { analogInputs[0]=250; assert(MotorControl::calibrate()); }
+    else assert(MotorControl::startHold());
+    online[0]=false; advance(10); MotorControl::stopAll(); advance(65);
+    online[0]=true; advance(20);
+    assert(!state().rotating && state().encoder==Encoders::Health::Untrusted);
+  }
+  // A held motor faulting at 60 ms cannot recover when the driver becomes idle.
+  reset(); jammed[0]=true; assert(MotorControl::startHold());
+  online[0]=false; advance(73); online[0]=true; advance(20);
+  assert(!state().rotating && state().fault==Fault::Encoder && state().encoder==Encoders::Health::Untrusted);
+  assert(state(Motor::Top_Motor).encoder==Encoders::Health::Ok);
+}
+void testDirectEncoderRecovery() {
+  for(bool moving: {false,true}) {
+    reset(); plantForCalibration(0); assert(MotorControl::calibrate()); finishCalibration(Bottom);
+    if(moving) { assert(MotorControl::goToPosition(.04f)); advance(100); }
+    online[0]=false; advance(120);
+    const auto failed=state();
+    const long pulses=pulseCount[0];
+    assert(!failed.rotating && failed.fault==(moving ? Fault::Encoder : Fault::None));
+    assert(!MotorControl::calibrate() && !MotorControl::clearFault(true));
+    online[0]=true; magnet[0]=false;
+    assert(!MotorControl::calibrate() && !MotorControl::clearFault(true));
+    assert(state().fault==failed.fault && state().bounds==3 && state().calibration==Calibration::Done);
+    assert(state().positionCounts==failed.positionCounts && pulseCount[0]==pulses);
+    magnet[0]=true; advance(20);
+    assert(state().encoder==Encoders::Health::Untrusted && !MotorControl::clearFault());
+    // No separate clear or limit edit before starting a new switch calibration.
+    Serial.output.clear(); Serial.input="calibrate\n"; advanceLoop(5);
+    assert(Serial.output.find("OK: bottom calibrate\r\n")!=std::string::npos);
+    assert(state().calibration==Calibration::Lower && state().fault==Fault::None && state().bounds==0);
+    assert(!MotorControl::clearFault(true));
+    finishCalibration(Bottom);
+    assert(state().bounds==3 && state().lowerCounts==0 && std::labs(state().upperCounts-1000)<=8);
+    assert(MotorControl::goToPosition(.04f)); finish();
+  }
+  // A healthy encoder after an encoder-only fault is also eligible.
+  reset(); plantForCalibration(0); MotorControl::motors[0].fault=Fault::Encoder;
+  assert(MotorControl::calibrate()); finishCalibration(Bottom);
+  for(Fault fault: {Fault::Stall,Fault::Direction,Fault::Tracking,Fault::Timeout}) {
+    MotorControl::motors[0].fault=fault;
+    assert(!MotorControl::calibrate() && state().fault==fault && state().bounds==3);
+  }
+}
 void testAutonomousCalibrationAllAxesAndSavedSettings() {
   const char *names[]={"bottom","top","insert"};
   for(uint8_t axis=0;axis<3;++axis) for(Direction saved: {Direction::Clockwise,Direction::Counterclockwise}) {
@@ -1505,10 +1592,12 @@ void testAbsoluteEligibilityAndSignedSerialParsing() {
   // One failed transaction keeps trust: the calibrated axis stays usable without a rebase.
   assert(MotorControl::goToPosition(state().position));
   assert(state().calibration==Calibration::Done && state().bounds==3 && !state().rotating);
-  // A gap longer than MaxGapMs loses tracking; bounds then block the clear.
-  online[0]=false; advance(80); online[0]=true; advance(20);
+  // A long gap loses tracking. Only operator recovery may rebase and discard bounds.
+  online[0]=false; advance(120); online[0]=true; advance(20);
   assert(state().encoder==Encoders::Health::Untrusted);
   assert(!MotorControl::clearFault() && !MotorControl::goToPosition(state().position));
+  assert(MotorControl::clearFault(true));
+  assert(state().bounds==0 && state().calibration==Calibration::None && !MotorControl::goToPosition(0));
 }
 void testAbsoluteCancellationFaultsAndSelectionIsolation() {
   for(int interruption=0;interruption<3;++interruption) {
@@ -1684,7 +1773,7 @@ void testHeldDirectionHistoryAndCalibrationReset() {
   assert(state().directionWarnings==6 && state().calibration==Calibration::Cancelled);
   assert(MotorControl::calibrate()); online[0]=false; advance(80);
   assert(state().directionWarnings==6 && state().calibration==Calibration::Failed);
-  online[0]=true; advance(20); assert(MotorControl::clearFault());
+  online[0]=true; advance(20); assert(MotorControl::clearFault(true));
   assert(MotorControl::calibrate()); finishCalibration(Bottom);
   assert(state().directionWarnings==0 && state().calibration==Calibration::Done);
   MotorControl::motors[0].directionWarnings=65535; // Saturation boundary, without65535 physical episodes.
@@ -1709,7 +1798,7 @@ void testHeldDirectionHistoryAndCalibrationReset() {
                       uint64_t(UINT32_MAX)+3000}) {
     clockUs=time*1000; MotorControl::update();
   }
-  assert(MotorControl::clearFault() && state().directionWarnings==2);
+  assert(MotorControl::clearFault(true) && state().directionWarnings==2);
   assert(MotorControl::startHold()); injectHeldReverse(0,40);
   assert(state().directionWarnings==3 && state().directionPaused && state().fault==Fault::None);
 }
@@ -1943,6 +2032,10 @@ int main(int argc, char **argv) {
   std::cout<<"finite/legacy/held limits, each-pulse physical boundaries, jitter and inward recovery passed\n";
   testLimitTrackingLossAndSerialContract();
   std::cout<<"lost tracking with limits, safe fault recovery and direct serial limit protocol passed\n";
+  testStationaryEncoderGaps();
+  std::cout<<"idle gap recovery, wrap, drift limits, prior loss and active motion exclusion passed\n";
+  testDirectEncoderRecovery();
+  std::cout<<"direct recalibration, encoder recovery, invalid sensor and unrelated fault rejection passed\n";
   testSixAnalogSwitchesAndThresholds();
   std::cout<<"six analog switches, thresholds, startup interlocks, independent stops and inward escape passed\n";
   testSwitchBounceResetEscapeAndCorrection();

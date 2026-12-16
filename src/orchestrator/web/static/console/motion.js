@@ -65,11 +65,27 @@
     return result;
   }
 
-  function encoderFresh(stage, motor) {
+  // A live report can carry an untrusted turn count. Keep it out of motion and position displays.
+  function telemetryFresh(stage, motor) {
     const elapsed = stage?._receivedAt ? Math.max(0, Date.now() - stage._receivedAt) : 0;
     const fresh = age => typeof age === "number" && Number.isFinite(age) && age >= 0 && age + elapsed <= 1000;
-    return Boolean(stage?.connected && stage.closed_loop && motor?.encoder === "ok"
+    return Boolean(stage?.connected && stage.closed_loop && motor
       && (!stage.telemetry_streaming || fresh(motor.telemetry_age_ms)));
+  }
+
+  function encoderFresh(stage, motor) {
+    return motor?.encoder === "ok" && telemetryFresh(stage, motor);
+  }
+
+  // Only calibration can move an axis that has lost its turn count. The controller
+  // checks the encoder again before starting the switch search.
+  function canRecoverByCalibration(stage, motor, mask) {
+    const lost = motor.encoder === "untrusted" && motor.fault === "none";
+    const encoderFault = motor.fault === "encoder" && ["ok", "untrusted"].includes(motor.encoder);
+    return (lost || encoderFault) && !stage.busy && !stage.fault
+      && stage.microstep === (stage.required_microstep ?? 8) && [0, 1, 2].includes(mask)
+      && stage.motors.every(axis => axis.mode === "idle" && !(axis.cooldown > 0)
+        && axis.warning !== "direction_pause" && !["lower", "upper", "center"].includes(axis.calibration));
   }
 
   /** Measured positions and configured travel ranges, in shaft rotations. */
@@ -389,6 +405,8 @@
       "axis.limits": "Limits {lower} → {upper} rot · {calibration}",
       "axis.live": "Live · {age} ms",
       "axis.stale": "Feedback stale",
+      "axis.trackingLost": "Position tracking lost",
+      "axis.recovery": "After tracking loss, Clear fault sets this axis to zero and removes both limits. For absolute moves, choose {section} → {calibrate}.",
       "axis.polled": "Polled feedback",
       "axis.encoder": "Encoder {encoder} · {speed} rot/s",
       "axis.switches": "Switches: {switches}",
@@ -521,6 +539,8 @@
       "axis.limits": "限位 {lower} → {upper} 圈 · {calibration}",
       "axis.live": "实时 · {age} 毫秒",
       "axis.stale": "反馈过期",
+      "axis.trackingLost": "位置跟踪丢失",
+      "axis.recovery": "位置跟踪丢失后，清除故障会将该轴当前位置设为零，并清除上下限。要恢复绝对定位，请选择“{section}” → “{calibrate}”。",
       "axis.polled": "轮询反馈",
       "axis.encoder": "编码器 {encoder} · {speed} 圈/秒",
       "axis.switches": "开关：{switches}",
@@ -1272,8 +1292,10 @@
         onclick: () => { if (sh.on) stageOff(); else if (api.owns("stage")) { sh.on = true; renderHold(); } },
       }, el("span", { class: "mo-knob", "aria-hidden": "true" }), el("span", { text: t("stage.keys") }));
       refs.zeroNote = el("p", { class: "mo-reason", hidden: true, text: t("stage.encoderRequired") });
+      refs.recoveryNote = el("p", { class: "mo-encoder-warning", role: "status", hidden: true,
+        text: t("axis.recovery", { section: t("fold.stage"), calibrate: t("axis.calibrate") }) });
       refs.setupNeed = el("p", { class: "mo-reason", hidden: true, text: t("stage.needControl") });
-      refs.stageBody.replaceChildren(refs.zeroNote, ...rows);
+      refs.stageBody.replaceChildren(refs.zeroNote, ...rows, refs.recoveryNote);
       refs.namedBlock.hidden = true;
       refs.namedBlock.replaceChildren();
       refs.poseBlock.hidden = true;
@@ -1690,7 +1712,8 @@
       for (const motor of stage?.motors || []) {
         const row = refs.axes?.[motor.id];
         if (!row) continue;
-        const fresh = encoderFresh(stage, motor);
+        const live = telemetryFresh(stage, motor);
+        const fresh = live && motor.encoder === "ok";
         const calibrating = ["lower", "upper", "center"].includes(motor.calibration);
         const state = axisState(motor);
         row.state.textContent = calibrating ? t("axis.cal." + motor.calibration) : state.key === "axis.idle" ? "" : t(state.key);
@@ -1703,7 +1726,7 @@
         const switchFresh = typeof motor.limit_telemetry_age_ms === "number" && motor.limit_telemetry_age_ms >= 0 && motor.limit_telemetry_age_ms + elapsed <= 1000;
         const mask = stage.home_switches && switchFresh && Number.isInteger(motor.switch_mask) ? motor.switch_mask : null;
         const switches = t("axis.switch" + ({ 0: "None", 1: "Upper", 2: "Lower", 3: "Both" }[mask] || "Unknown"));
-        const telemetry = !fresh ? t("axis.stale") : stage.telemetry_streaming ? t("axis.live", { age: Math.round(motor.telemetry_age_ms) }) : t("axis.polled");
+        const telemetry = !live ? t("axis.stale") : stage.telemetry_streaming ? t("axis.live", { age: Math.round(motor.telemetry_age_ms) }) : t("axis.polled");
         row.telemetry.textContent = telemetry + " · " + t("axis.encoder", { encoder: motor.encoder || "unknown", speed: fixed(motor.measured_speed, 3) })
           + " · " + t("axis.switches", { switches })
           + (motor.fault && motor.fault !== "none" ? " · " + t("axis.fault", { fault: motor.fault }) : "");
@@ -1716,7 +1739,7 @@
         row.limits.textContent = t("axis.limits", {
           lower: motor.lower_limit_set ? fixed(motor.lower_limit_rotations, 3) : "—",
           upper: motor.upper_limit_set ? fixed(motor.upper_limit_rotations, 3) : "—",
-          calibration: t("axis.cal." + (motor.calibration || "none")),
+          calibration: motor.encoder === "untrusted" ? t("axis.trackingLost") : t("axis.cal." + (motor.calibration || "none")),
         });
         row.details.textContent = t("axis.encoderDetails", { raw: motor.encoder_raw ?? "—", channel: motor.encoder_channel ?? "—",
           magnet: motor.magnet_status ?? "—", remaining: fixed(motor.remaining_rotations, 3), tolerance: fixed(motor.tolerance, 4) });
@@ -1730,13 +1753,15 @@
         row.setLimit.disabled = !canSetup || !fresh || !stage.travel_limits || !known || motor.position_rotations === 0;
         row.clearUpper.disabled = !canSetup || !stage.travel_limits || motor.upper_limit_set !== true;
         row.clearLower.disabled = !canSetup || !stage.travel_limits || motor.lower_limit_set !== true;
-        row.clearFault.disabled = !canSetup;
-        row.calibrate.disabled = !canStep || !stage.auto_calibration;
+        row.clearFault.disabled = !canSetup || !live || !["ok", "untrusted"].includes(motor.encoder);
+        const canRecover = canSetup && live && canRecoverByCalibration(stage, motor, mask);
+        row.calibrate.disabled = !stage.auto_calibration || !(canStep || canRecover);
         row.goto.disabled = !canStep || motor.positioning_ready !== true;
         row.speedInput.setAttribute("title", t("axis.maxSpeed", { speed: stageSpeedLimit(stage, motor) }));
       }
       if (refs.stageKb) refs.stageKb.disabled = !sh.on && !stageReady;
       if (refs.zeroNote) refs.zeroNote.hidden = !stage?.connected || stage.closed_loop === true;
+      if (refs.recoveryNote) refs.recoveryNote.hidden = !stage?.motors?.some(motor => motor.encoder === "untrusted" && telemetryFresh(stage, motor));
       if (refs.setupNeed) refs.setupNeed.hidden = !stage?.connected || ownsStage;
       renderHold();
       commandMessage("stageLast", "stage", stage?.last_command, stage ? lastText("stage", stage.last_command) : "");

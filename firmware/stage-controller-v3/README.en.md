@@ -36,6 +36,8 @@ Relative moves and holds use measured rotations. Absolute moves require complete
 
 The default speed and acceleration are 0.25 rotations/s and 0.25 rotations/s². The speed limit is 960 pulses/s: 0.6 rotations/s at 200 full steps per revolution. The main loop sends STEP pulses. When a loop pass is late, the next pulse keeps the original pulse timing, so short delays do not lower the rate. A pulse that is more than 1 interval late restarts the timing and sends no burst. The home switches use ADC prescaler 16, about 13 µs per read. Held motion needs up to 1.25 times its speed to correct a following error. A higher limit makes long holds stop with a `tracking` fault. A finite move has no rate correction and can run a few percent slower than the requested speed. Drivers sleep after 10 s idle. A wake can move a shaft up to 2 full steps. The reverse-direction check allows this movement in the first move after a wake. A move stops with a `stall` fault after at least 1.5 s and 0.05 rotations of pulses without encoder movement in the pulse direction. Back-and-forth movement at an obstruction does not count. Held motion and seeks catch up after an obstruction at no more than 1.25 times the requested speed. A failed encoder read does not stop a move or lose tracking. The firmware uses the last good sample. If the gap between good samples exceeds 60 ms, the move stops with an `encoder` fault and tracking is lost. Encoder feedback continues while a shaft moves manually. No active position hold runs after a move completes.
 
+The controller can retain the count across a gap longer than 60 ms and at most 95 ms only while idle. Both samples must have valid magnet readings. The shaft angle must change by at most 4 counts, including across zero. A gap that overlaps a move or a calibration keeps the 60 ms limit. A later idle reading cannot restore a lost count.
+
 Positions and bounds are in RAM. Arduino reset or power loss invalidates them. Recalibrate before using absolute targets. A single-turn AS5600 cannot recover rotations made while power was off.
 
 ## Serial interface
@@ -52,6 +54,10 @@ stop all
 ```
 
 Wait for calibration completion before sending `goto`. The target must be within the measured span. Other commands include `dir`, `rev`, `hold`, `keepalive`, `stop`, `reset`, `setlimit`, `clearupper`, `clearlower` and `clear`. A hold requires keepalive within 1 s.
+
+Use `clear` to clear a fault and keep a trusted position. If tracking was lost, `clear` rejects the request. Use `clear recover` to permit a new zero on the stopped axis. The controller checks the sensor again. Only a reset of the turn count removes both bounds and invalidates calibration. The motor stays still.
+
+Use `calibrate` directly to recover tracking and start the switch search. The controller can clear an encoder fault during this operation. An unavailable encoder, a magnet fault or an unrelated motor fault prevents the search.
 
 Capability lines identify supported behavior. The Console requires the encoder, coordinate, calibration and positioning capabilities before enabling the corresponding controls. Do not send the new motion commands to legacy pulse firmware.
 

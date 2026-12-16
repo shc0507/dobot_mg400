@@ -136,6 +136,12 @@ float motionSpeed(const MotorState &m) {
   return calibrating(m) ? minimum(m.speed, EncoderConfig::CalibrationMaxSpeed) : m.speed;
 }
 bool canConfigure() { return initialized && selectedState().mode == Mode::Idle && !calibrating(selectedState()); }
+void discardBounds(MotorState &m) {
+  m.minimumCounts = -EncoderConfig::CountLimit;
+  m.maximumCounts = EncoderConfig::CountLimit;
+  m.bounds = 0;
+  m.calibration = Calibration::None;
+}
 uint8_t decodeSwitch(uint16_t raw) { return raw < 100 ? 2 : raw < 700 ? 1 : 0; }
 uint8_t switchMask(uint8_t index) {
   // A released upper contact rises through the lower band. While the upper contact is
@@ -162,6 +168,7 @@ bool targetAllowed(const MotorState &m, long current, long target) {
 }
 void halt(MotorState &m) {
   m.stepper->setCurrentPosition(0); // Internal pulse count is local to each motion.
+  if (!calibrating(m)) Encoders::setActive(static_cast<uint8_t>(&m - motors), false);
   if (m.mode != Mode::Idle) m.idleSinceMs = millis();
   m.mode = Mode::Idle;
   m.held = false;
@@ -178,6 +185,7 @@ void halt(MotorState &m) {
 }
 void endCalibration(MotorState &m, Calibration result) {
   if (!calibrating(m)) return;
+  Encoders::setActive(static_cast<uint8_t>(&m - motors), false);
   m.calibration = result;
   if (result == Calibration::Done) m.directionWarnings = 0;
   m.direction = m.savedDirection;
@@ -234,6 +242,7 @@ void updateSwitches() {
   for (uint8_t i = 0; i < 3; ++i) sampleSwitch(i);
 }
 void wake(MotorState &m) {
+  Encoders::setActive(static_cast<uint8_t>(&m - motors), true);
   if (m.power != Power::Sleeping) return;
   digitalWrite(m.sleepPin, HIGH);
   m.wakeStartedUs = micros();
@@ -541,7 +550,7 @@ void begin() {
     m.direction = Direction::Clockwise;
     m.mode = Mode::Idle;
     m.fault = Fault::None;
-    m.calibration = Calibration::None;
+    discardBounds(m);
     m.speed = 0.25f;
     m.acceleration = 0.25f;
     m.stepsPerRevolution = 200;
@@ -550,9 +559,6 @@ void begin() {
     m.directionPauseSamples = 0;
     m.directionWarnings = 0;
     m.lastWarningMs = m.previousWarningMs = 0;
-    m.minimumCounts = -EncoderConfig::CountLimit;
-    m.maximumCounts = EncoderConfig::CountLimit;
-    m.bounds = 0;
     m.samplePulses = 0;
     digitalWrite(m.pins.step, LOW);
     digitalWrite(m.pins.dir, HIGH);
@@ -733,15 +739,16 @@ bool keepHoldAlive() {
   return true;
 }
 bool calibrate() {
-  if (!canConfigure() || selectedState().fault != Fault::None) return false;
+  if (!canConfigure()) return false;
+  MotorState &m = selectedState();
+  if (m.fault != Fault::None && m.fault != Fault::Encoder) return false;
   const uint8_t index = static_cast<uint8_t>(selected);
   sampleSwitch(index);
-  if (switchMask(index) == 3 || selectedState().fault != Fault::None || !Encoders::refresh(index))
+  if (switchMask(index) == 3 || Encoders::recover(index, true) == Encoders::Recovery::Failed)
     return false;
-  MotorState &m = selectedState();
-  m.minimumCounts = -EncoderConfig::CountLimit;
-  m.maximumCounts = EncoderConfig::CountLimit;
-  m.bounds = 0;
+  m.fault = Fault::None;
+  discardBounds(m);
+  Encoders::setActive(index, true); // Also covers a seek waiting on an already pressed switch.
   m.savedDirection = m.direction;
   m.calibration = Calibration::Lower;
   beginSearch(m);
@@ -755,10 +762,13 @@ void stopAll() {
     halt(motors[i]); endCalibration(motors[i], Calibration::Cancelled);
   }
 }
-bool clearFault() {
-  if (!canConfigure() || !Encoders::recover(static_cast<uint8_t>(selected), selectedState().bounds == 0))
-    return false;
-  selectedState().fault = Fault::None;
+bool clearFault(bool recoverLost) {
+  if (!canConfigure()) return false;
+  MotorState &m = selectedState();
+  const auto result = Encoders::recover(static_cast<uint8_t>(selected), recoverLost);
+  if (result == Encoders::Recovery::Failed) return false;
+  if (result == Encoders::Recovery::Rebased) discardBounds(m);
+  m.fault = Fault::None;
   return true;
 }
 bool resetPosition() {
@@ -766,11 +776,7 @@ bool resetPosition() {
   const uint8_t index = static_cast<uint8_t>(selected);
   sampleSwitch(index);
   if (!Encoders::resetPosition(index)) return false;
-  MotorState &m = selectedState();
-  m.minimumCounts = -EncoderConfig::CountLimit;
-  m.maximumCounts = EncoderConfig::CountLimit;
-  m.bounds = 0;
-  m.calibration = Calibration::None;
+  discardBounds(selectedState());
   return true;
 }
 bool setLimit() {

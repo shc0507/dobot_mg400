@@ -257,6 +257,11 @@ def motion_limit_error(state: MotorStatus, direction: str, rotations=None) -> st
     return None
 
 
+def calibration_feedback_ready(state: MotorStatus) -> bool:
+    """Only an explicit switch calibration can begin with lost encoder tracking."""
+    return state.encoder in ("ok", "untrusted") and state.fault in ("none", "encoder")
+
+
 def has_calibrated_range(state: MotorStatus) -> bool:
     return bool(
         state.calibration == "done"
@@ -1113,6 +1118,16 @@ class DemoTransport:
         self.positive_direction = "ccw"
         self._encoder_origins = dict.fromkeys(MOTOR_IDS, 0.0)
 
+    def _reset_position(self, state):
+        physical_sign = 1 if state.positive_direction == "cw" else -1
+        self._encoder_origins[state.id] += state.position * physical_sign
+        state.position = state.remaining = state.measured_speed = 0.0
+        state.lower_limit, state.upper_limit = limit_defaults(
+            state.lower_limit_direction, state.positive_direction
+        )
+        state.lower_limit_set = state.upper_limit_set = False
+        state.calibration = "none"
+
     def _start_calibration_phase(self, motor, phase, started, speed):
         state = self.motors[motor]
         original_direction = self.calibrations.get(motor, {}).get(
@@ -1283,14 +1298,14 @@ class DemoTransport:
         now = self.clock()
         for motor, (started, start, deadline) in list(self.holds.items()):
             state = self.motors[motor]
+            if state.encoder != "ok" or state.fault != "none":
+                self._end_hold(motor, state.fault if state.fault != "none" else "encoder")
+                continue
             if self._contact_blocks(state):
                 self._end_hold(motor)
                 continue
             pause = self._hold_pauses.get(motor)
             if pause is not None:
-                if state.encoder != "ok" or state.fault != "none":
-                    self._end_hold(motor, state.fault if state.fault != "none" else "encoder")
-                    continue
                 if now >= deadline:
                     self._end_hold(motor)
                     continue
@@ -1334,9 +1349,7 @@ class DemoTransport:
                 self._end_hold(motor)
         for motor, (started, duration, start, delta) in list(self.moves.items()):
             state = self.motors[motor]
-            if motor in self._absolute_directions and (
-                state.encoder != "ok" or state.fault != "none"
-            ):
+            if state.encoder != "ok" or state.fault != "none":
                 if state.fault == "none":
                     state.fault = "encoder"
                 state.mode, state.remaining, state.measured_speed = "idle", 0.0, 0.0
@@ -1435,10 +1448,13 @@ class DemoTransport:
                 and state.lower_limit_direction == "cw"
             ):
                 raise CommandRejected("Upload firmware with automatic switch calibration support.")
-            if state.encoder != "ok" or state.fault != "none":
-                raise CommandRejected("A healthy, trusted encoder with no fault is required.")
+            if not calibration_feedback_ready(state):
+                raise CommandRejected("Restore encoder feedback and resolve other faults first.")
             if state.switch_mask == 3:
                 raise CommandRejected("Resolve the conflicting home-switch signals first.")
+            if state.encoder == "untrusted":
+                self._reset_position(state)
+            state.encoder, state.fault = "ok", "none"
             state.lower_limit, state.upper_limit = limit_defaults(
                 state.lower_limit_direction, state.positive_direction
             )
@@ -1451,13 +1467,7 @@ class DemoTransport:
             if verb in ("reset", "setlimit") and state.encoder != "ok":
                 raise CommandRejected("A healthy, trusted encoder is required.")
             if verb == "reset":
-                physical_sign = 1 if state.positive_direction == "cw" else -1
-                self._encoder_origins[state.id] += state.position * physical_sign
-                state.position = state.remaining = state.measured_speed = 0.0
-                state.lower_limit, state.upper_limit = limit_defaults(
-                    state.lower_limit_direction, state.positive_direction
-                )
-                state.lower_limit_set = state.upper_limit_set = False
+                self._reset_position(state)
             elif verb == "setlimit":
                 count = round(state.position * ENCODER_COUNTS_PER_ROTATION)
                 position = count / ENCODER_COUNTS_PER_ROTATION
@@ -1494,17 +1504,14 @@ class DemoTransport:
             state.calibration = "none"
             return
         if verb == "clear":
-            if state.encoder in ("offline", "magnet"):
+            if argument not in ("", "recover"):
+                raise CommandRejected("Invalid clear option.")
+            if state.encoder not in ("ok", "untrusted"):
                 raise CommandRejected("Restore the encoder connection and magnet first.")
             if state.encoder == "untrusted":
-                if state.lower_limit_set or state.upper_limit_set:
-                    raise CommandRejected(
-                        "Position tracking was lost. Clear both travel limits before clearing "
-                        "the encoder fault."
-                    )
-                physical_sign = 1 if state.positive_direction == "cw" else -1
-                self._encoder_origins[state.id] += state.position * physical_sign
-                state.position = 0.0
+                if argument != "recover":
+                    raise CommandRejected("Position tracking was lost. Use clear recover.")
+                self._reset_position(state)
             state.encoder = "ok"
             state.fault = "none"
             return

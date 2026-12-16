@@ -932,10 +932,13 @@ class SampleSearchManager:
                 if action == "autofocus" and not (state.get("autofocus_run") or {}).get("verified"):
                     raise ValueError("Autofocus completed without verified focus evidence.")
             check()
+            # Stop takes the fence through cancel(). Read the stage before taking it,
+            # so that Stop never waits for a device read.
+            stage = self.adapter.stage() if action == "autofocus" else None
             with self.lock, self.fence:
                 self._assert_token(job["page"], job["token"])
                 if action == "autofocus":
-                    session["focus_evidence"] = focus_evidence(self.adapter.stage(), state)
+                    session["focus_evidence"] = focus_evidence(stage, state)
                 elif action == "objective":
                     session["focus_evidence"] = None
                 if observation:

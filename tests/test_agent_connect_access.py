@@ -226,6 +226,8 @@ def test_same_origin_and_server_clients_keep_original_page_identity(rig):
         ("/api/console/stop/furnace", {}),
         ("/api/console/ws/process/gas-stop", {"channel_index": 0}),
         ("/api/console/ws/sample-transfer/stop", {}),
+        ("/api/console/ws/sample-search/stop", {}),
+        ("/api/console/ws/sample-search/scan/stop", {}),
         ("/api/console/ws/motion/stage/release", {"id": "hold-test"}),
         ("/api/console/ws/motion/keys", {"seq": 9, "held": []}),
     ],

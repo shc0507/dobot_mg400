@@ -856,7 +856,12 @@ def test_xy_actions_preserve_native_command_rejection(xy_live, monkeypatch, erro
 
 
 def test_action_revisions_include_independent_xy_and_numeric_robot_jog():
-    changed = {action for action, _ in XY_ACTIONS} | {"robot.jog"}
+    # stage.calibrate and stage.clear_fault changed for recovery from lost encoder tracking.
+    changed = {action for action, _ in XY_ACTIONS} | {
+        "robot.jog",
+        "stage.calibrate",
+        "stage.clear_fault",
+    }
     microscope = {
         "turret.select",
         "microscope.objective_nudge",

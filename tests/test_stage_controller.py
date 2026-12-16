@@ -325,7 +325,9 @@ def test_configured_serial_is_the_only_port_offered(stage_usb, tmp_path):
         opened.append(device)
         return RecordingTransport(Clock())
 
-    controller = MotorController(serial=stage_usb["arduino"], transport_factory=open_port)
+    controller = MotorController(
+        serial=stage_usb["arduino"], transport_factory=open_port, config=tmp_path / "stage.toml"
+    )
     # The by-id link resolves to its ttyACM device, and the link is the device offered.
     assert controller.ports() == [{"device": stage_usb["arduino"], "description": "Arduino Uno"}]
     for port in (str(tmp_path / "ttyACM0"), str(tmp_path / "ttyACM1"), stage_usb["other"]):
@@ -339,7 +341,7 @@ def test_configured_serial_is_the_only_port_offered(stage_usb, tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="udev symlink checks run on Linux")
 def test_configured_serial_follows_its_link_after_a_reconnect(stage_usb, stage_ports, tmp_path):
-    controller = MotorController(serial=stage_usb["arduino"])
+    controller = MotorController(serial=stage_usb["arduino"], config=tmp_path / "stage.toml")
     # The Arduino comes back as ttyACM2, and udev moves its by-id link.
     stage_ports[:] = [port for port in stage_ports if port.device != str(tmp_path / "ttyACM0")]
     (tmp_path / "ttyACM2").touch()
@@ -353,9 +355,9 @@ def test_configured_serial_follows_its_link_after_a_reconnect(stage_usb, stage_p
 @pytest.mark.skipif(os.name == "nt", reason="udev symlink checks run on Linux")
 def test_absent_configured_serial_offers_no_port(stage_usb, stage_ports, tmp_path):
     missing = str(tmp_path / "by-id" / "usb-Arduino_Nano_ARDUINO9-if00")
-    assert MotorController(serial=missing).ports() == []
+    assert MotorController(serial=missing, config=tmp_path / "stage.toml").ports() == []
     # Unplugged: pyserial no longer lists the device that the link names.
-    controller = MotorController(serial=stage_usb["arduino"])
+    controller = MotorController(serial=stage_usb["arduino"], config=tmp_path / "stage.toml")
     stage_ports[:] = [port for port in stage_ports if port.device != str(tmp_path / "ttyACM0")]
     assert controller.ports() == []
     with pytest.raises(ValueError, match="no longer available"):

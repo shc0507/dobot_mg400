@@ -66,7 +66,7 @@
 
 视图：
 
-- 每个工位显示 1 个实时视图。两者均提供 **Insert rail**（camera2）、**Tray**（camera4）和 **Microscope side**（camera3）。也可选择 **Stage**（camera1）、**Wrist**（腕部，camera5）、**Microscope** 和 **Thermal**。机械臂默认显示 **Insert rail**，位移台默认显示 **Microscope**。相机选择按钮在图像上方自动换行。
+- 每个工位显示 1 个实时视图。两个工位都可选 **Stage**（`camera1`）、**Insert rail**（`camera2`）、**Tray**（`camera4`）、**Wrist**（`camera5`）、**Microscope** 和 **Thermal**。机械臂默认显示 **Insert rail**，位移台默认显示 **Microscope**。相机选择按钮在图像上方自动换行。
 - 宽屏下，位移台和位置面板等高，相机填满剩余空间。窄屏下，面板上下排列。
 - 机械臂标题栏横跨面板。左列显示放大的相机画面和键盘控制，右列显示位置和吸盘控制。宽度低于 720 px 时，相机、键盘控制和读数上下排列。
 - **Snapshot** 和 **Expand** 在画面内。没有相机工作区时，视图显示 OFFLINE。
@@ -105,18 +105,18 @@
 
 ### 相机工作区
 
-- **All views** 以铺满窗口的画面墙显示 7 个画面：camera1 到 camera5、热像仪和显微镜（Toupcam）。每个画面在画面内显示用途、实时时的绿点或 STALE、OFFLINE、FROZEN 及帧龄、模式和实测帧率，以及 **Snapshot** 和 **Expand**。用途的提示显示相机 ID。显微镜播放时显示解码尺寸。camera 4 在模式行后加识别数量。
-- **Large view** 显示 1 个大画面和其余 6 个画面组成的侧栏。**Expand** 或单击侧栏中的画面，把该画面放到大画面位置。**All views** 回到画面墙。
+- **All views** 显示 6 个画面。4 个 USB 相机画面分别为位移台（`camera1`）、插入导轨（`camera2`）、托盘（`camera4`）和腕部（`camera5`）。其余画面来自热像仪和显微镜（Toupcam）。宽屏下，画面墙有 3 列、2 行。
+- 每个画面显示用途、模式、实测帧率、**Snapshot** 和 **Expand**。将指针移到用途上可查看相机 ID。绿点表示实时画面。其他状态显示 STALE、OFFLINE 或 FROZEN 和帧龄。播放时，显微镜画面显示解码尺寸。托盘画面在模式行显示识别数量。
+- **Large view** 放大 1 个画面，其余 5 个画面排成一列或一行。点击 **Expand** 或缩略图可放大对应画面。选择 **All views** 可返回画面墙。
 - 实测帧率约每 1 s 更新，例如 `640×480 · 29.8 fps`。H.264 画面统计浏览器显示的帧。MJPEG 画面显示摄像头预览或显微镜中转在最近 2 s 内发送给每个观看者的帧率，同一画面有多个观看者时取平均值。热像画面统计收到的新帧。没有新的测量值时，不显示帧率。
-- camera1 到 camera5 和显微镜直接从代理加载。画面以摄像头帧率播放 `/camera/<view>.mp4` 的 H.264 视频。宽度大于 640 的画面最多 4 Mbit/s，使用 NVENC 时为 3 Mbit/s。更小的画面最多 2 Mbit/s，显微镜画面最多 3 Mbit/s。使用 NVENC 时，大于 `1280x720` 的摄像头只有 H.265 预览。见[摄像头](olares.md#摄像头)。
+- USB 相机和显微镜直接从代理加载画面。画面以摄像头帧率播放 `/camera/<view>.mp4` 的 H.264 视频。宽度大于 640 的画面最多 4 Mbit/s，使用 NVENC 时为 3 Mbit/s。更小的画面最多 2 Mbit/s，显微镜画面最多 3 Mbit/s。使用 NVENC 时，大于 `1280x720` 的摄像头只有 H.265 预览。见[摄像头](olares.md#摄像头)。
 - 浏览器支持 HEVC 时，画面先请求 `/camera/<view>.mp4?codec=h265`。H.265 画面没有开始播放，且浏览器无法解码或主机返回 404 时，该页面改用 H.264。主机没有应答时（例如 go2rtc 重启），该画面按退避间隔重试 H.265，不改用 H.264。
-- 浏览器或主机无法播放 H.264 时，camera1 到 camera5 改为加载 `/camera/<view>.mjpeg` 的 MJPEG。摄像头预览只向每个观看者发送最新画面。画面墙和侧栏中的画面最多每秒 3 帧，大画面最多每秒 6 帧。
-- camera1 到 camera5 的 **Snapshot** 从 `/camera/<view>.full.jpg` 下载 `4000x3000` JPEG。腕部摄像头（camera5）的 JPEG 为 `3840x2160`。模式高于 `1280x720` 的摄像头按自己的模式拍摄。这次模式切换会暂时暂停其他摄像头流，随后恢复。同一时间只拍 1 张。
+- 如果浏览器或主机无法播放 H.264，USB 相机改用 `/camera/<view>.mjpeg` 的 MJPEG 画面。预览只向每个观看者发送最新一帧。画面墙和缩略图每秒最多 3 帧，大画面每秒最多 6 帧。
+- USB 相机的 **Snapshot** 从 `/camera/<view>.full.jpg` 下载 JPEG。分辨率高于 `1280x720` 时，相机保留当前分辨率。分辨率为 `1280x720` 或更低时，腕部相机使用 `3840x2160`，其余相机使用 `4000x3000`。切换模式时，其他相机的画面会暂停，随后恢复。同一时间只拍 1 张。
 - 控制台转发热成像帧。显微镜视图无法播放 H.264 时，使用 `/camera/microscope.mjpeg`。其 **Snapshot** 从 `/camera/microscope.png` 下载无损 `2592x1944` PNG，不要求控制权。
-- 显微镜作业运行时，camera1 到 camera5 的 **Snapshot** 都返回 `409`，因为每次拍摄都会暂停侧视流，而物镜切换要读取侧视流。
 - 显微镜代理只发送最新完整帧。墙面和侧栏每秒最多 10 帧，大图每秒最多 30 帧。
 - 离开工作区、隐藏浏览器标签页或关闭页面时，浏览器预览停止。预加载的摄像头继续采集。
-- 叠加可分别开关：camera 4 的芯片识别框，以及热像仪的最低、最高、中心标记和色标。
+- 可以开关 **Tray**（`camera4`）画面的芯片识别框。也可以开关热像画面的最低、最高、中心标记和色标。
 - 热像画面显示最高和平均温度。色标和标记显示最低和中心温度。热像画面上的 **Settings** 在其旁边打开热像设置：单位、色板、自动或固定色标范围和冻结画面。这些设置只改变显示。设置中还有坩埚区域、快门校准，以及 CSV、原始 + JSON 和 PNG 导出。按 Esc、**Close** 或在设置外按下鼠标即可关闭。
 - 在热像画面上，指针读取 1 个传感器像素的温度。画面底部的文字显示该像素及其温度。单击固定该像素，再次单击取消固定。
 - 热像仪服务未连接相机时，热像设置显示 **Connect camera**。**Calibrate shutter…** 需要确认。这 2 条命令是 `any_client` 命令，不需要控制权。
@@ -128,7 +128,7 @@
 **Optional** 排在工作区标签末尾。其中的 **Position Finder (legacy)** 默认关闭。用启用开关打开 **Monitor** 和 **Calibration**。关闭后停止采样和预览请求，并释放临时图像数据。已存校准配置仍保留在磁盘上。启用它不会把测量值接入 Motion 或 Sample Transfer。
 
 启用后，Position Finder 从相机图像估算位移台位置。监视图像、检测标记和轴读数来自同一帧。
-相机下拉框列出已配置的共享光学相机 `camera1` 至 `camera5`，默认选位移台俯视相机 `camera1`。
+相机下拉框列出 `camera1`、`camera2`、`camera4` 和 `camera5` 中已配置的 USB 相机。默认选用位移台俯视相机 `camera1`。
 
 新建真机校准配置默认使用 `3840x2160`。监测使用已保存配置的图像尺寸，端点采集使用草稿尺寸。
 采集和监测读取所选相机的连续共享流。
@@ -166,7 +166,6 @@ Monitor 使用所选的已保存配置。草稿修改在保存后才用于监测
 采样或自动调参期间，Position Finder 不另发预览请求。
 尺寸一致的原生采集直接读取预加载流，不写覆盖文件，也不重启 go2rtc。它不检查显微镜忙碌状态。
 要求切换模式的采集会暂时暂停其他摄像头流，随后恢复。
-配置了显微镜侧视相机时，显微镜作业会阻止模式切换。
 
 **Save calibration** 无需选择本地文件。Position Finder 不发送运动命令。
 未完成的配置也可以保存，之后继续采集端点。
@@ -186,10 +185,10 @@ Monitor 使用所选的已保存配置。草稿修改在保存后才用于监测
 - 每路气体显示实际流量和阀门状态。流量控制器未确认的阀门状态显示为未确认。
 - **Close** 通过 `ws/process/gas-stop` 停止 1 路气体。它把流量设为 0 并关闭阀门，不需要控制权。页面显示结果：已确认、未确认或未知。
 - 炉子因故障锁定时，显示 **Acknowledge fault…**。它需要炉子控制权和页面中的确认。确认前，先确认控制器显示 STOP。
-- 显微镜卡片显示 1 个大预览。预览中的 **Microscope** 和 **Side camera** 切换 Toupcam 画面和 camera3 侧面画面。只有显示的画面传输视频流。Cameras 工作区提供 `window.LabCameras.tile` 时使用该画面，否则显示 OFFLINE。
+- **Microscope → Operation** 显示 1 个大预览。预览只显示 Toupcam 画面，使用 Cameras 工作区的 `window.LabCameras.tile`。如果此组件不可用，预览显示 OFFLINE。打开 **Calibration** 时，预览停止。
 - 每个物镜按钮显示服务描述的物镜名称，例如 10x。没有名称时显示物镜 ID。
 - **Operation** 包含物镜选择、对焦控件、录像和操作设置。**Calibration** 包含仅供人工使用的配置编辑器。
-- 使用完整校准配置，可在当前对焦高度选择任意物镜。选择物镜不要求对焦零点或预先自动对焦。操作员必须确认物理避让空间。
+- 有完整校准配置和有效的 5× 编码器零点时，可在当前对焦高度选择任意物镜。选择物镜不要求对焦零点或预先自动对焦。操作员必须确认物理避让空间。
 - 用 **−** 和 **+** 点动对焦，用 **Autofocus** 对当前物镜自动对焦。自动对焦从当前高度开始。使用 **Focus 5×→50×** 前，先将 5x 卡入定位点。可选序列在每个物镜对焦验证成功后，才切换下一个。
 - **Lens calibration** 位于物镜按钮旁。用它选择已保存的完整配置。5x、10x、20x 和 50x 按钮使用该配置。所选配置在服务重启后保留。
 - **Turret**、**Recording** 和 **Sequence** 默认收起。展开后使用其中的控件。
@@ -201,16 +200,17 @@ Monitor 使用所选的已保存配置。草稿修改在保存后才用于监测
 
 #### 转盘校准
 
-校准记录 AS5600 轴转数，不使用侧视图像。
+AS5600 编码器测量转盘电机轴的转数。校准时，控制台记录各物镜的位置，不使用相机图像。
 
-1. 获取显微镜控制权。打开 **Calibration → New profile**，设置名称。
-2. 选择 **Start calibration**。两个电机保持释放，全部调整用手完成。
-3. 手动对准 5x，选择 **Set 5x zero**。
-4. 依次对准 10x、20x、50x，各记录一次。检查转数后，选择 **Finish calibration → Save & use**。
+1. 获取显微镜控制权。打开 **Calibration → New profile**。输入配置名称。
+2. 选择 **Start calibration**。两个电机保持释放。手动调整所有位置。
+3. 手动对准 5×。选择 **Set 5× zero**。
+4. 依次对准 10×、20× 和 50×。每对准一个物镜，选择一次 **Record position**。
+5. 检查转数。选择 **Finish calibration**。再选择 **Save & use**。
 
 页面显示实时编码器状态和每个物镜的转数。加载已存配置可编辑。未完成草稿可以保存。配置列表支持选用、上传、下载和删除。
 
-Arduino 重启后，手动对准 5x，在 Operation 设置零点。无须重新记录其余物镜。原有相机转盘配置不能用于编码器定位。自动对焦仍从当前高度开始。
+Arduino 重启或零点丢失后，手动对准 5×。在 **Operation** 中选择 **Set 5× zero**。无须重新记录其余物镜。原有相机转盘配置不能用于编码器定位。自动对焦仍从当前高度开始。
 
 智能体可选用已存配置并修改支持的操作设置，不能编辑或归零转盘校准。详见[校准流程](microscope.md#引导式转盘校准)。
 
@@ -260,7 +260,7 @@ uv run --no-default-groups --group vision --group stage python scripts/console_p
 
 打开 `http://127.0.0.1:8790/lab/#motion`。预览使用实际控制台资源，不连接 VPN 或 Olares。打开 **Optional**（`#position-finder`）。打开启用开关，用模拟图像检查旧版监控和校准。
 
-打开 `http://127.0.0.1:8790/lab/#process` 可预览转盘校准。Camera3 使用 `1280 × 720` 模拟图像。**Start calibration**、逐物镜记录和配置操作使用本地模拟服务，不要求实际显微镜控制权。配置保存在 `work/console-preview/calibration/microscope/turret_profiles/`。
+打开 `http://127.0.0.1:8790/lab/#process` 可预览转盘校准。选择 **Start calibration**。设置零点和记录各物镜位置时，模拟器提供编码器读数。预览不要求实际显微镜控制权。模拟器将配置保存在 `work/console-preview/calibration/microscope/turret_profiles/`。
 
 打开 `http://127.0.0.1:8790/lab/#sample-transfer`，检查两个视图、已存配置、手动调整和 STOP。记录或移动位置前，在 Motion 校准模拟位移台。转移配置保存在 `work/console-preview/calibration/sample-transfer/`。
 

@@ -66,7 +66,7 @@ With stage control, fresh encoder feedback and calibrated limits, double-click t
 
 Views:
 
-- Each station shows 1 live view. Both offer **Insert rail** (camera2), **Tray** (camera4), **Microscope side** (camera3), **Stage** (camera1), **Wrist** (camera5), **Microscope** and **Thermal**. The arm starts with **Insert rail**. The stage starts with **Microscope**. Camera selectors wrap above the image.
+- Each station shows 1 live view. Choose **Stage** (`camera1`), **Insert rail** (`camera2`), **Tray** (`camera4`), **Wrist** (`camera5`), **Microscope** or **Thermal**. The arm starts with **Insert rail**. The stage starts with **Microscope**. Camera selectors wrap above the image.
 - On wide screens, the stage and position panels have equal heights, and the camera fills the remaining space. On narrow screens, the panels stack.
 - The robot header spans the panel. A larger camera and keyboard controls occupy the left column, with position and suction on the right. Below 720 px, the camera, keyboard controls and readout stack.
 - **Snapshot** and **Expand** are inside the frame. Without the Cameras workspace a view shows OFFLINE.
@@ -105,18 +105,18 @@ Control socket: the page sends arm keys, stage holds and hold releases over 1 We
 
 ### Cameras workspace
 
-- **All views** shows 7 views as a wall that fits the window: camera1 to camera5, the thermal camera and the microscope (Toupcam). Inside its frame, each view shows its role, a green dot while live or STALE, OFFLINE or FROZEN with the frame age, its mode with the measured frame rate, and **Snapshot** and **Expand**. The tooltip on the role shows the camera ID. The microscope shows its decoded size while it plays. Camera 4 adds the detection count to the mode line.
-- **Large view** shows 1 view large and a rail of the other 6. **Expand** or a click on a rail view puts that view in the large place. **All views** goes back to the wall.
+- **All views** shows 6 views. The 4 USB cameras are Stage (`camera1`), Insert rail (`camera2`), Tray (`camera4`) and Wrist (`camera5`). The other views show the thermal camera and the microscope (Toupcam). On wide screens, the wall has 3 columns and 2 rows.
+- Each tile shows its role, mode, measured frame rate, **Snapshot** and **Expand**. Hover over the role to see the camera ID. A green dot indicates live video. Otherwise, the tile shows STALE, OFFLINE or FROZEN and the frame age. The microscope shows the decoded image size during playback. The tray view adds the detection count to the mode line.
+- **Large view** enlarges 1 view and displays the other 5 in a strip. Select **Expand** or click a view in the strip to enlarge it. Select **All views** to restore the wall.
 - The measured frame rate updates about every 1 s, for example `640×480 · 29.8 fps`. An H.264 view counts the frames that the browser shows. An MJPEG view shows the frames per second that the camera preview or the microscope relay sent to each viewer in the last 2 s. With several viewers of the same view, it shows their mean. The thermal view counts the new frames that it gets. Without a new measurement, the view shows no frame rate.
-- camera1 to camera5 and the microscope load directly from the proxy. A view plays H.264 video from `/camera/<view>.mp4` at the camera frame rate. Views wider than 640 use at most 4 Mbit/s, or 3 Mbit/s with NVENC. Smaller views use at most 2 Mbit/s, and the microscope view at most 3 Mbit/s. With NVENC, a camera above `1280x720` has only an H.265 preview. See [Cameras](olares.en.md#cameras).
+- The USB cameras and microscope stream directly from the proxy. A view plays H.264 video from `/camera/<view>.mp4` at the camera frame rate. Views wider than 640 use at most 4 Mbit/s, or 3 Mbit/s with NVENC. Smaller views use at most 2 Mbit/s, and the microscope view at most 3 Mbit/s. With NVENC, a camera above `1280x720` has only an H.265 preview. See [Cameras](olares.en.md#cameras).
 - If the browser supports HEVC, a view first requests `/camera/<view>.mp4?codec=h265`. If H.265 does not start to play because the browser cannot decode it or the host returns 404, the page uses H.264. If the host does not answer, for example while go2rtc restarts, the view tries H.265 again after the retry delay and does not change to H.264.
-- If the browser or the host cannot play H.264, camera1 to camera5 load MJPEG from `/camera/<view>.mjpeg`. The camera preview sends each viewer only the newest frame. Wall and rail views get at most 3 frames a second, and the large view at most 6.
-- **Snapshot** on camera1 to camera5 downloads a `4000x3000` JPEG from `/camera/<view>.full.jpg`. For the wrist camera (camera5), the JPEG is `3840x2160`. A camera with a mode above `1280x720` uses its own mode. This mode change temporarily pauses other camera streams and restores them afterward. Only 1 still runs at a time.
+- If the browser or host cannot play H.264, USB cameras use MJPEG from `/camera/<view>.mjpeg`. The preview sends each viewer only the newest frame. The wall and strip show at most 3 frames per second. The large view shows at most 6.
+- On a USB camera, **Snapshot** downloads a JPEG from `/camera/<view>.full.jpg`. Cameras above `1280x720` keep their configured resolution. At `1280x720` or below, the wrist camera uses `3840x2160` and the others use `4000x3000`. A mode change temporarily pauses other camera streams, then restores them. Only 1 still capture runs at a time.
 - The console relays the thermal frame. If the microscope view cannot play H.264, it uses `/camera/microscope.mjpeg`. Its **Snapshot** downloads a lossless `2592x1944` PNG from `/camera/microscope.png`. It needs no control.
-- While a microscope job runs, **Snapshot** on camera1 to camera5 returns `409`. Each still pauses the side stream, and an objective switch reads the side stream.
 - The microscope proxy sends only the newest complete frame. Wall and rail views get at most 10 frames a second, and the large view at most 30.
 - Browser previews stop when you leave the workspace, hide the browser tab or close the page. Preloaded camera capture continues.
-- You can switch each overlay on or off: the chip detection boxes on camera 4, and the thermal minimum, maximum and center markers with the colour bar.
+- You can toggle chip detections on **Tray** (`camera4`). You can also toggle the thermal minimum, maximum and center markers with the colour bar.
 - The thermal view shows its maximum and mean temperatures. The colour bar and the markers show the minimum and the center. **Settings** on the thermal view opens the thermal settings beside it: the units, the palette, an auto or fixed colour scale, and Freeze view. These settings change only the display. The settings also have the crucible region, the shutter calibration and the export of CSV, Raw + JSON and PNG. Esc, **Close** or a press outside the settings closes them.
 - On the thermal view, the pointer reads the temperature of 1 sensor pixel. The text at the bottom of the view shows the pixel and its temperature. Click to pin the pixel. Click again to unpin it.
 - When the thermal service has no camera connection, the thermal settings show **Connect camera**. **Calibrate shutter…** needs a confirmation. These 2 commands are `any_client` commands and need no control.
@@ -128,7 +128,7 @@ Control socket: the page sends arm keys, stage holds and hold releases over 1 We
 **Optional** is the last workspace tab. It contains **Position Finder (legacy)**, which starts disabled. Use its activation toggle to open **Monitor** and **Calibration**. Turning it off stops sampling and preview requests and releases temporary image data. Saved calibration profiles remain on disk. Enabling it does not connect Motion or Sample Transfer to its measurements.
 
 When enabled, Position Finder estimates stage positions from camera images. The monitor image, detected markers, and axis readings come from the same frame.
-The camera dropdown lists the configured shared optical cameras from `camera1` through `camera5`. It selects the overhead stage camera `camera1` by default.
+The dropdown lists the configured USB cameras among `camera1`, `camera2`, `camera4` and `camera5`. It selects the overhead stage camera `camera1` by default.
 
 New calibration profiles for real cameras default to `3840x2160`. Monitoring uses the saved profile's image dimensions. Endpoint capture uses the draft dimensions.
 Captures and monitoring read the continuous shared stream of the selected camera.
@@ -166,7 +166,6 @@ Monitor uses the selected saved profile. Draft edits affect monitoring only afte
 During sampling or automatic tuning, Position Finder sends no separate preview requests.
 Matching native captures read the preloaded stream without an overlay or a go2rtc restart. They do not check whether the microscope is busy.
 Captures that require a mode change temporarily pause the other camera streams and restore them afterward.
-When a microscope side camera is configured, a microscope job blocks mode changes.
 
 **Save calibration** needs no local file picker. Position Finder sends no motion commands.
 You can save a partial profile and capture the remaining endpoints later.
@@ -186,10 +185,10 @@ Every device command goes through the console relay. Use **Take control** for th
 - Each gas row shows the actual flow and the valve state. A valve state that the flow controller did not confirm shows not confirmed.
 - **Close** stops 1 gas channel through `ws/process/gas-stop`. It sets the flow to 0 and closes the valve, and needs no control. The page shows the result: confirmed, not confirmed or unknown.
 - When a fault locks the furnace, **Acknowledge fault…** shows. It needs furnace control and a confirmation in the page. Before you acknowledge, make sure that the controller shows STOP.
-- The microscope card shows 1 large preview. The **Microscope** and **Side camera** switch in the preview selects the Toupcam view or the camera3 side view. Only the shown view streams. The preview uses `window.LabCameras.tile` from the Cameras workspace when it exists. Otherwise it shows OFFLINE.
+- **Microscope → Operation** shows 1 large preview. It streams only the Toupcam image through `window.LabCameras.tile` from the Cameras workspace. If the tile is unavailable, the preview shows OFFLINE. Opening **Calibration** stops the preview.
 - Each objective button shows the objective name that the service describes, for example 10x. Without a name, it shows the objective ID.
 - **Operation** contains objective selection, focus controls, recordings, and operating settings. **Calibration** contains the human-only profile editor.
-- Select any objective at the current focus height with a complete calibration profile. Selection does not require focus zero or prior autofocus. The operator must establish physical clearance.
+- Select any objective at the current focus height with a complete profile and a valid 5× encoder reference. Selection requires neither a focus zero nor prior autofocus. The operator must establish physical clearance.
 - Use **−** and **+** for focus jogs and **Autofocus** for the selected lens. Autofocus starts at the current height. Seat 5x before using **Focus 5×→50×**. The optional sequence advances only after verified autofocus at each lens.
 - **Lens calibration** is beside the objective buttons. Use it to choose a saved complete profile. The 5x, 10x, 20x and 50x buttons use that profile. The selection persists after a service restart.
 - **Turret**, **Recording** and **Sequence** are closed groups. Open a group to use its controls.
@@ -201,16 +200,17 @@ Every device command goes through the console relay. Use **Take control** for th
 
 #### Turret calibration
 
-Calibration records AS5600 shaft rotations without side-camera images.
+The AS5600 encoder measures rotations of the turret motor shaft. Calibration records the position of each objective without camera images.
 
-1. Take microscope control. Open **Calibration → New profile** and set its name.
-2. Select **Start calibration**. Both motors stay released; all adjustment is by hand.
-3. Align 5x manually and select **Set 5x zero**.
-4. Align 10x, 20x and 50x in order and record each once. Review the rotations, then select **Finish calibration → Save & use**.
+1. Take microscope control. Open **Calibration → New profile**. Enter a profile name.
+2. Select **Start calibration**. Both motors stay released. Make all adjustments by hand.
+3. Align 5× by hand. Select **Set 5× zero**.
+4. Align 10×, 20× and 50× in order. For each objective, select **Record position** once.
+5. Review the rotations. Select **Finish calibration**, then **Save & use**.
 
 The page shows live encoder state and each lens's rotations. Load a saved profile to edit it. Incomplete drafts remain saveable. The list supports select, upload, download and delete.
 
-After Arduino restart, align 5x manually and set zero in Operation. The other lens records remain unchanged. Old camera turret profiles cannot drive encoder positioning. Autofocus still starts at the current height.
+After an Arduino restart or loss of the reference, align 5× by hand. Select **Set 5× zero** in **Operation**. You do not need to record the other lenses again. Old camera profiles cannot drive the encoder turret. Autofocus still starts at the current height.
 
 Agents can select saved profiles and edit supported operating settings, but cannot edit or zero turret calibration. See the [calibration procedure](microscope.en.md#guided-turret-calibration).
 
@@ -260,7 +260,7 @@ uv run --no-default-groups --group vision --group stage python scripts/console_p
 
 Open `http://127.0.0.1:8790/lab/#motion`. The preview uses the real dashboard assets and requires no VPN or Olares connection. Open **Optional** (`#position-finder`). Use the activation toggle to inspect the legacy monitor and calibration with synthetic camera images.
 
-Open `http://127.0.0.1:8790/lab/#process` to preview turret calibration. Camera3 uses a synthetic `1280 × 720` image. **Start calibration**, objective capture and profile operations use a local simulator. They require no physical microscope control. Profiles persist under `work/console-preview/calibration/microscope/turret_profiles/`.
+Open `http://127.0.0.1:8790/lab/#process` to preview turret calibration. Select **Start calibration**. The simulator supplies encoder readings when you set zero and record each objective. It requires no physical microscope control. It saves profiles under `work/console-preview/calibration/microscope/turret_profiles/`.
 
 Open `http://127.0.0.1:8790/lab/#sample-transfer` to inspect both views, saved profiles, manual adjustment and STOP. Calibrate the simulated stage in Motion before recording or moving to positions. Transfer profiles persist under `work/console-preview/calibration/sample-transfer/`.
 

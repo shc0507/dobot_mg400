@@ -92,12 +92,13 @@ def save_raw_snapshot(service, job):
         or (first is not None and first[2].shape != packet[2].shape)
     ):
         raise RuntimeError("Microscope acquisition state changed during raw capture")
-    destination = run_path(job.args.get("path", f"microscope/{job.ident}.png"))
+    root = service._runs_root
+    destination = run_path(job.args.get("path", f"microscope/{job.ident}.png"), root)
     ok, encoded = cv2.imencode(".png", packet[2])
     if not ok:
         raise RuntimeError("Microscope snapshot could not be encoded")
     service._check_job(job)
-    with private_open(destination, "xb") as output:
+    with private_open(destination, "xb", root=root) as output:
         output.write(encoded.tobytes())
     service._check_job(job)
     return {

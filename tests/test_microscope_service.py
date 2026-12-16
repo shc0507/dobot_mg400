@@ -209,6 +209,35 @@ def test_service_construction_is_inert(monkeypatch):
     assert service._motor is service._camera is None
 
 
+def test_demo_keeps_its_data_out_of_the_host_directories(monkeypatch):
+    from pathlib import Path
+
+    from microscope import paths
+    from microscope.service import MicroscopeService
+
+    def host_root():
+        pytest.fail("The demo resolved a host data directory")
+
+    monkeypatch.setattr(paths, "calibration_root", host_root)
+    monkeypatch.setattr(paths, "runs_root", host_root)
+    service = MicroscopeService(demo=True)
+    rig = SimpleNamespace(service=service, client=create_app(service).test_client())
+    try:
+        assert service.snapshot()["turret_profile"]["ready"] is False
+        service.start(background=False)
+        acquire_automation(rig)
+        assert service_post(rig, "focus-travel-limit", {"pulses": 2500}).status_code == 200
+        state = dispatch(rig, "snapshot", path="frame.png")
+        assert state["last_command"]["result"] == "ok", state
+        data = Path(service._demo_data.name)
+        assert state["last_result"]["path"] == str(data / "runs/frame.png")
+        assert (data / "calibration/focus-travel-limit.json").is_file()
+        assert service._recordings_root == data / "recordings"
+    finally:
+        service.close()
+    assert not data.exists()
+
+
 def test_discovery_advertises_current_height_focus_without_rough_or_public_zero():
     from microscope.service import MicroscopeService
 
@@ -234,15 +263,19 @@ def demo_rig(monkeypatch, tmp_path):
     import os
 
     from microscope.service import MicroscopeConfig, MicroscopeService
+    from microscope.turret_calibration import TurretProfileStore
 
-    monkeypatch.setattr("microscope.paths.RUNS_ROOT", tmp_path / "runs")
-    monkeypatch.setattr("microscope.paths.CALIBRATION_ROOT", tmp_path / "calibration")
     if os.name == "nt":
         monkeypatch.setattr("microscope.aruco_switch.private_open", lambda *_a, **_k: io.StringIO())
     services = []
 
     def create(*, home_switch=False, **kwargs):
         clock = SimpleNamespace(now=0.0)
+        # The demos of 1 test share calibration and runs, as 1 host does across restarts.
+        kwargs.setdefault(
+            "turret_store", TurretProfileStore(tmp_path / "calibration/turret_profiles")
+        )
+        kwargs.setdefault("runs_root", tmp_path / "runs")
         service = MicroscopeService(
             MicroscopeConfig(home_switch=home_switch),
             demo=True,

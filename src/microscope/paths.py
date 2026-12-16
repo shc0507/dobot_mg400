@@ -37,21 +37,23 @@ def calibration_path(value):
     return _beneath(calibration_root(), value)
 
 
-def run_path(value):
-    return _beneath(runs_root(), value)
+def run_path(value, root=None):
+    """Resolve beneath the host runs root, or beneath an explicit root such as a demo's."""
+    return _beneath(runs_root() if root is None else _root(root), value)
 
 
-def _data_root(path):
+def _data_root(path, root=None):
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("Host output paths must be absolute without parent traversal")
-    matches = [root for root in (calibration_root(), runs_root()) if path.is_relative_to(root)]
+    roots = (calibration_root(), runs_root()) if root is None else (_root(root),)
+    matches = [item for item in roots if path.is_relative_to(item)]
     if not matches:
         raise ValueError("Path is outside the configured host data directories")
-    return max(matches, key=lambda root: len(root.parts))
+    return max(matches, key=lambda item: len(item.parts))
 
 
-def _open_directory(path, *, exclusive=False):
-    root = _data_root(path)
+def _open_directory(path, *, exclusive=False, root=None):
+    root = _data_root(path, root)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open(path.anchor, flags)
     try:
@@ -83,16 +85,16 @@ def directory(path, *, exclusive=False):
     return path
 
 
-def private_open(path, mode="w", **kwargs):
+def private_open(path, mode="w", *, root=None, **kwargs):
     """Open private outputs relative to a validated, pinned directory descriptor."""
     path = Path(path)
-    _data_root(path)
+    _data_root(path, root)
     if mode not in ("w", "x", "wb", "xb"):
         raise ValueError("Output mode must be w or x, optionally binary")
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     if mode.startswith("x"):
         flags |= os.O_EXCL
-    parent = _open_directory(path.parent)
+    parent = _open_directory(path.parent, root=root)
     try:
         descriptor = os.open(path.name, flags, 0o640, dir_fd=parent)
     finally:

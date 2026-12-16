@@ -12,6 +12,7 @@ import math
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -50,6 +51,7 @@ from .motors import CommandRejected, IdleStatusError, MotorController
 from .paths import private_open, run_path
 from .side_capture import SideCaptureCancelled
 from .sim import MicroscopeSimulator
+from .turret_calibration import TurretProfileStore
 from .turret_session import TurretCalibrationMixin
 from .visual_focus import VISUAL_ACTIONS, VisualFocusMixin
 
@@ -698,6 +700,7 @@ class MicroscopeService(
         recordings_root=None,
         recording_finalizer=finalize_run_recording,
         turret_store=None,
+        runs_root=None,
     ):
         config = config or MicroscopeConfig()
         self.demo = bool(demo)
@@ -736,7 +739,19 @@ class MicroscopeService(
             self.events,
             clock=clock,
         )
+        self._demo_data = None
+        if self.demo:
+            # A demo keeps calibration, runs and recordings in its own temporary
+            # directory. It never reads or writes the host data directories.
+            self._demo_data = tempfile.TemporaryDirectory(
+                prefix="mg400-microscope-demo-", ignore_cleanup_errors=True
+            )
+            data = Path(self._demo_data.name)
+            turret_store = turret_store or TurretProfileStore(data / "calibration/turret_profiles")
+            recordings_root = recordings_root or data / "recordings"
+            runs_root = runs_root or data / "runs"
         self._recordings_root = recordings_root
+        self._runs_root = runs_root
         self._recording_finalizer = recording_finalizer
         self._recording = None
         self._recording_stop_fault = False
@@ -1786,7 +1801,7 @@ class MicroscopeService(
         if action == "snapshot" and "path" in args:
             if not isinstance(args["path"], str) or not args["path"] or len(args["path"]) > 4096:
                 raise ValueError("Snapshot path must be a nonempty bounded string")
-            if os.path.lexists(run_path(args["path"])):
+            if os.path.lexists(run_path(args["path"], self._runs_root)):
                 raise ValueError("Snapshot path already exists")
 
     def _check_nudge(self, steps):
@@ -2088,12 +2103,12 @@ class MicroscopeService(
         self._check_job(job)
         if packet is None:
             raise RuntimeError("No fresh microscope frame")
-        destination = run_path(job.args.get("path", f"microscope/{job.ident}.png"))
+        destination = run_path(job.args.get("path", f"microscope/{job.ident}.png"), self._runs_root)
         ok, encoded = cv2.imencode(".png", packet[2])
         if not ok:
             raise RuntimeError("Microscope snapshot could not be encoded")
         self._check_job(job)
-        with private_open(destination, "xb") as output:
+        with private_open(destination, "xb", root=self._runs_root) as output:
             output.write(encoded.tobytes())
         self._check_job(job)
         return {"path": str(destination), "frame_id": packet[0], "captured_at": packet[1]}
@@ -2347,6 +2362,8 @@ class MicroscopeService(
                 self._started = False
                 self._reference = None
                 self._shutdown_complete = True
+            if self._demo_data is not None:
+                self._demo_data.cleanup()
             if failures:
                 raise RuntimeError("Microscope shutdown failed: " + "; ".join(failures))
 

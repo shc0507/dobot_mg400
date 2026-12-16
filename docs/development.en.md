@@ -405,12 +405,12 @@ The Arduino broadcasts encoder and switch state. The service drains telemetry ev
 | `move_guarded` | `motor`, `direction`, `speed`, `rotations`, `stop_epoch` | Relative move with cancellation check |
 | `move_to_position` | `motor`, `position`, `speed` | Absolute encoder target after calibration |
 | `move_to_position_guarded` | `motor`, `position`, `speed`, `stop_epoch` | Absolute target with cancellation check |
-| `calibrate` | `motor`, `speed` | Seek lower, seek upper, then move to center |
+| `calibrate` | `motor`, `speed` | Recover lost encoder tracking if necessary. Seek lower, seek upper, then move to center |
 | `reset_position` | `motor` | Set position to zero and clear both bounds |
 | `set_limit` | `motor` | Record positive upper or negative lower bound; reject zero |
 | `clear_upper_limit` | `motor` | Remove upper bound |
 | `clear_lower_limit` | `motor` | Remove lower bound |
-| `clear_fault` | `motor` | Reset feedback fault without motion |
+| `clear_fault` | `motor`, optional `preserve_reference` | Clear without motion. Lost tracking resets the position and removes both limits. Set `preserve_reference` to `true` to reject a reset, as Sample Search does |
 | `hold` | `motor`, `direction`, `speed`, `hold_id`, `sampled_at` | Start continuous movement |
 | `keepalive` | `motor`, `hold_id` | Renew matching hold |
 | `release_hold` | `motor`, `hold_id` | End matching hold |

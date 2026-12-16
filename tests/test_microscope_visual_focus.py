@@ -282,18 +282,10 @@ def test_direct_selection_does_not_require_sharpness_after_focus_wake(demo_rig, 
     assert not any(c.startswith("FOCUS MOVE") for c in rig.port.commands[before:])
 
 
-def test_focus_operation_does_not_open_or_close_the_side_camera(demo_rig, monkeypatch):
+def test_focus_operation_leaves_the_motor_released(demo_rig):
     rig = demo_rig()
     install(rig)
-    close = rig.service._side.close
-
-    def failed_close():
-        close()
-        raise RuntimeError("Reader close failed")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(rig.service._side, "close", failed_close)
-        state = dispatch(rig, "focus_move", steps=1)
+    state = dispatch(rig, "focus_move", steps=1)
     assert state["last_command"]["result"] == "ok"
     assert rig.service._job is None and not rig.port.sim.focus.enabled
 

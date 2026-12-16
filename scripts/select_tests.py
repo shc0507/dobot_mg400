@@ -141,6 +141,7 @@ AREAS = [
     (
         "src/cameras/*",
         [
+            "test_camera_config.py",
             "test_deploy_install.py",
             "test_camera_preview.py",
             "test_console_cameras.py",

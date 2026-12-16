@@ -1,7 +1,6 @@
 """Supervised calibration uses scripted people and in-memory firmware only."""
 
 import os
-import stat
 import threading
 import time
 from contextlib import contextmanager
@@ -12,13 +11,6 @@ import numpy as np
 import pytest
 
 from microscope.calibrate import (
-    _V4L2_CAP_DEVICE_CAPS,
-    _V4L2_CAP_STREAMING,
-    _V4L2_CAP_VIDEO_CAPTURE,
-    _V4L2_CAPABILITY,
-    _VIDIOC_QUERYCAP,
-    NativeSideCamera,
-    NativeUVCCapture,
     ReferenceSettings,
     SupervisedSession,
     validated_focus_settings,
@@ -85,7 +77,6 @@ def supervised_rig():
         session = SupervisedSession(
             motor,
             camera,
-            None,
             reference or ReferenceSettings(-8000, 8000, 0, home),
             operator,
         )
@@ -331,7 +322,7 @@ def session_factories():
     class Camera(FakeCamera):
         def __init__(self, *args, **kwargs):
             super().__init__()
-            self.name = "side" if args else "main"
+            self.name = "main"
             self.is_open = False
             self.failed_close = False
             events.append(f"{self.name} construct")
@@ -352,14 +343,12 @@ def session_factories():
 
     settings = {
         "MG400_MICROSCOPE_SERIAL": "/dev/serial/by-id/fake-supervised",
-        "MG400_CAMERA_DEVICES": "/dev/v4l/by-path/fake-side",
-        "MG400_MICROSCOPE_SIDE_STREAM": "camera1",
     }
     rig = SimpleNamespace(
         events=events,
         port=port,
         settings=settings,
-        factories={"motor": Motor, "camera": Camera, "side": Camera},
+        factories={"motor": Motor, "camera": Camera},
         context=module.supervised_session,
         camera=Camera,
     )
@@ -372,22 +361,16 @@ def test_owned_camera_first_frames_precede_motor_reference_and_cleanup_retains_o
 ):
     rig = session_factories
     with rig.context(
-        need_side=True,
         environ=rig.settings,
         factories=rig.factories,
         operator=ScriptedOperator("CLEAR"),
     ) as session:
         assert not any("ZERO" in command or "HOME" in command for command in rig.port.commands)
-        assert (
-            rig.events.index("main frame")
-            < rig.events.index("side frame")
-            < rig.events.index("serial connect")
-        )
+        assert rig.events.index("main frame") < rig.events.index("serial connect")
         session.motor.focus_move(10)
     assert "FOCUS MOVE -10" in rig.port.commands
     assert (
         rig.events.index("stop disable")
-        < rig.events.index("side close")
         < rig.events.index("main close")
         < rig.events.index("serial close")
     )
@@ -418,7 +401,7 @@ def test_image_only_reference_capture_has_no_reference_or_motion(
     )
 
 
-@pytest.mark.parametrize("gate", ["terminal", "reference", "side", "main-frame", "serial"])
+@pytest.mark.parametrize("gate", ["terminal", "reference", "main-frame", "serial"])
 def test_startup_rejection_never_grants_motion_and_releases_admitted_owners(
     session_factories, gate, monkeypatch
 ):
@@ -430,8 +413,6 @@ def test_startup_rejection_never_grants_motion_and_releases_admitted_owners(
         import microscope.calibrate as module
 
         monkeypatch.setattr(module, "FOCUS_LIMITS", (1, 10))
-    elif gate == "side":
-        rig.factories["side"] = lambda *_: (_ for _ in ()).throw(RuntimeError("queue busy"))
     elif gate == "main-frame":
 
         class Empty(rig.camera):
@@ -442,9 +423,7 @@ def test_startup_rejection_never_grants_motion_and_releases_admitted_owners(
     else:
         rig.factories["motor"] = lambda: (_ for _ in ()).throw(RuntimeError("serial busy"))
     with pytest.raises((ValueError, RuntimeError)):
-        with rig.context(
-            need_side=True, environ=rig.settings, factories=rig.factories, operator=operator
-        ):
+        with rig.context(environ=rig.settings, factories=rig.factories, operator=operator):
             pytest.fail("startup must be refused")
     assert not rig.port.commands and not operator.prompts
     if gate in {"terminal", "reference"}:
@@ -453,28 +432,26 @@ def test_startup_rejection_never_grants_motion_and_releases_admitted_owners(
         assert "main close" in rig.events
 
 
-def test_undrained_side_owner_prevents_other_owners_from_being_released(session_factories):
+def test_undrained_camera_prevents_serial_release(session_factories):
     rig = session_factories
     held = None
     with pytest.raises(RuntimeError, match="draining"):
         with rig.context(
-            need_side=True,
             environ=rig.settings,
             factories=rig.factories,
             operator=ScriptedOperator(),
             motion=False,
         ) as session:
             held = session
-            session._owners[1].failed_close = True
-    assert held._raw_motor.connected and all(owner.is_open for owner in held._owners)
+            session._raw_camera.failed_close = True
+    assert held._raw_motor.connected and held._raw_camera.is_open
     assert (
         "stop disable" in rig.events
-        and "main close" not in rig.events
+        and "main close" in rig.events
         and "serial close" not in rig.events
     )
-    held._owners[1].failed_close = False
-    held._owners[1].close()
-    held._owners[0].close()
+    held._raw_camera.failed_close = False
+    held._raw_camera.close()
     held._raw_motor.disconnect()
 
 
@@ -488,7 +465,7 @@ def test_missing_fresh_frame_cannot_reuse_previous_camera_packet(supervised_rig)
 
 def test_stalled_camera_publication_aborts_even_without_a_scoring_request(supervised_rig):
     rig = supervised_rig()
-    rig.session._frame_progress[id(rig.camera)] = (1, time.monotonic() - 3)
+    rig.session._frame_progress = (1, time.monotonic() - 3)
     rig.session.start_watch()
     try:
         assert rig.session.cancel_event.wait(1)
@@ -499,9 +476,8 @@ def test_stalled_camera_publication_aborts_even_without_a_scoring_request(superv
         rig.session.finish_watch()
 
 
-@pytest.mark.parametrize("owner", ["camera", "side"])
 @pytest.mark.parametrize("bad", ["shape", "dtype", "id", "time", "arity"])
-def test_malformed_first_frame_is_rejected_before_motor_construction(session_factories, owner, bad):
+def test_malformed_first_frame_is_rejected_before_motor_construction(session_factories, bad):
     rig = session_factories
     packets = {
         "shape": (1, 1.0, np.zeros((4, 4), np.uint8)),
@@ -515,10 +491,9 @@ def test_malformed_first_frame_is_rejected_before_motor_construction(session_fac
         def get_frame_packet(self, **kwargs):
             return packets[bad]
 
-    rig.factories[owner] = Malformed
+    rig.factories["camera"] = Malformed
     with pytest.raises(RuntimeError, match="invalid"):
         with rig.context(
-            need_side=True,
             environ=rig.settings,
             factories=rig.factories,
             operator=ScriptedOperator("CLEAR"),
@@ -684,374 +659,6 @@ def test_signal_cancellation_stops_devices_and_restores_handlers(session_factori
     assert all(signal.getsignal(number) == handler for number, handler in previous.items())
 
 
-DEVICE = "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.2:1.0-video-index0"
-MODE = (320, 240, 30)
-
-
-class FakeCV:
-    CAP_V4L2 = 200
-    CAP_PROP_FOURCC = 6
-    CAP_PROP_FRAME_WIDTH = 3
-    CAP_PROP_FRAME_HEIGHT = 4
-    CAP_PROP_FPS = 5
-    CAP_PROP_BUFFERSIZE = 38
-
-    @staticmethod
-    def VideoWriter_fourcc(*letters):
-        return sum(ord(letter) << (8 * index) for index, letter in enumerate(letters))
-
-
-class FakeDevice:
-    def __init__(self):
-        self.calls = []
-        self.descriptors = set()
-        self._next = 40
-        self.info = SimpleNamespace(st_mode=stat.S_IFCHR | 0o660, st_dev=5, st_ino=7, st_rdev=81)
-        self.path_info = self.info
-        self.driver, self.bus = b"uvcvideo", b"usb-0000:00:14.0-1.2"
-        self.caps = _V4L2_CAP_DEVICE_CAPS | _V4L2_CAP_STREAMING | _V4L2_CAP_VIDEO_CAPTURE
-        self.device_caps = _V4L2_CAP_STREAMING | _V4L2_CAP_VIDEO_CAPTURE
-
-    def open(self, path, flags):
-        assert path == DEVICE and flags == os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC
-        self._next += 1
-        self.descriptors.add(self._next)
-        self.calls.append(("open", path))
-        return self._next
-
-    def fstat(self, descriptor):
-        assert descriptor in self.descriptors
-        return self.info
-
-    def stat(self, path):
-        assert path == DEVICE
-        return self.path_info
-
-    def close(self, descriptor):
-        self.calls.append(("close", descriptor))
-        self.descriptors.remove(descriptor)
-
-    def ioctl(self, descriptor, operation, data, mutate):
-        assert descriptor in self.descriptors and operation == _VIDIOC_QUERYCAP
-        assert mutate and len(data) == 104
-        self.calls.append(("query", descriptor))
-        data[:] = _V4L2_CAPABILITY.pack(
-            self.driver, b"Fake AC410", self.bus, 0x060C00, self.caps, self.device_caps, 0, 0, 0
-        )
-        return 0
-
-
-class FakeVideo:
-    def __init__(self, queue, path, backend):
-        assert path.startswith("/proc/self/fd/") and backend == FakeCV.CAP_V4L2
-        self.queue, self.path = queue, path
-        self.values = {}
-        self.opened = queue.owner is None
-        self.released = False
-        self.release_error = None
-        self.read_error = None
-        self.backend = "V4L2"
-        self.set_ok = True
-        self.read_result = (True, np.zeros((MODE[1], MODE[0], 3), dtype=np.uint8))
-        self.entered = self.proceed = None
-        if self.opened:
-            queue.owner = self
-        queue.videos.append(self)
-        queue.calls.append(("construct", self))
-
-    def isOpened(self):
-        return self.opened and not self.released
-
-    def getBackendName(self):
-        return self.backend
-
-    def set(self, key, value):
-        self.queue.calls.append(("set", key, value))
-        self.values[key] = value
-        return self.set_ok
-
-    def get(self, key):
-        return self.values[key]
-
-    def read(self):
-        assert self.queue.owner is self and not self.released
-        self.queue.calls.append(("read", self))
-        if self.entered is not None:
-            self.entered.set()
-            assert self.proceed.wait(3)
-        if self.read_error is not None:
-            raise self.read_error
-        return self.read_result
-
-    def release(self):
-        self.queue.calls.append(("release", self))
-        if self.release_error is not None:
-            raise self.release_error
-        if self.queue.owner is self:
-            self.queue.owner = None
-        self.released = True
-
-
-class FakeQueue:
-    def __init__(self):
-        self.owner = None
-        self.calls = []
-        self.videos = []
-        self.configure = lambda video: None
-
-    def video(self, path, backend):
-        video = FakeVideo(self, path, backend)
-        self.configure(video)
-        return video
-
-
-def make_capture(device, queue):
-    return NativeUVCCapture(
-        DEVICE, MODE, system=device, ioctl=device.ioctl, cv=FakeCV, video_factory=queue.video
-    )
-
-
-def test_native_constructor_is_inert_and_querycap_layout_is_exact():
-    device, queue = FakeDevice(), FakeQueue()
-    capture = make_capture(device, queue)
-    assert not device.calls and not queue.calls
-    assert _V4L2_CAPABILITY.size == 104 and _VIDIOC_QUERYCAP == 0x80685600
-    capture.release()
-    assert not device.calls and not queue.calls
-
-
-@pytest.mark.parametrize("path", ["/dev/video0", "camera1", DEVICE + "/../video0"])
-def test_native_rejects_nonstable_path_without_open(path):
-    device, queue = FakeDevice(), FakeQueue()
-    with pytest.raises(ValueError):
-        NativeUVCCapture(path, MODE, system=device, ioctl=device.ioctl, cv=FakeCV)
-    assert not device.calls and not queue.calls
-
-
-@pytest.mark.parametrize("change", ["regular", "driver", "bus", "capture", "streaming", "identity"])
-def test_native_querycap_identity_failures_precede_capture_creation(change):
-    device, queue = FakeDevice(), FakeQueue()
-    if change == "regular":
-        device.info.st_mode = stat.S_IFREG | 0o600
-    elif change == "driver":
-        device.driver = b"v4l2loopback"
-    elif change == "bus":
-        device.bus = b""
-    elif change == "capture":
-        device.device_caps &= ~_V4L2_CAP_VIDEO_CAPTURE
-    elif change == "streaming":
-        device.device_caps &= ~_V4L2_CAP_STREAMING
-    else:
-        device.path_info = SimpleNamespace(**{**vars(device.info), "st_ino": 8})
-    with pytest.raises(RuntimeError):
-        make_capture(device, queue).open()
-    assert not queue.calls and not device.descriptors
-
-
-def test_native_legacy_capability_field_is_used_without_device_caps_flag():
-    device, queue = FakeDevice(), FakeQueue()
-    device.caps &= ~_V4L2_CAP_DEVICE_CAPS
-    device.device_caps = 0
-    capture = make_capture(device, queue).open()
-    capture.release()
-    assert not device.descriptors and queue.owner is None
-
-
-@pytest.mark.parametrize("kind", ["backend", "configuration", "readback", "fourcc"])
-def test_native_rejects_backend_or_mode_failure_and_releases(kind):
-    device, queue = FakeDevice(), FakeQueue()
-
-    def configure(video):
-        if kind == "backend":
-            video.backend = "FFMPEG"
-        elif kind == "configuration":
-            video.set_ok = False
-        elif kind == "readback":
-            video.get = lambda key: 0
-        else:
-            video.get = lambda key: video.values[key] + (key == FakeCV.CAP_PROP_FOURCC)
-
-    queue.configure = configure
-    capture = make_capture(device, queue)
-    with pytest.raises(RuntimeError):
-        capture.open()
-    assert queue.videos[0].released and queue.owner is None and not device.descriptors
-    with pytest.raises(RuntimeError, match="reopened"):
-        capture.open()
-
-
-def test_native_retains_queue_and_never_reconfigures_after_first_frame():
-    device, queue = FakeDevice(), FakeQueue()
-    capture = make_capture(device, queue).open()
-    try:
-        assert capture.read()[0]
-        first_read = next(index for index, call in enumerate(queue.calls) if call[0] == "read")
-        assert sum(call[0] == "set" for call in queue.calls[:first_read]) == 5
-        assert queue.owner is queue.videos[0]
-        for _ in range(3):
-            assert capture.read()[0]
-        assert all(call[0] == "read" for call in queue.calls[first_read:])
-        contender = make_capture(device, queue)
-        with pytest.raises(RuntimeError, match="V4L2 backend"):
-            contender.open()
-        assert queue.owner is queue.videos[0] and not queue.videos[0].released
-        assert queue.videos[1].released
-    finally:
-        capture.release()
-    assert not device.descriptors and queue.owner is None
-    successor = make_capture(device, queue).open()
-    successor.release()
-    with pytest.raises(RuntimeError, match="reopened"):
-        capture.open()
-
-
-def test_native_existing_stream_owner_blocks_startup_without_disturbing_it():
-    device, queue = FakeDevice(), FakeQueue()
-    existing_owner = object()
-    queue.owner = existing_owner
-    with pytest.raises(RuntimeError, match="V4L2 backend"):
-        make_capture(device, queue).open()
-    assert queue.owner is existing_owner and not device.descriptors
-    assert [call[0] for call in queue.calls] == ["construct", "release"]
-
-
-@pytest.mark.parametrize("phase", ["first", "live"])
-@pytest.mark.parametrize("failure", ["busy", "none", "shape", "dtype", "exception", "identity"])
-def test_native_frame_failure_is_latched_without_retry_or_queue_release(failure, phase):
-    device, queue = FakeDevice(), FakeQueue()
-    capture = make_capture(device, queue).open()
-    video = queue.videos[0]
-    if phase == "live":
-        assert capture.read()[0]
-    if failure == "busy":
-        video.read_result = False, None
-    elif failure == "none":
-        video.read_result = True, None
-    elif failure == "shape":
-        video.read_result = True, np.zeros((2, 2, 3), dtype=np.uint8)
-    elif failure == "dtype":
-        video.read_result = True, np.zeros((MODE[1], MODE[0], 3), dtype=np.float32)
-    elif failure == "exception":
-        video.read_error = OSError("disconnected")
-    else:
-        device.path_info = SimpleNamespace(**{**vars(device.info), "st_rdev": 82})
-    try:
-        with pytest.raises((RuntimeError, OSError)):
-            capture.read()
-        reads = sum(call[0] == "read" for call in queue.calls)
-        with pytest.raises(RuntimeError, match="unavailable"):
-            capture.read()
-        assert sum(call[0] == "read" for call in queue.calls) == reads
-        assert queue.owner is video and device.descriptors and not video.released
-    finally:
-        capture.release()
-
-
-def test_native_identity_change_during_read_rejects_returned_frame():
-    device, queue = FakeDevice(), FakeQueue()
-    capture = make_capture(device, queue).open()
-
-    def replaced():
-        device.path_info = SimpleNamespace(**{**vars(device.info), "st_ino": 8})
-        return True, np.zeros((MODE[1], MODE[0], 3), dtype=np.uint8)
-
-    queue.videos[0].read = replaced
-    try:
-        with pytest.raises(RuntimeError, match="identity changed"):
-            capture.read()
-    finally:
-        capture.release()
-
-
-def test_native_side_publishes_frame_from_retained_capture_and_closes_after_reader():
-    device, queue = FakeDevice(), FakeQueue()
-    side = NativeSideCamera(
-        DEVICE, MODE, "camera2", capture_factory=lambda *args: make_capture(device, queue)
-    )
-    assert not device.calls
-    try:
-        side.open()
-        packet = side.get_frame_packet(timeout=1)
-        assert packet is not None and packet[2].shape == (MODE[1], MODE[0], 3)
-        assert queue.owner is queue.videos[0]
-    finally:
-        side.close()
-    assert queue.owner is None and not device.descriptors
-    side.close()
-    with pytest.raises(RuntimeError, match="reopened"):
-        side.open()
-
-
-def test_native_side_blocked_read_retains_queue_on_close_timeout():
-    device, queue = FakeDevice(), FakeQueue()
-    entered, proceed = threading.Event(), threading.Event()
-
-    def block(video):
-        video.entered, video.proceed = entered, proceed
-
-    queue.configure = block
-    side = NativeSideCamera(
-        DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue), close_timeout=0.01
-    )
-    side.open()
-    try:
-        assert entered.wait(1)
-        assert side.get_frame_packet(wait=False) is None
-        with pytest.raises(RuntimeError, match="ownership retained"):
-            side.close()
-        assert side.is_open and queue.owner is queue.videos[0] and device.descriptors
-        assert not queue.videos[0].released
-        with pytest.raises(RuntimeError, match="reopened"):
-            side.open()
-        with pytest.raises(RuntimeError, match="stopped"):
-            side.get_frame_packet(wait=False)
-        with pytest.raises(RuntimeError):
-            make_capture(device, queue).open()
-    finally:
-        proceed.set()
-        side._thread.join(1)
-        side.close()
-    assert queue.owner is None and not device.descriptors
-
-
-def test_native_side_retains_owner_when_native_release_fails():
-    device, queue = FakeDevice(), FakeQueue()
-    side = NativeSideCamera(DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue))
-    side.open()
-    video = queue.videos[0]
-    try:
-        assert side.get_frame_packet(timeout=1) is not None
-        video.release_error = RuntimeError("native release failed")
-        with pytest.raises(RuntimeError, match="native release failed"):
-            side.close()
-        assert side.is_open and side._native_owner is not None and device.descriptors
-        assert queue.owner is video and side._thread is None
-    finally:
-        video.release_error = None
-        side.close()
-    assert queue.owner is None and not device.descriptors
-
-
-def test_native_failed_startup_retains_owner_when_native_cleanup_fails():
-    device, queue = FakeDevice(), FakeQueue()
-
-    def fail(video):
-        video.set_ok = False
-        video.release_error = RuntimeError("native cleanup failed")
-
-    queue.configure = fail
-    side = NativeSideCamera(DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue))
-    with pytest.raises(RuntimeError, match="native cleanup failed"):
-        side.open()
-    assert side._native_owner is not None and side._thread is None
-    assert queue.owner is queue.videos[0] and device.descriptors
-    with pytest.raises(RuntimeError, match="reopened"):
-        side.open()
-    queue.videos[0].release_error = None
-    side.close()
-    assert queue.owner is None and not device.descriptors
-
-
 @pytest.mark.parametrize("transition", ["microstep", "abort"])
 def test_reference_check_revalidates_snapshot_across_transition(
     supervised_rig, monkeypatch, transition
@@ -1095,118 +702,6 @@ def test_reference_check_revalidates_snapshot_across_transition(
     else:
         assert len(errors) == 1 and isinstance(errors[0], SideCaptureCancelled)
         assert rig.session.failure == "explicit test stop"
-
-
-def test_native_unstarted_reader_cleanup_can_retry_release_failure(monkeypatch):
-    device, queue = FakeDevice(), FakeQueue()
-    queue.configure = lambda video: setattr(video, "release_error", RuntimeError("release failed"))
-    side = NativeSideCamera(DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue))
-
-    def start(_thread):
-        raise RuntimeError("start failed")
-
-    monkeypatch.setattr(threading.Thread, "start", start)
-    with pytest.raises(RuntimeError, match="release failed"):
-        side.open()
-    assert side._thread is None and side._native_owner is not None
-    assert queue.owner is queue.videos[0] and device.descriptors
-    assert not any(call[0] == "read" for call in queue.calls)
-    queue.videos[0].release_error = None
-    side.close()
-    assert queue.owner is None and not device.descriptors
-
-
-def test_native_start_exception_cancels_gate_before_reader_admission(monkeypatch):
-    device, queue = FakeDevice(), FakeQueue()
-    threads = []
-    side = NativeSideCamera(DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue))
-    original = threading.Thread.start
-
-    def start(thread):
-        threads.append(thread)
-        original(thread)
-        assert not any(call[0] == "read" for call in queue.calls)
-        raise KeyboardInterrupt("start interrupted")
-
-    monkeypatch.setattr(threading.Thread, "start", start)
-    with pytest.raises(KeyboardInterrupt, match="start interrupted"):
-        side.open()
-    assert not threads[0].is_alive()
-    assert not any(call[0] == "read" for call in queue.calls)
-    assert queue.owner is None and not device.descriptors
-
-
-def test_native_late_bootstrap_after_interrupted_start_cannot_read(monkeypatch):
-    device, queue = FakeDevice(), FakeQueue()
-    pending = []
-    side = NativeSideCamera(DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue))
-
-    class LateThread:
-        ident = None
-
-        def __init__(self, *, target, args, **kwargs):
-            pending.append(lambda: target(*args))
-
-        def start(self):
-            raise KeyboardInterrupt("bootstrap pending")
-
-        def join(self, **kwargs):
-            raise AssertionError("An unstarted thread must not be joined")
-
-    monkeypatch.setattr(threading, "Thread", LateThread)
-    with pytest.raises(KeyboardInterrupt, match="bootstrap pending"):
-        side.open()
-    assert queue.owner is None and not device.descriptors
-    pending[0]()
-    assert not any(call[0] == "read" for call in queue.calls)
-
-
-def test_native_interruption_after_gate_admission_retains_accepted_read(monkeypatch):
-    device, queue = FakeDevice(), FakeQueue()
-    entered, proceed = threading.Event(), threading.Event()
-    side = NativeSideCamera(
-        DEVICE, MODE, capture_factory=lambda *args: make_capture(device, queue), close_timeout=0.01
-    )
-
-    def block(video):
-        video.entered, video.proceed = entered, proceed
-
-    queue.configure = block
-    original = threading.Event
-    created = 0
-
-    class InterruptedGate:
-        def __init__(self):
-            self.event = original()
-            self.interrupted = False
-
-        def wait(self):
-            return self.event.wait()
-
-        def set(self):
-            self.event.set()
-            if not self.interrupted:
-                self.interrupted = True
-                assert entered.wait(1)
-                raise KeyboardInterrupt("interrupted after admission")
-
-    def event():
-        nonlocal created
-        created += 1
-        return InterruptedGate() if created == 2 else original()
-
-    monkeypatch.setattr(threading, "Event", event)
-    try:
-        with pytest.raises(RuntimeError, match="ownership retained"):
-            side.open()
-        assert side._thread.is_alive() and side._native_owner is not None
-        assert queue.owner is queue.videos[0] and not queue.videos[0].released
-        assert device.descriptors
-    finally:
-        proceed.set()
-        side._thread.join(1)
-        side.close()
-    assert queue.owner is None and not device.descriptors
 
 
 @pytest.mark.parametrize("value", [0, 1, 20])
@@ -1807,7 +1302,7 @@ def test_setup_earlier_worker_failure_cannot_be_relabelled_by_later_quit(quit_ke
 
             yield poll
 
-    session = SupervisedSession(motor, None, None, None, Operator())
+    session = SupervisedSession(motor, None, None, Operator())
 
     def action(operation):
         raise ValueError("worker failed before quit")

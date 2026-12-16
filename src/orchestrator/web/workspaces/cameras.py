@@ -1,6 +1,6 @@
 """Console workspace: Cameras.
 
-The browser loads camera1 to camera5 and the microscope from the proxy at
+The browser loads the active USB cameras and microscope from the proxy at
 ``/camera/<view>.mp4``, ``.mjpeg`` and the still URLs. The console relays only data:
 
 - thermal: the thermal frame API through the thermal service client;
@@ -21,13 +21,13 @@ from datetime import datetime, timezone
 
 from flask import jsonify, request
 
-from cameras.config import camera_configuration
+from cameras.config import ACTIVE_CAMERA_NUMBERS, camera_configuration
 from labkit import ports
 from labkit.errors import ServiceError
 
 from . import Workspace
 
-CAMERAS = ("camera1", "camera2", "camera3", "camera4", "camera5")
+CAMERAS = tuple(f"camera{number}" for number in ACTIVE_CAMERA_NUMBERS)
 VIEWS = (*CAMERAS, "thermal", "microscope")
 # The browser loads these views from the camera preview behind the proxy.
 PROXIED = (*CAMERAS, "microscope")
@@ -93,6 +93,8 @@ class HttpSources:
         return getattr(adapter, "_http", None)
 
     def configured(self, view):
+        if view not in VIEWS:
+            return False
         if view in CAMERAS:
             try:
                 return view in camera_configuration(self.settings).streams
@@ -108,7 +110,7 @@ class HttpSources:
             config = camera_configuration(self.settings)
         except ValueError:
             return {}
-        result = {f"camera{i}": m for i, m in enumerate(config.modes, 1)}
+        result = dict(zip(config.streams, config.modes, strict=True))
         result["thermal"] = (160, 120, None)
         return result
 

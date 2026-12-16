@@ -24,7 +24,7 @@ uv run python -m vision --demo
 ```
 
 Demo mode reads `tests/fixtures/vision/scene.ppm` and `tests/fixtures/vision/detections.json`.
-All 4 demo camera numbers use the same image and detections.
+Demo cameras 1, 2, and 4 use the same image and detections.
 The demo uses the real QR reader and a fake localizer. It does not import torch or access cameras.
 Demo results do not validate the live model or camera geometry.
 Demo cameras have no stable port path. `calibrate_camera`, `check_calibration`, and `observe_slots` return 400, and `read_markers` returns `camera_device=null`.
@@ -72,7 +72,7 @@ The service does not silently change an explicit CUDA request to CPU.
 
 ## Frame sources and coordinates
 
-Live camera numbers are integers from 1 through the configured device count, at most 4.
+Live cameras keep their slot numbers. Stage uses 1, Insert rail uses 2, Tray uses 4, and Wrist uses 5. Slot 3 is retired.
 The service uses the same `MG400_CAMERA_DEVICES` and `MG400_CAMERA_MODES` settings as the installer and preview.
 See [Cameras](olares.en.md#cameras) for allowed modes and defaults. Empty device settings disable live frame commands.
 The command schema lists only configured camera numbers. The service rejects unconfigured numbers before requesting a frame.

@@ -110,7 +110,9 @@ def test_session_blocks_jobs_and_other_clients(demo_rig):
 def test_record_uses_only_encoder_and_preserves_position_on_error(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig)
-    monkeypatch.setattr(rig.service._side, "open", lambda: pytest.fail("Side camera was opened"))
+    monkeypatch.setattr(
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
+    )
     assert turret(rig, "zero").status_code == 200
     rig.port.sim.set_encoder_rotations(0.925)
     before = len(rig.port.commands)
@@ -133,7 +135,7 @@ def test_record_uses_only_encoder_and_preserves_position_on_error(demo_rig, monk
     assert failed.status_code == 400
     assert rig.service.turret_calibration_state()["draft"]["positions"]["1"] == record
     assert set(rig.port.commands[before:]) == {"STATUS"}
-    assert not rig.service._side.is_open
+    assert rig.service.snapshot()["cameras"] == {"microscope": True}
 
 
 def test_manual_height_change_is_allowed_but_stale_encoder_preserves_draft(demo_rig, monkeypatch):
@@ -368,7 +370,9 @@ def test_selected_profile_switches_from_encoder_without_focus_motion(
     assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
     rig.port.sim.focus.position = recorded_focus or 0
     height = rig.port.focus_origin + rig.port.sim.focus.position
-    monkeypatch.setattr(rig.service._side, "open", lambda: pytest.fail("Side camera was opened"))
+    monkeypatch.setattr(
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
+    )
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "ok", state
@@ -404,14 +408,14 @@ def test_unknown_recorded_focus_allows_direct_selection_at_current_height(demo_r
     assert not any(command.startswith("FOCUS MOVE") for command in commands)
 
 
-def test_switch_does_not_read_side_camera_at_current_focus_height(demo_rig, monkeypatch):
+def test_switch_does_not_read_camera_at_current_focus_height(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig, reference=False)
     profile = teach_all(rig)
     assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
     expected = rig.port.sim.focus.position
     monkeypatch.setattr(
-        rig.service._side, "get_frame_packet", lambda **_: pytest.fail("Side camera was read")
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
     )
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=2)

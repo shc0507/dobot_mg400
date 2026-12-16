@@ -39,12 +39,6 @@ from labkit.events import EventLog
 from labkit.lease import Lease
 
 from . import calibrate
-from .aruco_locator import Locator
-from .aruco_switch import (
-    OBJECTIVE_ORDER,
-    ArucoObjectiveSwitcher,
-    select_objective,
-)
 from .autofocus import AutofocusCancelled, AutoFocuser, NoFocusPeak, validate_focus_roi
 from .encoder_control import EncoderTurretMixin
 from .focus_travel import (
@@ -64,11 +58,10 @@ LOGGER = logging.getLogger(__name__)
 # Turret nudges in full steps, and their speed in MICRO 4 pulses/s.
 # These are the turret keys and speed of `python -m microscope.calibrate setup`.
 NUDGE_STEPS = (-10, -1, 1, 10)
-# The objective on each turret position, by side-camera marker ID (ISO 8578 colour ring).
+# Objective IDs are stable across saved encoder profiles and service commands.
 OBJECTIVE_NAMES = {0: "5x", 1: "10x", 2: "20x", 3: "50x"}
+OBJECTIVE_ORDER = tuple(OBJECTIVE_NAMES)
 NUDGE_SPEED = 40
-# A learned turn between 2 objectives stays within this many full steps of the default.
-PAIR_STEPS_RANGE = 25
 # Legacy previews are reduced. Native microscope previews retain every pixel.
 # The shared microscope encode budget does not change acquisition or recording.
 PREVIEW_SIZE = (1296, 972)
@@ -91,9 +84,6 @@ CAMERA_ACTIONS = (*RECORDING_ACTIONS, *CAMERA_SETTINGS_ACTIONS, "snapshot")
 @dataclass(frozen=True)
 class MicroscopeConfig:
     serial: str = ""
-    side_stream: str = ""
-    # Width, height and frame rate of the side stream from MG400_CAMERA_MODES.
-    side_mode: tuple[int, int, int] | None = None
     focus_limits: tuple[int, int] | None = None
     switch_focus: int | None = None
     home_switch: bool | None = None
@@ -106,22 +96,8 @@ class MicroscopeConfig:
     @classmethod
     def from_env(cls, env=None):
         env = os.environ if env is None else env
-        side_stream = env.get("MG400_MICROSCOPE_SIDE_STREAM", "")
-        side_mode = None
-        if side_stream:
-            from cameras.config import camera_configuration
-
-            # The side reader must expect the mode that go2rtc captures for this stream.
-            try:
-                cameras = camera_configuration(env)
-            except ValueError:
-                cameras = None
-            if cameras is not None and side_stream in cameras.streams:
-                side_mode = cameras.modes[cameras.streams.index(side_stream)]
         return cls(
             serial=env.get("MG400_MICROSCOPE_SERIAL", ""),
-            side_stream=side_stream,
-            side_mode=side_mode,
             # The focus limits, clearance and turret window are fixed in code.
             focus_limits=tuple(calibrate.FOCUS_LIMITS),
             switch_focus=calibrate.SWITCH_FOCUS,
@@ -479,14 +455,6 @@ class _AuthorityCancel:
         return True
 
 
-class _Unidentified(RuntimeError):
-    """The side camera did not identify an objective.
-
-    Before a turn, nothing moved. During a turn, the turret is stopped and disabled.
-    Focus keeps its reference in both cases.
-    """
-
-
 @dataclass
 class _Job:
     ident: str
@@ -571,8 +539,8 @@ class _DemoSerial:
 
 
 class _DemoCamera:
-    def __init__(self, port, *, side=False):
-        self.port, self.side = port, side
+    def __init__(self, port):
+        self.port = port
         self.is_open = False
         self.stabilization_enabled = False
         self._serial = 0
@@ -597,31 +565,14 @@ class _DemoCamera:
         if not self.is_open:
             raise RuntimeError("Demo camera is closed")
         with self.port.lock:
-            position = (
-                self.port.sim.objective.position
-                if self.side
-                else self.port.focus_origin + self.port.sim.focus.position
-            )
-            focus_position = self.port.focus_origin + self.port.sim.focus.position
-        if self.side:
-            ident = round(position / 740) % 4
-            offset = round((position - round(position / 740) * 740) / 8)
-            frame = np.full((200, 200), 255, np.uint8)
-            marker = cv2.aruco.generateImageMarker(
-                cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), ident, 80
-            )
-            x = max(1, min(119, 60 - offset))
-            y = max(1, min(119, 60 + round(focus_position / 10)))
-            frame[y : y + 80, x : x + 80] = marker
-            captured_at = time.monotonic()
-        else:
-            sigma = min(8.0, abs(position - 12) / 12)
-            frame = (
-                self._texture.copy()
-                if sigma < 0.1
-                else cv2.GaussianBlur(self._texture, (31, 31), sigma)
-            )
-            captured_at = time.time()
+            position = self.port.focus_origin + self.port.sim.focus.position
+        sigma = min(8.0, abs(position - 12) / 12)
+        frame = (
+            self._texture.copy()
+            if sigma < 0.1
+            else cv2.GaussianBlur(self._texture, (31, 31), sigma)
+        )
+        captured_at = time.time()
         self._serial += 1
         return self._serial, captured_at, cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
 
@@ -740,11 +691,9 @@ class MicroscopeService(
         demo=False,
         motor=None,
         camera=None,
-        side_camera=None,
         clock=time.monotonic,
         wall_clock=time.time,
         autofocus_factory=AutoFocuser,
-        switcher_factory=ArucoObjectiveSwitcher,
         readings=None,
         recordings_root=None,
         recording_finalizer=finalize_run_recording,
@@ -756,7 +705,6 @@ class MicroscopeService(
             replace(
                 config,
                 serial="/dev/serial/by-id/offline-microscope",
-                side_stream="demo",
                 focus_limits=(-200, 200),
                 switch_focus=0,
                 home_switch=bool(config.home_switch),
@@ -765,15 +713,15 @@ class MicroscopeService(
             if demo
             else config
         )
-        self._motor, self._camera, self._side = motor, camera, side_camera
+        self._motor, self._camera = motor, camera
         self._demo_port = None
-        self._autofocus_factory, self._switcher_factory = autofocus_factory, switcher_factory
+        self._autofocus_factory = autofocus_factory
         self._clock, self._wall_clock = clock, wall_clock
         self._lock = threading.RLock()
         self._lifecycle = threading.RLock()
         self._frame_condition = threading.Condition(self._lock)
         self._frame_reads = 0
-        # The newest preview of each camera. Its viewers share 1 encode of each frame.
+        # Viewers share one encode of each frame per preview size.
         self._preview_lock = threading.Lock()
         self._previews = {}
         self._microscope_preview_due = float("-inf")
@@ -814,8 +762,6 @@ class MicroscopeService(
         # Full steps that nudges turned the turret since select_objective aligned it.
         # None: unknown, at start and after a failed or stopped turn.
         self._objective_offset = None
-        # Full steps that the last aligned turn needed, for each (source, target) pair.
-        self._pair_steps = {}
         self._init_turret_calibration(turret_store)
         self._focus_travel_limit = DEFAULT_FOCUS_TRAVEL
         self._apply_autofocus_ranges(DEFAULT_AUTOFOCUS_RANGES)
@@ -1330,14 +1276,7 @@ class MicroscopeService(
                         ),
                     },
                 },
-                cameras={
-                    "microscope": bool(self._camera and self._camera.is_open),
-                    "side": bool(
-                        self._side
-                        and self._side.is_open
-                        and getattr(self._side, "last_error", None) is None
-                    ),
-                },
+                cameras={"microscope": bool(self._camera and self._camera.is_open)},
                 last_result=copy.deepcopy(self._last_result),
                 recording=copy.deepcopy(self._recording_data),
                 recording_sequence=copy.deepcopy(self._recording_sequence),
@@ -1454,14 +1393,13 @@ class MicroscopeService(
 
         ``png=True`` encodes a lossless full-size PNG still instead of a JPEG.
 
-        Frame IDs and timestamp domains are unchanged: the main camera uses its
-        capture wall time and the side camera uses its monotonic receive time.
+        The timestamp is the wall time of capture on the host.
         Native microscope previews retain resolution and share a 15 fps encode
         budget. Legacy previews fit PREVIEW_SIZE. Viewers share encoded frames.
         """
         if native_preview and (camera != "microscope" or png or not preview):
             raise ValueError("Native preview requires the microscope preview mode")
-        if not isinstance(camera, str) or camera not in ("microscope", "side"):
+        if not isinstance(camera, str) or camera != "microscope":
             raise ValueError("Unknown microscope camera")
         if after_id is not None and (type(after_id) is not int or not 0 <= after_id < 2**63):
             raise ValueError("after_id must be a nonnegative integer")
@@ -1475,7 +1413,7 @@ class MicroscopeService(
         with self._frame_condition:
             if self._closed or not self._started:
                 raise ServiceError(503, "Microscope service is closed")
-            owner = self._camera if camera == "microscope" else self._side
+            owner = self._camera
             if owner is None or not owner.is_open:
                 raise ServiceError(503, "Microscope camera is unavailable")
             if self._frame_reads >= 4:
@@ -1537,7 +1475,6 @@ class MicroscopeService(
         with self._preview_lock:
             key = (camera, "native") if native else camera
             cached = self._previews.get(key)
-            # The ID and the time identify 1 frame, also after the side camera opens again.
             if cached and cached.frame_id == frame_id and cached.captured_at == captured_at:
                 return cached
             if (
@@ -1559,15 +1496,6 @@ class MicroscopeService(
             frame = PreviewFrame(frame_id, captured_at, _jpeg(output))
             self._previews[key] = frame
             return frame
-
-    def _side_camera(self):
-        """Create the side reader for the configured go2rtc stream and its capture mode."""
-        from cameras.uvc import USBCamera
-
-        if self.config.side_mode is None:
-            return USBCamera(self.config.side_stream)
-        width, height, fps = self.config.side_mode
-        return USBCamera(self.config.side_stream, resolution=(width, height), fps=float(fps))
 
     def start(self, *, background=True):
         with self._lifecycle:
@@ -1594,7 +1522,6 @@ class MicroscopeService(
                             stabilization=False,
                             capture_factory=lambda *_args, **_kwargs: _DemoCapture(self._demo_port),
                         )
-                    self._side = self._side or _DemoCamera(self._demo_port, side=True)
                 if self._motor is None:
                     self._motor = MotorController()
                 if self._camera is None:
@@ -2055,69 +1982,6 @@ class MicroscopeService(
                 self._reference = (status.session, status.reference_epoch)
         return {"focus_position_pulses": 0, "focus_zero_known": True}
 
-    def _locator(self):
-        if not self.demo:
-            return Locator()
-        locator = object.__new__(Locator)
-        locator.near_px = 50.0
-        locator.references = {
-            ident: {"center": [99.5, 99.5], "shape": [200, 200]} for ident in OBJECTIVE_ORDER
-        }
-        return locator
-
-    def _side_frame(self, job, *, fresh=False):
-        try:
-            if fresh:
-                latest = self._side.get_frame_packet(wait=False, copy=False)
-                cursor = latest[0] if latest is not None else None
-                if cursor is not None and (type(cursor) is not int or cursor < 0):
-                    raise _Unidentified("Invalid side-camera frame ID")
-                threshold, deadline = time.monotonic(), time.monotonic() + 5.0
-                packet = None
-                while time.monotonic() < deadline:
-                    self._check_job(job)
-                    candidate = self._side.get_frame_packet(after_id=cursor, timeout=0.2)
-                    if candidate is None:
-                        continue
-                    frame_id, captured_at, _ = candidate
-                    if (
-                        type(frame_id) is not int
-                        or frame_id < 0
-                        or isinstance(captured_at, bool)
-                        or not isinstance(captured_at, (int, float))
-                        or not math.isfinite(captured_at)
-                    ):
-                        raise _Unidentified("Invalid side-camera frame metadata")
-                    if (cursor is None or frame_id > cursor) and captured_at >= threshold:
-                        packet = candidate
-                        break
-            else:
-                packet = self._side.get_frame_packet(timeout=5.0)
-        except SideCaptureCancelled:
-            raise
-        except RuntimeError as error:
-            cause = error.__cause__ or error
-            raise _Unidentified(f"Side camera is unavailable: {cause}") from error
-        self._check_job(job)
-        if packet is None:
-            raise _Unidentified("No fresh side-camera frame")
-        return packet[2]
-
-    def _identify(self, job, locator, *, fresh=False):
-        """Return the visible objective ID before a turret turn."""
-        measurement = locator.locate(self._side_frame(job, fresh=fresh), only_target=False)
-        if not measurement["markers"]:
-            status = measurement["status"]
-            if status == "image_size_mismatch":
-                height, width = measurement["shape"]
-                reference_height, reference_width = measurement["reference_shape"]
-                status = (
-                    f"side frame {width}x{height} does not match "
-                    f"the {reference_width}x{reference_height} references"
-                )
-            raise _Unidentified(f"Objective identification failed: {status}")
-        return select_objective(measurement["markers"])["id"]
-
     def _select(self, job, motor):
         if job.args["id"] == self._objective_id and self._objective_offset == 0:
             return {"objective_id": self._objective_id, "switches": [], "autofocus_run": False}
@@ -2275,7 +2139,7 @@ class MicroscopeService(
         except (SideCaptureCancelled, AutofocusCancelled) as error:
             outcome, message = "stopped", str(error)
             self.stop("command-cancel", 0, keep_recording=True)
-        except (_Unidentified, NoFocusPeak) as error:
+        except NoFocusPeak as error:
             # A rejected focus peak is a completed algorithm result, not a driver fault.
             # The common cleanup still releases both motors.
             outcome, message = "failed", str(error)
@@ -2462,15 +2326,14 @@ class MicroscopeService(
             self._readings.close()
             with self._frame_condition:
                 if not self._frame_condition.wait_for(lambda: self._frame_reads == 0, timeout=2.0):
-                    # Keep both owners intact until the accepted read returns.
+                    # Retain camera ownership until the accepted read returns.
                     # A later explicit close can finish cleanup; no new read is admitted.
                     raise RuntimeError("Microscope frame reads are still stopping")
-            for device in (self._side, self._camera):
-                if device is not None:
-                    try:
-                        device.close()
-                    except Exception as error:
-                        failures.append(str(error))
+            if self._camera is not None:
+                try:
+                    self._camera.close()
+                except Exception as error:
+                    failures.append(str(error))
             if self._motor is not None:
                 try:
                     self._motor.disconnect()

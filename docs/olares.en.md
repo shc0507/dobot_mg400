@@ -59,7 +59,7 @@ The main proxy template has these routes:
 | `/lab/` | `127.0.0.1:8772`, with the fixed base path `/lab/` |
 | `/camera/<view>.mp4`, `/camera/<view>.mjpeg`, `/camera/<view>.jpg`, `/camera/<view>.full.jpg`, `/camera/microscope.png`, `/camera/fps.json` | `127.0.0.1:1985`, after removing only `/camera` |
 
-`<view>` is `camera1` to `camera5`. For `/camera/<view>.mp4` and `/camera/<view>.mjpeg`, `<view>` can also be `microscope`.
+`<view>` is `camera1`, `camera2`, `camera4`, or `camera5`. For `/camera/<view>.mp4` and `/camera/<view>.mjpeg`, `<view>` can also be `microscope`.
 The proxy redirects the root path `/` to the AI Chemistry Console at `/lab/` with `302`. It redirects `/camera` and `/lab` to the same path with a trailing slash with `308`. Other paths return `404`. See the [AI Chemistry Console](dashboard.en.md#ai-chemistry-console).
 The camera routes forward only video streams and single frames. The Cameras workspace of the console uses them.
 The camera port (default `8081`) has only the `/camera/*` routes and permits cross-origin reads. The proxy adds `X-MG400-Camera-Port` to `/lab/` requests, and the console page loads its video from that port. Each live video holds 1 browser connection, and a browser opens at most 6 connections to 1 host and port. On a separate port, the video cannot block the console state, heartbeat and control requests. A page that does not come through the proxy loads its video from its own origin.
@@ -168,12 +168,7 @@ Do this migration only once. Before migration, close all panel pages and interac
    ```
 
 2. Follow [Get the code](#get-the-code) to switch `/opt/mg400` to the target commit.
-3. Write the camera devices to the configuration file:
-
-   ```sh
-   grep -o '/dev/v4l/by-path/[^&]*' /opt/mg400-camera-preview/go2rtc.yaml | paste -sd, | sed 's/^/MG400_CAMERA_DEVICES=/' >> /etc/mg400/mg400.env
-   ```
-
+3. Enter the [camera devices and modes](#cameras) in `/etc/mg400/mg400.env`. Leave slot 3 empty in both lists.
 4. Set the proxy address as described in [Single-port proxy](#single-port-proxy). The installer writes this address into the `Caddyfile` only during installation.
 5. Run the installer. Reuse the existing go2rtc and give the Caddy 2 program:
 
@@ -215,22 +210,21 @@ Rename `start-terminal.sh.disabled` to its original name to restore the old term
 
 Lab USB devices use 2 hubs on controller `0000:80:14.0`.
 The original self-powered hub uses USB 2 root port `12` and USB 3 root port `3`.
-It carries `camera1`, the thermal camera, and the other lab devices. The wrist camera (`camera5`) is on its USB 3 side.
-The second hub uses USB 2 root port `6` for `camera2`, `camera3`, and `camera4`.
-`camera1` to `camera4` connect at 480 Mbit/s. The wrist camera connects at 5000 Mbit/s. Both hubs use the same host controller.
+Its USB 2 connection serves `camera1`, the thermal camera, and the other lab devices.
+Its USB 3 connection serves `camera4`, `camera5`, and the Toupcam.
+The second hub uses USB 2 root port `6` for `camera2` only.
+`camera1` and `camera2` connect at 480 Mbit/s. The wrist camera connects at 5000 Mbit/s.
 
 Keep the Toupcam camera on the original hub's USB 3 side. Never reset the original hub.
 A reset disconnects its motor, furnace, gas, and camera connections together.
 
 Keep each camera on its listed hub port.
-The 3 AC410 cameras report the same serial number, `HU12321178`, so their stable names use port paths.
-The Angetube Live Camera (`camera1`) reports serial number `HU1234567898`.
-The camera on `12.1.2` sees the stage from above. The camera on `6.4` looks along the Insert rail, with the tray behind it.
-The microscope side camera (`camera3`) uses `6.1` and watches the objective turret.
-The tray camera (`camera4`) uses `6.3`.
-The wrist camera (`camera5`) is on the wrist of the robot arm, with its lens down. It reports serial number `2023121018`, so its stable name uses `/dev/v4l/by-id/` and does not change with the port.
-After changing a hub, identify each camera before assigning its path. Keep all 5 list entries to preserve stream numbering.
-go2rtc owns the side camera, and the microscope reads its shared `camera3` stream.
+The Angetube Live Camera (`camera1`, serial `HU1234567898`) shows the stage from above.
+The AC410 (`camera2`, serial `HU12321178`) looks along the Insert rail, with the tray behind it.
+The Arducam B0497 (`camera4`) shows the crucible. The Console on port `8082` labels it **Tray**.
+The wrist camera (`camera5`, serial `2023121018`) faces down from the robot wrist.
+After changing a hub, identify each camera before assigning its path.
+The microscope turret uses an AS5600 encoder. The camera service no longer opens the microscope side camera or publishes `camera3`.
 
 | Device | VID:PID | Stable identity | Hub port | Service |
 | --- | --- | --- | --- | --- |
@@ -239,11 +233,10 @@ go2rtc owns the side camera, and the microscope reads its shared `camera3` strea
 | Furnace FT231X | `0403:6015` | `/dev/serial/by-id/usb-FTDI_FT231X_USB_UART_DU0DT9G8-if00-port0` | `12.3.2` | `furnace` (`MG400_FURNACE_SERIAL`) |
 | Gas controller FT232R | `0403:6001` | `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_ABBCE4JW-if00-port0` | `12.3.1` | `furnace` (`MG400_MFC_SERIAL`) |
 | Thermal Master P1 | `3474:45c2` | libusb, serial `P1016021DG040100208` | `12.1.1` | `thermal` |
-| Angetube Live Camera, wide-angle 4K stage camera from above | `eba4:1303` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0` | `12.1.2` | `camera` |
-| AC410 Insert rail camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0` | `6.4` | `camera` |
-| AC410 microscope side camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0` | `6.1` | `camera`, shared through go2rtc |
-| AC410 tray camera | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0` | `6.3` | `camera` |
-| ELP-USB4KCAM30H-H120 wrist camera | `32e4:3415` | `/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0` | `3.1.4` | `camera` |
+| Angetube Live Camera, wide-angle 4K stage camera from above (`camera1`) | `eba4:1303` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0` | `12.1.2` | `camera` |
+| AC410 Insert rail camera (`camera2`) | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0` | `6.4` | `camera` |
+| Arducam B0497 crucible camera (`camera4`, **Tray**) | `04b4:0497` | `/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0` | `3.1.3` | `camera` |
+| ELP-USB4KCAM30H-H120 wrist camera (`camera5`) | `32e4:3415` | `/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0` | `3.1.4` | `camera` |
 | ToupTek USB 3 camera | `0547:1375` (USB 3), `0547:1376` (USB 2) | Toupcam SDK, no serial number | `3.2.4` | `microscope`, shared with furnace recordings |
 
 Use the full serial paths for controllers.
@@ -272,10 +265,13 @@ Templates do not select device paths in service settings. Keep those paths consi
 
 ## Cameras
 
-Configure 1 to 5 USB cameras in `MG400_CAMERA_DEVICES`. Use distinct USB port paths. The wrist camera uses its `/dev/v4l/by-id/` name.
-Stream names follow device order, from `camera1` through `camera5`. Empty settings disable cameras.
-Set `MG400_CAMERA_MODES` to one comma-separated MJPEG mode per device.
-The software accepts only the following mode list, based on the AC410 cameras (`camera2` to `camera4`). The selected camera must also advertise the mode:
+Set `MG400_CAMERA_DEVICES` to distinct paths separated by commas. Use the port paths for `camera1` and `camera2`.
+Use the `/dev/v4l/by-id/` names for `camera4` and `camera5`.
+Set `MG400_CAMERA_MODES` in the same order. Leave slot 3 empty (`,,`) in both lists to preserve stream numbers.
+Older lists can retain a valid third entry. The service skips it and ignores `MG400_MICROSCOPE_SIDE_STREAM`.
+Empty settings disable USB camera streams.
+
+For MJPEG cameras, select a mode that both the camera and the software support. The software accepts these modes.
 
 ```text
 1920x1080@60, 1920x1080@30, 4000x3000@15, 3840x2160@30,
@@ -284,36 +280,41 @@ The software accepts only the following mode list, based on the AC410 cameras (`
 640x480@30, 640x360@30, 320x240@30
 ```
 
-Before configuring a replacement camera, query its MJPEG modes with `v4l2-ctl --device <by-path> --list-formats-ext`.
-This command requires the `v4l-utils` package.
-The Angetube Live Camera (`camera1`) and the wrist camera (`camera5`) support MJPEG at `3840x2160@30`.
+The Arducam B0497 sends YUYV. `ffmpeg` converts the frames to MJPEG for go2rtc.
+On USB 2, the camera supports only `1280x720@10`. On USB 3, select a supported YUYV mode from this list.
 
-With an empty list, ordinary streams use `1280x720@30` and `MG400_MICROSCOPE_SIDE_STREAM` uses `3840x2160@30`.
-An explicit list overrides these defaults, including the side stream. Remove an old `MG400_CAMERA_CAPTURE_SIZES` entry: when it is set together with `MG400_CAMERA_MODES`, the installer, `labctl`, and the preview service refuse to run.
-The following configuration of 5 cameras uses the order in the table above.
-`camera1` and `camera5` use `3840x2160@30`. The other 3 cameras use `1280x720@30`.
-The side stream `camera3` has the aspect ratio of the `3840x2160` side reference images.
-The stock `uvcvideo` driver lets an AC410 reserve the largest isochronous slot for each mode above `640x480`. A shared USB 2 link then holds only 1 such stream.
-The [USB bandwidth patch](#usb-bandwidth-patch) supports concurrent `1280x720@30` capture settings for all 4 streams. Measure the actual delivered frame rate.
-Before you raise a mode, check the bandwidth with `labctl camera-check` and the kernel log:
-
-```ini
-MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
-MG400_CAMERA_MODES=3840x2160@30,1280x720@30,1280x720@30,1280x720@30,3840x2160@30
-MG400_MICROSCOPE_SIDE_STREAM=camera3
+```text
+3840x2160@15, 3840x2160@10, 3840x2160@5,
+1920x1080@60, 1920x1080@30, 1920x1080@15,
+1280x720@90, 1280x720@60, 1280x720@30, 1280x720@15, 1280x720@10
 ```
 
-Only streams with width at most 1280 and height at most 720 are preloaded. The stream of the wrist camera is preloaded at each mode.
-Preloaded capture continues when the browser is closed.
-Larger streams start when a video stream, microscope, or still consumer requests them.
-The microscope service reads its side stream during `select_objective`, other camera-guided operations, and calibration captures.
-The preview relay does not serve a side stream above `1280x720`.
-A demand-started stream can send a truncated first frame. The microscope reader drops incomplete frames.
-After the last viewer leaves a demand-started stream, the preview service releases its upstream reader between body reads.
-Socket operations retain their 2-second timeout; this is not a total shutdown deadline. Other consumers can keep the stream active.
-The video streams are capped at 30 fps, including when capture uses `1920x1080@60`.
+Check the camera's modes with `v4l2-ctl --device <path> --list-formats-ext` from the `v4l-utils` package.
+With no explicit modes or sizes, MJPEG cameras use `1280x720@30` and the Arducam uses `1920x1080@30`.
+Remove `MG400_CAMERA_CAPTURE_SIZES` before setting `MG400_CAMERA_MODES`. When both are set, the installer, `labctl`, and preview service refuse to run.
+
+Above `640x480`, the stock `uvcvideo` driver lets an AC410 reserve the largest isochronous slot.
+A shared USB 2 link then holds only 1 such stream.
+The [USB bandwidth patch](#usb-bandwidth-patch) supports 4 simultaneous MJPEG streams at `1280x720@30`. Measure the actual frame rate.
+Before raising a mode, check bandwidth with `labctl camera-check` and the kernel log.
+
+Olares uses these settings for the 4 cameras in the table.
+
+```ini
+MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,,/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
+MG400_CAMERA_MODES=3840x2160@30,1280x720@30,,1920x1080@30,3840x2160@30
+```
+
+go2rtc keeps cameras open when the capture width is at most 1280 and the height is at most 720.
+It also keeps the Arducam and wrist cameras open at all resolutions.
+With these settings, capture continues on `camera2`, `camera4`, and `camera5` when the browser closes. `camera1` starts on demand.
+After the last viewer leaves an on-demand stream, the preview service releases its upstream reader between reads.
+Other consumers can keep the stream active.
+The MJPEG preview limit is 30 fps, even at `1920x1080@60`.
 A viewer can ask for a lower rate with `?fps=N`, from 1 to 30, for example `/camera/camera2.mjpeg?fps=5`. Other query values return 404.
-Each preloaded stream also has 1 H.264 preview at `/camera/<view>.mp4`, as fragmented MP4 at the camera frame rate. A stream wider than 640 gets at most 4 Mbit/s, or 3 Mbit/s with NVENC. Other streams get 2 Mbit/s. This route accepts only the query `codec=h265`.
+USB streams up to `1280x720` have an H.264 preview at `/camera/<view>.mp4`, as fragmented MP4 at the camera frame rate.
+Streams wider than 640 use at most 4 Mbit/s, or 3 Mbit/s with NVENC. Other streams use 2 Mbit/s.
+This route accepts only the query `codec=h265`.
 go2rtc reads native microscope frames from `http://127.0.0.1:8770/api/camera/microscope/full.mjpeg` over HTTP, at up to 15 fps. The configured frame size is `2592x1944`. It serves compressed video at `/camera/microscope.mp4`, with limits of 3 Mbit/s for H.264 and 2 Mbit/s for H.265 with NVENC.
 go2rtc reads these frames only while a compressed-video viewer is open. If the microscope service has no frame, `/camera/microscope.mp4` returns 502, and the console uses `/camera/microscope.mjpeg`. This fallback still uses the reduced `1296x968` stream from `http://127.0.0.1:8770/api/camera/microscope/mjpeg` through go2rtc. The preview service also relays the full-size still `/camera/microscope.png` from the microscope service.
 Both Consoles share these microscope streams. The video frame-rate limit does not change full-resolution capture, autofocus, or recording. Other cameras retain their capture modes, encoders, and bandwidth limits.
@@ -321,8 +322,12 @@ Both Consoles share these microscope streams. The video frame-rate limit does no
 go2rtc starts an ffmpeg encoder when the first viewer opens an H.264 preview, and stops it after the last viewer leaves.
 ffmpeg estimates the input frame rate from 2 frames (`-fpsprobesize 2`). It sends each source frame once with its source timestamp (`-enc_time_base:v 1/90000`), and 1 keyframe each 1 s. By default, the encoder rounds timestamps to a grid of the estimated rate. If the estimate is not 30 fps, about 8% of frames come in pairs 1 tick apart with a gap after them, and the view flickers. Thus a new view shows its first frame in about 1 s, also for the microscope at a low frame rate. `-fps_mode` needs ffmpeg 5.1 or later.
 The installer runs ffmpeg to test `h264_nvenc`. If the test passes, the H.264 previews use the NVIDIA GPU encoder. If not, they use `libx264`. After you change the GPU or its driver, run the installer again.
-With NVENC, each preview also has an H.265 version from `hevc_nvenc`. Each H.265 preview gets at most 2 Mbit/s. A request for `/camera/<view>.mp4?codec=h265` gets H.265. If the host has no H.265 preview, it gets H.264. If go2rtc has none of the requested previews, the route returns 404. If go2rtc does not answer, it returns 502.
-With NVENC, a USB camera stream above `1280x720` has only an H.265 preview, except the side stream. The preview has the resolution of the capture mode. The wrist camera preview gets at most 6 Mbit/s, because it shows what the arm sees. Other large previews get at most 3 Mbit/s. With these caps, all previews and the control traffic fit the relayed VPN link of about 22 Mbit/s.
+With NVENC, each H.264 preview also has an H.265 version from `hevc_nvenc` at up to 2 Mbit/s.
+A request for `/camera/<view>.mp4?codec=h265` gets H.265. If the host has no H.265 preview, it gets H.264.
+If go2rtc has none of the requested previews, the route returns 404. If go2rtc does not answer, it returns 502.
+With NVENC, USB camera streams above `1280x720` have only an H.265 preview at the capture resolution.
+The wrist camera preview uses at most 6 Mbit/s. Other large previews use at most 3 Mbit/s.
+With these caps, all previews and control traffic fit the relayed VPN link of about 22 Mbit/s.
 RTP cannot carry a JPEG wider than 2040, so ffmpeg reads the MJPEG of this stream through HTTP.
 A camera can send fewer frames than its mode. Each frame gets its arrival time as timestamp, so the preview frame rate is the real frame rate.
 The go2rtc 1.9.14 release does not split RTP aggregation packets. When ffmpeg puts a small frame and its SEI into 1 packet, browser decoding stops after the first frame.
@@ -330,17 +335,20 @@ Thus the H.265 encoder removes SEI (`-bsf:v filter_units=remove_types=39|40`). T
 NVENC cuts a `3840x2160` frame into 2 slices, and ffmpeg also puts them into 1 packet. Thus a large preview must use go2rtc with the patch `deploy/go2rtc/aggregation-packets.patch`.
 ffmpeg returns encoded video through RTSP, which listens only on `127.0.0.1:8554`. It reads native microscope frames and large camera frames over HTTP. Other inputs use RTSP. If ffmpeg is not installed on the host, the H.264 preview returns 502.
 Single-frame requests to `/camera/<view>.jpg` use the same go2rtc stream, at its configured resolution. They do not switch mode or open another device capture. Some cameras send cut frames first when capture starts. go2rtc with the patch `deploy/go2rtc/v4l2-cut-jpeg.patch` drops frames without a JPEG end marker.
-The full-resolution still `/camera/<view>.full.jpg` is different: during the still, go2rtc captures only this 1 camera at `4000x3000@15`, and the other views pause. The wrist camera captures at `3840x2160@30`. A camera with a mode above `1280x720` keeps its own mode. It returns 409 while the microscope uses the side stream. It returns 503 if another still does not finish within 45 s. See [Cameras workspace](dashboard.en.md#cameras-workspace).
+For `/camera/<view>.full.jpg`, go2rtc captures only the requested camera. Other views pause.
+The Arducam captures at `3840x2160@15`. MJPEG cameras above `1280x720` keep their capture mode.
+At `1280x720` or below, the wrist camera switches to `3840x2160@30` and other MJPEG cameras use `4000x3000@15`.
+The route returns 503 if another still does not finish within 45 s. See [Cameras workspace](dashboard.en.md#cameras-workspace).
 
-`camera1` shares the original hub's USB 2 connection with the thermal camera and controllers.
-`camera2`, `camera3`, and `camera4` share the second hub's USB 2 connection.
-`camera5` shares the original hub's USB 3 connection with the Toupcam.
 Large streams can exceed the periodic transfer budget of a shared connection.
 Before simultaneous hardware use, open the required views together during a supervised bandwidth check. Check that several consecutive JPEG images decode completely.
 The tray's approximately 30 mm Micro QR labels need at least 70 pixels across 17 modules.
 At a 1280-pixel image width, a 556 mm tray field provides about 2.3 pixels/mm.
-Keep each camera on its listed USB port. After changing devices or modes, run the installer again, then run `labctl restart camera vision microscope orch`. These services all read the camera modes. If `vision` is disabled, omit `vision` from the command.
-After a stream stop, the wrist camera can refuse the next open, and go2rtc opens a camera again only after a restart. Thus go2rtc keeps the stream of the wrist camera open, and the preview service resets the wrist camera through USB before each go2rtc restart. The reset affects only this 1 camera and does not reset the hub. The udev rule of the camera service lets the service group open its device node under `/dev/bus/usb`.
+Keep each camera on its listed USB port. After changing devices or modes, run the installer again.
+Then run `labctl restart camera vision microscope orch`. If `vision` is disabled, omit `vision` from the command.
+After a stream stops, the wrist camera can refuse to reopen. go2rtc retries only after a restart.
+The preview service resets only the wrist camera through USB before each go2rtc restart. It leaves the hub running.
+The camera service's udev rule lets the service group open the wrist camera's device node under `/dev/bus/usb`.
 After replacing a camera, preserve the original calibration files. Recalibrate its image-coordinate mapping even if the mount stays the same.
 
 Start the camera services:
@@ -395,8 +403,8 @@ Limits:
 ### Camera failures
 
 If an image looks wrong, first run `labctl camera-check`.
-It checks configured cameras by their USB port paths, then checks the 2 services and the expected go2rtc preloaded streams.
-It reports larger streams as demand-started and does not require or start a continuous preload for them.
+It checks each configured device path, both services, and the go2rtc streams that must stay open.
+It reports on-demand streams separately and does not start them.
 It exits with code 0 if all checks pass. If a check fails, it exits with code 1 and shows the next action.
 If a camera is missing, it does not check the services.
 
@@ -407,14 +415,15 @@ If the host recognizes neither the hub nor the cameras, a preview service restar
 
 If the host recognizes the cameras but the stream frame rate is very low, run
 `curl -s http://127.0.0.1:1984/api/preload` on the Olares host.
-Check that the output includes each configured stream whose width is at most 1280 and height is at most 720.
+With the Olares settings above, check that the output includes `camera2`, `camera4`, and `camera5`.
 If an expected preload is missing, run `labctl restart camera`, wait 2 seconds, and query again.
 Preloading might not start if a device is missing when the capture service starts.
 The console video streams reconnect automatically. The configured `camera<N>.jpg` single-frame endpoints can be slow when a stream starts on demand.
 
 After increasing the resolution, check all required views together under supervision. Check that several consecutive JPEG images decode completely.
 The resolution and frame rate shown by the browser do not rule out corrupted images or partial image damage.
-If these problems occur, lower the mode to `640x480@30`, then check the USB capture path and the [USB bandwidth patch](#usb-bandwidth-patch).
+If these problems occur, select a lower supported mode. For MJPEG, use `640x480@30` if available.
+Check the USB capture path and the [USB bandwidth patch](#usb-bandwidth-patch).
 
 Each hub carries multiple devices. Never reset a shared upstream hub to recover a camera.
 Check the affected camera's port and logs. Follow the supervised hardware procedure before changing a device connection.

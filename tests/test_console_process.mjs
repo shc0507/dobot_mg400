@@ -1075,11 +1075,24 @@ test("clearing a message does not release busy or ownership guards, and missing 
   assert.equal(status.microscope.busy, true);
 });
 
-test("camera tiles come from LabCameras when it exists", async () => {
-  const views = [];
-  const cameras = { tile: (view, options) => { assert.equal(typeof options.api.t, "function"); views.push(view); return new Element("figure"); } };
-  await load({ cameras });
-  assert.deepEqual(views, ["microscope", "camera3"]);
+test("Furnace uses one large microscope stream and suspends it for encoder calibration", async () => {
+  const views = [], tile = new Element("figure");
+  let stops = 0;
+  tile.labCameras = { stop: () => { stops++; } };
+  const cameras = { tile: (view, options) => { views.push([view, options.large]); return tile; } };
+  const { root, setLang } = await load({ cameras });
+  const panes = walk(root).filter(node => node.className === "pr-pane");
+  assert.deepEqual(panes.map(node => node.getAttribute("data-view")), ["microscope"]);
+  assert.equal(role(root, "view-camera3"), undefined);
+  role(root, "scope-tab-calibration").click();
+  assert.equal(stops, 1);
+  role(root, "scope-tab-operate").click();
+  setLang("zh");
+  assert.deepEqual(views, [["microscope", true]]);
+  assert.ok(walk(role(root, "scope-operate")).includes(tile));
+});
+
+test("the microscope preview shows an offline placeholder without LabCameras", async () => {
   const { root } = await load();
   assert.ok(walk(root).some(node => node.className === "pr-view pr-offline"));
 });
@@ -1096,17 +1109,6 @@ test("the stabilization toggle relays set_stabilization once", async () => {
   role(root, "stabilization").click();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(calls.filter(call => call[0] === "relay" && call[2] === "set_stabilization"), [["relay", "microscope", "set_stabilization", { enabled: true }]]);
-});
-
-test("the preview shows 1 view, and the switch inside it changes the view", async () => {
-  const { root } = await load();
-  const panes = walk(root).filter(node => node.className === "pr-pane");
-  assert.deepEqual(panes.map(node => [node.getAttribute("data-view"), node.hidden]), [["microscope", false], ["camera3", true]]);
-  assert.equal(role(root, "view-microscope").getAttribute("aria-pressed"), "true");
-  role(root, "view-camera3").click();
-  assert.deepEqual(panes.map(node => node.hidden), [true, false]);
-  assert.equal(role(root, "view-camera3").getAttribute("aria-pressed"), "true");
-  assert.equal(role(root, "view-microscope").getAttribute("aria-pressed"), "false");
 });
 
 test("encoder reference blocks lens selection and autofocus but not raw focus jog", async () => {

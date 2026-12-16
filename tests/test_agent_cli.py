@@ -903,11 +903,20 @@ def test_unreachable_console_read_exits_1():
     assert code == 1 and result["error"]["code"] == "unreachable"
 
 
+def test_retired_microscope_side_camera_is_rejected_before_request():
+    agent, _ = make({})
+    code, result = run_cli(["microscope", "frame", "side"], agent)
+    assert code == 2 and result["error"]["code"] == "usage"
+    assert agent.microscope_frame("side")["error"]["code"] == "usage"
+
+
 def test_frames_are_saved_to_the_out_path(tmp_path):
     agent, _ = make({})
-    url = "http://127.0.0.1:8770/api/camera/side/frame.jpg"
+    url = "http://127.0.0.1:8770/api/camera/microscope/frame.jpg"
     agent.http.routes[url] = lambda data: (200, b"\xff\xd8jpeg")
-    code, result = run_cli(["microscope", "frame", "side", "--out", str(tmp_path / "s.jpg")], agent)
+    code, result = run_cli(
+        ["microscope", "frame", "microscope", "--out", str(tmp_path / "s.jpg")], agent
+    )
     assert code == 0 and (tmp_path / "s.jpg").read_bytes() == b"\xff\xd8jpeg"
     assert result["bytes"] == 6
 
@@ -1103,8 +1112,8 @@ def test_images_go_to_a_directory_per_user(monkeypatch, tmp_path):
 
 def test_an_image_that_cannot_be_saved_fails_without_usage(tmp_path):
     agent, _ = make({})
-    url = "http://127.0.0.1:8770/api/camera/side/frame.jpg"
+    url = "http://127.0.0.1:8770/api/camera/microscope/frame.jpg"
     agent.http.routes[url] = lambda data: (200, b"\xff\xd8jpeg")
     out = tmp_path / "missing" / "s.jpg"
-    code, result = run_cli(["microscope", "frame", "side", "--out", str(out)], agent)
+    code, result = run_cli(["microscope", "frame", "microscope", "--out", str(out)], agent)
     assert code == 1 and result["error"]["code"] == "failed"

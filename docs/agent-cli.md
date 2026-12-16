@@ -33,7 +33,7 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 | `labctl <device> call ACTION [NAME=VALUE ...]` | 发送 1 条服务列出的命令 |
 | `labctl <device> wait [COMMAND_ID] [--timeout S]` | 等待用 `--no-wait` 发送的命令。对机器人，等到其空闲 |
 | `labctl camera still VIEW [--out PATH]` | 从摄像头预览保存 1 张 JPEG，例如 `camera1` |
-| `labctl microscope frame microscope\|side [--png] [--out PATH]` | 保存 1 帧显微镜或侧面摄像头图像 |
+| `labctl microscope frame microscope [--png] [--out PATH]` | 保存一帧显微镜图像 |
 
 设备：`robot`、`stage`、`furnace`、`microscope`、`vision`、`thermal`。
 
@@ -50,7 +50,7 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 | `stage goto MOTOR POSITION [--speed N]` | `move_to_position`，目标为绝对圈数坐标。默认速度为 0.25 圈/秒 |
 | `stage calibrate MOTOR [--speed N]` | `calibrate`。默认速度为 0.25 圈/秒 |
 | `stage reset-position MOTOR`, `stage set-limit MOTOR` | `reset_position`、`set_limit` |
-| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`、`clear_lower_limit`、`clear_fault` |
+| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`、`clear_lower_limit`、`clear_fault`。丢失跟踪后，清除故障会将该轴当前位置设为零并清除上下限，电机保持静止 |
 | `stage connect [PORT]` | 连接位移台串口。不给 PORT 时列出串口 |
 | `furnace setpoint C --ramp C_PER_MIN` | `apply_setpoint` |
 | `furnace sequence FILE [--start]` | 从 JSON 文件发送 `set_sequence` 或 `start_sequence` |

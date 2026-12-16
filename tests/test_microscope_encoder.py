@@ -83,9 +83,8 @@ def test_native_absolute_selection_is_nonwrapping_and_camera_independent(
     profile = installed(rig)
     rig.port.sim.set_encoder_rotations(source * 0.925)
     rig.service._objective_id = target  # An old cached ID must not decide whether to move.
-    monkeypatch.setattr(rig.service._side, "open", lambda: pytest.fail("Opened Camera3"))
     monkeypatch.setattr(
-        rig.service._side, "get_frame_packet", lambda **_: pytest.fail("Read Camera3")
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
     )
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=target)
@@ -152,20 +151,19 @@ def test_unknown_encoder_reference_blocks_selection_without_automatic_zero(demo_
     assert not any(line == "OBJ ZERO" or " GOTO " in line for line in rig.port.commands[before:])
 
 
-def test_raw_focus_move_requires_no_encoder_reference_profile_or_side_camera(demo_rig, monkeypatch):
+def test_raw_focus_move_requires_no_encoder_reference_or_profile(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
-    monkeypatch.setattr(rig.service._side, "open", lambda: pytest.fail("Opened Camera3"))
     state = dispatch(rig, "focus_move", steps=10)
     assert state["last_command"]["result"] == "ok"
     assert state["last_result"]["focus_position_pulses"] == 10
     assert not state["turret_encoder"]["referenced"]
 
 
-def test_main_camera_autofocus_is_independent_of_side_camera(demo_rig, monkeypatch):
+def test_main_camera_autofocus_uses_the_only_camera(demo_rig):
     rig = demo_rig()
     installed(rig)
-    monkeypatch.setattr(rig.service._side, "open", lambda: pytest.fail("Opened Camera3"))
+    assert rig.service.snapshot()["cameras"] == {"microscope": True}
     service_post(rig, "autofocus-settings", {"five_x_half_range_pulses": 62})
     state = dispatch(rig, "autofocus", mode="local")
     assert state["last_command"]["result"] == "ok", state["last_command"]

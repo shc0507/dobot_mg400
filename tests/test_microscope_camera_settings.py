@@ -3,7 +3,7 @@
 import threading
 
 import pytest
-from test_microscope_panel import frame_service
+from test_microscope_panel import Camera, frame_service
 from test_microscope_service import demo_rig as _demo_rig
 from test_microscope_service import service_post, wait_command
 
@@ -80,7 +80,7 @@ def test_settings_are_read_on_demand_and_head_does_not_read_sdk(demo_rig, monkey
     "unavailable", ["closed", "missing_reader", "reader_failed", "readers_busy"]
 )
 def test_settings_read_unavailable_is_explicit_and_releases_reader(unavailable):
-    service, main, _ = frame_service()
+    service, main = frame_service()
     if unavailable == "closed":
         main.is_open = False
     elif unavailable == "reader_failed":
@@ -104,13 +104,13 @@ def test_settings_read_unavailable_is_explicit_and_releases_reader(unavailable):
 
 @pytest.mark.parametrize("changed", ["session", "owner", "closed"])
 def test_settings_read_rejects_changed_camera_context(changed):
-    service, main, side = frame_service()
+    service, main = frame_service()
 
     def read():
         if changed == "session":
             service._camera_session = "replacement"
         elif changed == "owner":
-            service._camera = side
+            service._camera = Camera(None)
         else:
             main.is_open = False
         return {"values": {"gain": 100}}

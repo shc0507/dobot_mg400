@@ -981,7 +981,12 @@ def test_demo_starts_without_camera_network_or_profile_directories(tmp_path, mon
     assert client.get("/position-finder/state", headers=headers()).get_json() == {"enabled": False}
     state = client.post("/position-finder/enabled", json={"enabled": True}, headers=headers())
     assert profile_from(state)["camera"]["device_id"] == "demo:camera1"
-    assert len(state.get_json()["cameras"]) == 4
+    assert [row["id"] for row in state.get_json()["cameras"]] == [
+        "camera1",
+        "camera2",
+        "camera4",
+        "camera5",
+    ]
     frame = client.get("/position-finder/frame", headers=headers())
     assert frame.status_code == 200
     assert analyze_frame(frame.data)["detections"]
@@ -1043,6 +1048,22 @@ def test_live_twin_samples_need_the_configured_stream_size(monkeypatch):
         with pytest.raises(ValueError, match="use a 1280x720 profile"):
             frames.sample("camera1", dimensions)
     assert calls == [("preview", 1, 2), ("preview", 1, 2)]
+
+
+def test_retired_camera_slot_does_not_shift_camera_identities():
+    frames = twin.CameraFrames(
+        {
+            "MG400_CAMERA_DEVICES": ",".join(
+                f"/dev/v4l/by-path/usb-camera{i}" if i != 3 else "" for i in range(1, 6)
+            ),
+            "MG400_CAMERA_MODES": "1280x720@30,1280x720@30,,1920x1080@30,3840x2160@30",
+        }
+    )
+    assert frames.identity("camera4") == "/dev/v4l/by-path/usb-camera4"
+    assert frames.identity("camera5") == "/dev/v4l/by-path/usb-camera5"
+    assert frames._source().configuration == frames.configuration
+    with pytest.raises(ValueError):
+        frames.read("camera3")
 
 
 def test_live_4k_stage_samples_reuse_capture_without_mode_changes(monkeypatch):

@@ -169,51 +169,11 @@ def test_real_focus_configuration_uses_the_fixed_measured_values():
         MicroscopeConfig().validate()
 
 
-CAMERA_DEVICES = ",".join(
-    f"/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.{port}:1.0-video-index0"
-    for port in ("1.2", "1.3", "1.4", "2.1")
-)
-
-
-@pytest.mark.parametrize(
-    ("modes", "expected"),
-    [
-        ("640x480@30,640x480@30,640x480@30,640x480@30", (640, 480, 30)),
-        ("640x480@30,640x480@30,3840x2160@30,640x480@30", (3840, 2160, 30)),
-        ("", (3840, 2160, 30)),
-    ],
-    ids=["tested-olares-modes", "explicit-4k-side", "default-side-mode"],
-)
-def test_side_reader_expects_the_configured_side_stream_mode(monkeypatch, modes, expected):
-    import cameras.uvc
-    from microscope.service import MicroscopeConfig, MicroscopeService
-
-    config = MicroscopeConfig.from_env(
-        {
-            "MG400_CAMERA_DEVICES": CAMERA_DEVICES,
-            "MG400_CAMERA_MODES": modes,
-            "MG400_MICROSCOPE_SIDE_STREAM": "camera3",
-        }
-    )
-    assert config.side_mode == expected
-    created = []
-
-    def capture(stream, resolution=None, fps=None, **kwargs):
-        created.append((stream, resolution, fps))
-        return SimpleNamespace()
-
-    monkeypatch.setattr(cameras.uvc, "USBCamera", capture)
-    MicroscopeService(config)._side_camera()
-    assert created == [("camera3", expected[:2], float(expected[2]))]
-
-
-def test_unavailable_side_stream_is_not_a_microscope_configuration_prerequisite():
+def test_retired_camera_settings_do_not_affect_the_microscope():
     from microscope.service import MicroscopeConfig
 
-    config = MicroscopeConfig.from_env(
-        {"MG400_CAMERA_DEVICES": CAMERA_DEVICES, "MG400_MICROSCOPE_SIDE_STREAM": "camera5"}
-    )
-    assert config.side_mode is None
+    legacy = {"MG400_MICROSCOPE_SIDE_STREAM": "camera3", "MG400_CAMERA_DEVICES": "bad"}
+    assert MicroscopeConfig.from_env(legacy) == MicroscopeConfig.from_env({})
 
 
 def test_microscope_dependency_group_covers_the_furnace_import_chain():
@@ -246,7 +206,7 @@ def test_service_construction_is_inert(monkeypatch):
     service = MicroscopeService(demo=True)
     assert service.snapshot()["focus_zero_known"] is False
     assert service.snapshot()["connected"] is False
-    assert service._motor is service._camera is service._side is None
+    assert service._motor is service._camera is None
 
 
 def test_discovery_advertises_current_height_focus_without_rough_or_public_zero():
@@ -1087,102 +1047,17 @@ def test_demo_marker_correction_preserves_positive_pulse_leftward_feedback(demo_
     assert any(line.startswith("OBJ GOTO ") for line in rig.port.commands)
 
 
-def side_frame(height, width):
-    import cv2
-    import numpy as np
-
-    frame = np.full((height, width), 255, np.uint8)
-    marker = cv2.aruco.generateImageMarker(
-        cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), 0, 80
-    )
-    frame[60:140, 60:140] = marker
-    return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-
-
-def stopped_reader(**_kwargs):
-    try:
-        raise RuntimeError("Side-camera frame size differs from its reference size")
-    except RuntimeError as error:
-        raise RuntimeError("USB camera acquisition stopped") from error
-
-
-def busy_reader():
-    raise RuntimeError("Previous side-camera reader is still stopping")
-
-
-@pytest.mark.parametrize(
-    ("attribute", "replacement", "message"),
-    [
-        (
-            "get_frame_packet",
-            lambda **_: (1, 0.0, side_frame(480, 640)),
-            "image_size_mismatch",
-        ),
-        (
-            "get_frame_packet",
-            lambda **_: (1, 0.0, side_frame(200, 200) * 0),
-            "black",
-        ),
-        ("get_frame_packet", lambda **_: None, "No fresh side-camera frame"),
-        ("get_frame_packet", stopped_reader, "unavailable: Side-camera frame size differs"),
-        ("open", busy_reader, "Previous side-camera reader is still stopping"),
-    ],
-    ids=["size-mismatch", "black-frame", "no-frame", "stopped-reader", "busy-reader"],
-)
-def test_side_camera_failures_do_not_block_encoder_selection(
-    demo_rig, monkeypatch, attribute, replacement, message
-):
+def test_encoder_selection_owns_only_the_microscope_camera(demo_rig):
     rig = demo_rig()
     establish_manual_reference(rig)
     acquire_automation(rig)
+    assert rig.service.snapshot()["cameras"] == {"microscope": True}
     before = len(rig.port.commands)
-    with monkeypatch.context() as patch:
-        if attribute == "get_frame_packet" and message in {"image_size_mismatch", "black"}:
-            original = rig.service._side.get_frame_packet
-
-            def fresh_replacement(**kwargs):
-                packet = original(**kwargs)
-                return (*packet[:2], replacement()[2])
-
-            patch.setattr(rig.service._side, attribute, fresh_replacement)
-        else:
-            patch.setattr(rig.service._side, attribute, replacement)
-        state = dispatch(rig, "select_objective", id=1)
+    state = dispatch(rig, "select_objective", id=1)
     assert state["last_command"]["result"] == "ok", state["last_command"]
     assert state["objective_id"] == 1
-    assert not rig.service._side.is_open and not state["cameras"]["side"]
+    assert state["cameras"] == {"microscope": True}
     assert any(line.startswith("OBJ GOTO") for line in rig.port.commands[before:])
-
-
-def test_select_objective_uses_side_frames_scaled_from_the_reference_size(demo_rig, monkeypatch):
-    import cv2
-
-    rig = demo_rig()
-    establish_manual_reference(rig)
-    acquire_automation(rig)
-    prepare_focused_source(rig)
-    read = rig.service._side.get_frame_packet
-
-    def half_size(*args, **kwargs):
-        packet = read(*args, **kwargs)
-        if packet is None:
-            return None
-        frame_id, received_at, frame = packet
-        return frame_id, received_at, cv2.resize(frame, (100, 100), interpolation=cv2.INTER_AREA)
-
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", half_size)
-    state = dispatch(rig, "select_objective", id=1)
-    assert state["last_command"]["result"] == "ok", state
-    assert state["objective_id"] == 1
-
-
-def test_state_reports_the_side_reader_only_while_it_runs(demo_rig):
-    rig = demo_rig()
-    assert rig.service.snapshot()["cameras"] == {"microscope": True, "side": False}
-    rig.service._side.open()
-    assert rig.service.snapshot()["cameras"]["side"] is True
-    rig.service._side.last_error = RuntimeError("Side-camera frame size differs")
-    assert rig.service.snapshot()["cameras"]["side"] is False
 
 
 def test_real_start_with_missing_measurements_never_opens_devices(monkeypatch):
@@ -1194,7 +1069,7 @@ def test_real_start_with_missing_measurements_never_opens_devices(monkeypatch):
     service = MicroscopeService()
     with pytest.raises(ValueError, match="Measured"):
         service.start()
-    assert service._motor is service._camera is service._side is None
+    assert service._motor is service._camera is None
     service.close()
 
 

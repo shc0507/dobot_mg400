@@ -59,7 +59,7 @@ MG400_PROXY_PORT=8080
 | `/lab/` | `127.0.0.1:8772`，固定基础路径为 `/lab/` |
 | `/camera/<view>.mp4`、`/camera/<view>.mjpeg`、`/camera/<view>.jpg`、`/camera/<view>.full.jpg`、`/camera/microscope.png`、`/camera/fps.json` | `127.0.0.1:1985`，仅移除 `/camera` |
 
-`<view>` 为 `camera1` 到 `camera5`。`/camera/<view>.mp4` 和 `/camera/<view>.mjpeg` 的 `<view>` 还可以是 `microscope`。
+`<view>` 为 `camera1`、`camera2`、`camera4` 或 `camera5`。`/camera/<view>.mp4` 和 `/camera/<view>.mjpeg` 的 `<view>` 还可以是 `microscope`。
 代理用 `302` 把根路径 `/` 重定向到 AI Chemistry Console `/lab/`，用 `308` 把 `/camera` 和 `/lab` 重定向到带末尾斜杠的路径。其他路径返回 `404`。参见[AI Chemistry Console](dashboard.md#ai-chemistry-console)。
 摄像头路由只转发视频流和单帧图像，供控制台的 Cameras 工作区使用。
 摄像头端口（默认 `8081`）只提供 `/camera/*` 路由，并允许跨源读取。代理在 `/lab/` 请求中加入 `X-MG400-Camera-Port`，控制台页面从该端口加载视频。每路实时视频占用 1 个浏览器连接，而浏览器对同一主机和端口最多打开 6 个连接。视频放在单独端口后，不会阻塞控制台的状态、心跳和控制请求。不经过代理打开的页面从本源加载视频。
@@ -168,12 +168,7 @@ Olares 没有 GitHub 写入凭据，不能推送。在本地修改代码，推�
    ```
 
 2. 按 [获取代码](#获取代码) 把 `/opt/mg400` 切换到目标提交。
-3. 把摄像头设备写入配置文件：
-
-   ```sh
-   grep -o '/dev/v4l/by-path/[^&]*' /opt/mg400-camera-preview/go2rtc.yaml | paste -sd, | sed 's/^/MG400_CAMERA_DEVICES=/' >> /etc/mg400/mg400.env
-   ```
-
+3. 在 `/etc/mg400/mg400.env` 中填写[摄像头设备和模式](#摄像头)。两个列表的第 3 项都留空。
 4. 按 [单端口代理](#单端口代理) 设置代理地址。安装器只在安装时把该地址写入 `Caddyfile`。
 5. 运行安装器，复用已有的 go2rtc，并指定 Caddy 2 程序：
 
@@ -214,22 +209,21 @@ Olares 没有 GitHub 写入凭据，不能推送。在本地修改代码，推�
 
 实验室 USB 设备通过 2 个集线器连接到控制器 `0000:80:14.0`。
 原自供电集线器使用 USB 2 根端口 `12` 和 USB 3 根端口 `3`。
-它连接 `camera1`、热像仪和其他实验室设备。腕部摄像头（`camera5`）连接在它的 USB 3 侧。
-第二个集线器使用 USB 2 根端口 `6`，连接 `camera2`、`camera3` 和 `camera4`。
-`camera1` 到 `camera4` 的连接速率均为 480 Mbit/s。腕部摄像头的连接速率为 5000 Mbit/s。两个集线器共用同一主机控制器。
+原集线器的 USB 2 端连接 `camera1`、热像仪和其他实验室设备。
+USB 3 端连接 `camera4`、`camera5` 和 Toupcam。
+第二个集线器使用 USB 2 根端口 `6`，只连接 `camera2`。
+`camera1` 和 `camera2` 的连接速率均为 480 Mbit/s。腕部摄像头的连接速率为 5000 Mbit/s。
 
 Toupcam 摄像头保持连接在原集线器的 USB 3 侧。不得复位原集线器。
 复位会同时断开其电机、炉子、气体和摄像头的连接。
 
 每台摄像头保持连接在表中的集线器端口。
-3 台 AC410 的序列号均为 `HU12321178`，因此稳定名称使用端口路径。
-Angetube Live Camera（`camera1`）的序列号为 `HU1234567898`。
-`12.1.2` 上的摄像头从上方拍摄位移台。`6.4` 上的摄像头沿插入导轨拍摄，后方可见托盘。
-显微镜侧视摄像头（`camera3`）使用 `6.1`，拍摄物镜转盘。
-托盘摄像头（`camera4`）使用 `6.3`。
-腕部摄像头（`camera5`）装在机械臂腕部，镜头朝下。它的序列号为 `2023121018`，因此稳定名称使用 `/dev/v4l/by-id/`，不随端口变化。
-更换集线器后，先识别每台摄像头，再分配路径。保留全部 5 个列表项，保持视频流编号不变。
-go2rtc 独占侧视摄像头，显微镜读取共享的 `camera3` 视频流。
+Angetube Live Camera（`camera1`，序列号 `HU1234567898`）从上方拍摄位移台。
+AC410（`camera2`，序列号 `HU12321178`）沿插入导轨拍摄，后方可见托盘。
+Arducam B0497（`camera4`）拍摄坩埚。端口 `8082` 上的控制台将它标为 **Tray**。
+腕部摄像头（`camera5`，序列号 `2023121018`）装在机械臂腕部，镜头朝下。
+更换集线器后，先识别每台摄像头，再分配路径。
+显微镜物镜转盘使用 AS5600 编码器。摄像头服务不再打开显微镜侧视摄像头，也不再提供 `camera3` 视频流。
 
 | 设备 | VID:PID | 稳定标识 | 集线器端口 | 服务 |
 | --- | --- | --- | --- | --- |
@@ -238,11 +232,10 @@ go2rtc 独占侧视摄像头，显微镜读取共享的 `camera3` 视频流。
 | 炉子 FT231X | `0403:6015` | `/dev/serial/by-id/usb-FTDI_FT231X_USB_UART_DU0DT9G8-if00-port0` | `12.3.2` | `furnace`（`MG400_FURNACE_SERIAL`） |
 | 气体控制器 FT232R | `0403:6001` | `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_ABBCE4JW-if00-port0` | `12.3.1` | `furnace`（`MG400_MFC_SERIAL`） |
 | Thermal Master P1 | `3474:45c2` | libusb，序列号 `P1016021DG040100208` | `12.1.1` | `thermal` |
-| Angetube Live Camera 广角 4K 位移台俯视摄像头 | `eba4:1303` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0` | `12.1.2` | `camera` |
-| AC410 插入导轨摄像头 | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0` | `6.4` | `camera` |
-| AC410 显微镜侧视摄像头 | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0` | `6.1` | `camera`，通过 go2rtc 共享 |
-| AC410 托盘摄像头 | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0` | `6.3` | `camera` |
-| ELP-USB4KCAM30H-H120 腕部摄像头 | `32e4:3415` | `/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0` | `3.1.4` | `camera` |
+| Angetube Live Camera 广角 4K 位移台俯视摄像头 (`camera1`) | `eba4:1303` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0` | `12.1.2` | `camera` |
+| AC410 插入导轨摄像头 (`camera2`) | `f326:1306` | `/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0` | `6.4` | `camera` |
+| Arducam B0497 坩埚摄像头 (`camera4`, **Tray**) | `04b4:0497` | `/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0` | `3.1.3` | `camera` |
+| ELP-USB4KCAM30H-H120 腕部摄像头 (`camera5`) | `32e4:3415` | `/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0` | `3.1.4` | `camera` |
 | ToupTek USB 3 摄像头 | `0547:1375`（USB 3），`0547:1376`（USB 2） | Toupcam SDK，无序列号 | `3.2.4` | `microscope`，与炉子录像共享 |
 
 控制器必须使用完整串口路径。
@@ -271,10 +264,13 @@ change 事件把新规则应用到已连接的 USB、TTY 和视频设备节点�
 
 ## 摄像头
 
-在 `MG400_CAMERA_DEVICES` 中配置 1 到 5 台 USB 摄像头。使用不同的 USB 接口路径。腕部摄像头使用 `/dev/v4l/by-id/` 名称。
-视频流按设备顺序命名为 `camera1` 到 `camera5`。配置为空时关闭摄像头。
-在 `MG400_CAMERA_MODES` 中为每台设备指定 1 个 MJPEG 模式，用逗号分隔。
-软件只接受以下模式，列表来自 AC410（`camera2` 到 `camera4`）。所选摄像头也必须报告支持该模式：
+在 `MG400_CAMERA_DEVICES` 中填写不同的设备路径，用逗号分隔。`camera1` 和 `camera2` 使用端口路径。
+`camera4` 和 `camera5` 使用 `/dev/v4l/by-id/` 下的名称。
+按相同顺序填写 `MG400_CAMERA_MODES`。两个列表的第 3 项都留空（`,,`），保持视频流编号不变。
+旧列表可保留有效的第 3 项。服务会跳过该项，并忽略 `MG400_MICROSCOPE_SIDE_STREAM`。
+配置为空时，服务关闭 USB 摄像头视频流。
+
+为 MJPEG 摄像头选择设备和软件都支持的模式。软件接受以下模式。
 
 ```text
 1920x1080@60, 1920x1080@30, 4000x3000@15, 3840x2160@30,
@@ -283,36 +279,41 @@ change 事件把新规则应用到已连接的 USB、TTY 和视频设备节点�
 640x480@30, 640x360@30, 320x240@30
 ```
 
-配置替换摄像头前，用 `v4l2-ctl --device <by-path> --list-formats-ext` 查询该设备的 MJPEG 模式。
-此命令需要 `v4l-utils` 软件包。
-Angetube Live Camera（`camera1`）和腕部摄像头（`camera5`）支持 `3840x2160@30` MJPEG。
+Arducam B0497 输出 YUYV。`ffmpeg` 将图像转换为 MJPEG，供 go2rtc 读取。
+使用 USB 2 时，该摄像头只支持 `1280x720@10`。使用 USB 3 时，从下表选择支持的 YUYV 模式。
 
-列表为空时，普通流使用 `1280x720@30`，`MG400_MICROSCOPE_SIDE_STREAM` 使用 `3840x2160@30`。
-显式列表覆盖这些默认值，包括侧视流。删除旧的 `MG400_CAMERA_CAPTURE_SIZES` 项：它与 `MG400_CAMERA_MODES` 同时设置时，安装器、`labctl` 和预览服务拒绝运行。
-以下 5 台摄像头的配置按上表顺序排列。
-`camera1` 和 `camera5` 使用 `3840x2160@30`。其他 3 台摄像头使用 `1280x720@30`。
-侧视流 `camera3` 的宽高比与 `3840x2160` 侧视参考图像相同。
-原版 `uvcvideo` 驱动让 AC410 在大于 `640x480` 的模式下占用最大的同步传输时隙。此时，每条共享 USB 2 链路只能容纳 1 路这样的流。
-[USB 带宽补丁](#usb-带宽补丁) 支持 4 路流同时配置为 `1280x720@30` 采集。须测量实际交付帧率。
-提高模式前，先用 `labctl camera-check` 和内核日志检查带宽：
-
-```ini
-MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.1:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.3:1.0-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
-MG400_CAMERA_MODES=3840x2160@30,1280x720@30,1280x720@30,1280x720@30,3840x2160@30
-MG400_MICROSCOPE_SIDE_STREAM=camera3
+```text
+3840x2160@15, 3840x2160@10, 3840x2160@5,
+1920x1080@60, 1920x1080@30, 1920x1080@15,
+1280x720@90, 1280x720@60, 1280x720@30, 1280x720@15, 1280x720@10
 ```
 
-只有宽度不超过 1280 且高度不超过 720 的流会预加载。腕部摄像头的流在任何模式下都预加载。
-浏览器关闭后，预加载的流继续采集。
-更大的流在视频流、显微镜或单帧读取请求时启动。
-显微镜服务在 `select_objective`、其他相机引导操作和校准采集期间读取侧视流。
-预览转发服务不转发大于 `1280x720` 的侧视流。
-按需启动的流可能发送截断的第 1 帧。显微镜读取线程丢弃不完整的帧。
-按需启动的流的最后 1 个观看者离开后，预览服务在读取响应正文的间隙释放上游读取连接。
-套接字操作仍使用 2 秒超时。这不是总关闭时限。其他读取者可使该流继续运行。
-视频流上限为 30 fps，包括采集模式为 `1920x1080@60` 时。
+用 `v4l-utils` 软件包中的 `v4l2-ctl --device <path> --list-formats-ext` 查询摄像头模式。
+未指定模式或尺寸时，MJPEG 摄像头使用 `1280x720@30`，Arducam 使用 `1920x1080@30`。
+设置 `MG400_CAMERA_MODES` 前，先删除 `MG400_CAMERA_CAPTURE_SIZES`。两者同时设置时，安装器、`labctl` 和预览服务拒绝运行。
+
+模式大于 `640x480` 时，原版 `uvcvideo` 驱动允许 AC410 占用最大的同步传输时隙。
+此时，每条共享 USB 2 链路只能容纳 1 路这样的流。
+[USB 带宽补丁](#usb-带宽补丁) 支持 4 路 MJPEG 流同时以 `1280x720@30` 采集。须测量实际帧率。
+提高模式前，先用 `labctl camera-check` 和内核日志检查带宽。
+
+Olares 对表中的 4 台摄像头使用以下配置。
+
+```ini
+MG400_CAMERA_DEVICES=/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.2:1.0-video-index0,/dev/v4l/by-path/pci-0000:80:14.0-usb-0:6.4:1.0-video-index0,,/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0,/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0
+MG400_CAMERA_MODES=3840x2160@30,1280x720@30,,1920x1080@30,3840x2160@30
+```
+
+采集宽度不超过 1280 且高度不超过 720 时，go2rtc 持续打开摄像头。
+无论分辨率多大，go2rtc 也持续打开 Arducam 和腕部摄像头。
+按上述配置，浏览器关闭后，`camera2`、`camera4` 和 `camera5` 继续采集。`camera1` 按需启动。
+按需启动的流失去最后 1 个观看者后，预览服务在读取间隙释放上游连接。
+其他读取者可使该流继续运行。
+即使采集模式为 `1920x1080@60`，MJPEG 预览的帧率上限仍为 30 fps。
 观看者可以用 `?fps=N` 请求更低的帧率，N 为 1 到 30，例如 `/camera/camera2.mjpeg?fps=5`。其他查询值返回 404。
-每个预加载的流另有 1 路 H.264 预览 `/camera/<view>.mp4`，格式为分段 MP4，帧率与摄像头相同。宽度大于 640 的流码率上限为 4 Mbit/s，使用 NVENC 时为 3 Mbit/s。其他流为 2 Mbit/s。该路由只接受查询参数 `codec=h265`。
+不超过 `1280x720` 的 USB 视频流提供 H.264 预览，地址为 `/camera/<view>.mp4`，格式为分段 MP4，帧率与摄像头相同。
+宽度大于 640 的流码率上限为 4 Mbit/s，使用 NVENC 时为 3 Mbit/s。其他流为 2 Mbit/s。
+该路由只接受查询参数 `codec=h265`。
 go2rtc 通过 HTTP 从 `http://127.0.0.1:8770/api/camera/microscope/full.mjpeg` 读取显微镜原尺寸帧，最高 15 fps。配置的帧尺寸为 `2592x1944`。`/camera/microscope.mp4` 提供压缩视频。H.264 码率上限为 3 Mbit/s，使用 NVENC 的 H.265 上限为 2 Mbit/s。
 go2rtc 只在有压缩视频观看者时读取这些帧。显微镜服务没有画面时，`/camera/microscope.mp4` 返回 502，控制台改用 `/camera/microscope.mjpeg`。此回退仍通过 go2rtc 使用 `http://127.0.0.1:8770/api/camera/microscope/mjpeg` 的 `1296x968` 缩小流。预览服务还从显微镜服务转发 `/camera/microscope.png` 原尺寸静帧。
 两个控制台共用这些显微镜流。视频帧率上限不改变全分辨率采集、自动对焦或录像。其他摄像头保留原有采集模式、编码器和带宽上限。
@@ -320,8 +321,12 @@ go2rtc 只在有压缩视频观看者时读取这些帧。显微镜服务没有�
 go2rtc 在第 1 个观看者打开 H.264 预览时启动 ffmpeg 编码，在最后 1 个观看者离开后停止。
 ffmpeg 用 2 帧估计输入帧率（`-fpsprobesize 2`），每个源帧只发送 1 次，并保留源时间戳（`-enc_time_base:v 1/90000`），每 1 s 发送 1 个关键帧。编码器默认按估计帧率的网格取整时间戳；估计值与 30 fps 不同时，约 8% 的帧成对相差 1 tick，随后有间隙，画面闪动。因此新画面在约 1 s 内显示首帧，低帧率的显微镜也一样。`-fps_mode` 需要 ffmpeg 5.1 或更新版本。
 安装器运行 ffmpeg 测试 `h264_nvenc`。测试通过时，H.264 预览用 NVIDIA GPU 编码，否则用 `libx264`。更换 GPU 或驱动后，重新运行安装器。
-使用 NVENC 时，每路预览另有 H.265 版本，由 `hevc_nvenc` 编码。每路 H.265 预览码率上限为 2 Mbit/s。请求 `/camera/<view>.mp4?codec=h265` 得到 H.265；主机没有 H.265 预览时返回 H.264。go2rtc 没有所请求的预览时，该路由返回 404；go2rtc 没有应答时返回 502。
-使用 NVENC 时，大于 `1280x720` 的 USB 摄像头流只有 H.265 预览，侧视流除外。预览分辨率与采集模式相同。腕部摄像头预览码率上限为 6 Mbit/s，供观察机械臂所见画面。其他大尺寸预览码率上限为 3 Mbit/s。这些上限使全部预览和控制流量能通过约 22 Mbit/s 的中继 VPN 链路。
+使用 NVENC 时，每路 H.264 预览另有 `hevc_nvenc` 编码的 H.265 版本，码率上限为 2 Mbit/s。
+请求 `/camera/<view>.mp4?codec=h265` 得到 H.265。主机没有 H.265 预览时返回 H.264。
+go2rtc 没有所请求的预览时，该路由返回 404。go2rtc 没有应答时返回 502。
+使用 NVENC 时，大于 `1280x720` 的 USB 摄像头流只有 H.265 预览，分辨率与采集模式相同。
+腕部摄像头预览码率上限为 6 Mbit/s。其他大尺寸预览码率上限为 3 Mbit/s。
+这些上限使全部预览和控制流量能通过约 22 Mbit/s 的中继 VPN 链路。
 RTP 不能传输宽度大于 2040 的 JPEG，因此 ffmpeg 通过 HTTP 读取该流的 MJPEG。
 摄像头实际发送的帧率可以低于模式帧率。每帧以到达时间为时间戳，因此预览帧率与实际帧率相同。
 go2rtc 1.9.14 发布版不拆分 RTP 聚合包。ffmpeg 把小帧和 SEI 合成 1 个包时，浏览器解码在第 1 帧后停止。
@@ -329,17 +334,20 @@ go2rtc 1.9.14 发布版不拆分 RTP 聚合包。ffmpeg 把小帧和 SEI 合成 
 NVENC 把 `3840x2160` 的帧分成 2 个 slice，ffmpeg 也把它们合成 1 个包。大尺寸预览因此必须用带补丁 `deploy/go2rtc/aggregation-packets.patch` 的 go2rtc。
 ffmpeg 通过只监听 `127.0.0.1:8554` 的 RTSP 返回编码视频。显微镜原尺寸帧和大尺寸摄像头帧通过 HTTP 读取。其他输入使用 RTSP。主机未安装 ffmpeg 时，H.264 预览返回 502。
 单帧请求 `/camera/<view>.jpg` 从同一 go2rtc 流读取配置尺寸的图像，不切换模式，也不另行打开设备采集。有的摄像头启动采集后先发出截断的帧。带补丁 `deploy/go2rtc/v4l2-cut-jpeg.patch` 的 go2rtc 丢弃没有 JPEG 结束标记的帧。
-全分辨率单帧 `/camera/<view>.full.jpg` 例外：拍摄期间 go2rtc 只以 `4000x3000@15` 采集这 1 台摄像头，其他画面暂停。腕部摄像头以 `3840x2160@30` 采集。模式高于 `1280x720` 的摄像头保持自己的模式。显微镜正在使用侧视流时返回 409。另一张单帧 45 s 内未完成时返回 503。参见[相机工作区](dashboard.md#相机工作区)。
+请求 `/camera/<view>.full.jpg` 时，go2rtc 只采集指定摄像头。其他画面暂停。
+Arducam 使用 `3840x2160@15`。模式高于 `1280x720` 的 MJPEG 摄像头保持原采集模式。
+分辨率不超过 `1280x720` 时，腕部摄像头切换为 `3840x2160@30`，其他 MJPEG 摄像头使用 `4000x3000@15`。
+另一张单帧 45 s 内未完成时，该路由返回 503。参见[相机工作区](dashboard.md#相机工作区)。
 
-`camera1` 与热像仪和控制器共用原集线器的 USB 2 连接。
-`camera2`、`camera3` 和 `camera4` 共用第二个集线器的 USB 2 连接。
-`camera5` 与 Toupcam 共用原集线器的 USB 3 连接。
 多路大尺寸流可能超过共享连接的周期传输预算。
 同时使用真实设备前，在有人监督下打开所需画面以检查带宽。检查连续多张 JPEG 图像均能完整解码。
 托盘上约 30 mm 的 Micro QR 标签含 17 个模块，横向至少需要 70 像素。
 图像宽度为 1280 像素时，556 mm 的托盘视野约有 2.3 像素/mm。
-保持摄像头连接表中的 USB 接口。修改设备或模式后，重新运行安装器，再运行 `labctl restart camera vision microscope orch`。这些服务都读取摄像头模式。未启用 `vision` 时，从命令中删除 `vision`。
-腕部摄像头在视频流停止后可能拒绝下一次打开，而 go2rtc 只在重启后再次打开摄像头。因此 go2rtc 让腕部摄像头的流保持打开，预览服务每次重启 go2rtc 前，先通过 USB 复位腕部摄像头。复位只影响这 1 台摄像头，不复位集线器。摄像头服务的 udev 规则让服务组能打开它在 `/dev/bus/usb` 下的设备节点。
+保持摄像头连接表中的 USB 端口。修改设备或模式后，重新运行安装器。
+再运行 `labctl restart camera vision microscope orch`。未启用 `vision` 时，从命令中删除 `vision`。
+视频流停止后，腕部摄像头可能拒绝再次打开。go2rtc 只在重启后重试。
+每次重启 go2rtc 前，预览服务仅通过 USB 复位腕部摄像头。集线器继续运行。
+摄像头服务的 udev 规则让服务组能打开 `/dev/bus/usb` 下的腕部摄像头设备节点。
 更换摄像头后，保留原校准文件。即使安装位置不变，也必须重新校准图像坐标映射。
 
 启动摄像头服务：
@@ -394,8 +402,8 @@ labctl start camera
 ### 摄像头故障
 
 画面异常时，先运行 `labctl camera-check`。
-它按 USB 接口路径检查已配置的摄像头，再检查 2 个服务和应预加载的 go2rtc 流。
-对更大的流，它报告按需启动，不要求或启动连续预加载。
+它检查每个已配置的设备路径、2 个服务和应保持打开的 go2rtc 流。
+它单独列出按需启动的流，不会启动这些流。
 全部正常时，退出码为 0。有问题时，退出码为 1，并显示下一步操作。
 有摄像头缺失时，它不再检查服务。
 
@@ -405,14 +413,15 @@ labctl start camera
 
 若摄像头已被识别，但视频流帧率很低，在 Olares 主机运行
 `curl -s http://127.0.0.1:1984/api/preload`。
-确认输出包含所有宽度不超过 1280 且高度不超过 720 的已配置流。
+使用上述 Olares 配置时，确认输出包含 `camera2`、`camera4` 和 `camera5`。
 若应预加载的流缺失，运行 `labctl restart camera`，等待 2 秒后再次查询。
 采集服务启动时若设备缺失，预加载可能未建立。
 控制台的视频流会自动重连。已配置的 `camera<N>.jpg` 单帧接口在流按需启动时可能较慢。
 
 提高分辨率后，须在有人监督下同时检查所需画面，并验证连续多张 JPEG 能完整解码。
 浏览器显示分辨率和帧率不能排除花屏或部分图像损坏。
-若出现这类问题，把模式降到 `640x480@30`，再检查 USB 采集链路和 [USB 带宽补丁](#usb-带宽补丁)。
+若出现这类问题，请选择设备支持的较低模式。若 MJPEG 摄像头支持 `640x480@30`，请切换到该模式。
+再检查 USB 采集链路和 [USB 带宽补丁](#usb-带宽补丁)。
 
 每个集线器连接多台设备。不得通过复位共用上游集线器恢复摄像头。
 检查故障摄像头的端口和日志。改变设备连接前，遵守有人监督的硬件操作流程。

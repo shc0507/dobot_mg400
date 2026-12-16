@@ -403,12 +403,12 @@ Arduino 广播编码器和开关状态。服务每 0.05 s 读取遥测。公开�
 | `move_guarded` | `motor`、`direction`、`speed`、`rotations`、`stop_epoch` | 检查取消状态后相对移动 |
 | `move_to_position` | `motor`、`position`、`speed` | 标定后的编码器绝对目标 |
 | `move_to_position_guarded` | `motor`、`position`、`speed`、`stop_epoch` | 检查取消状态后移到绝对目标 |
-| `calibrate` | `motor`、`speed` | 寻找下限、上限，再移到中心 |
+| `calibrate` | `motor`、`speed` | 如果已丢失跟踪，先恢复编码器跟踪。寻找下限、上限，再移到中心 |
 | `reset_position` | `motor` | 位置归零并清除全部限位 |
 | `set_limit` | `motor` | 记录正上限或负下限，拒绝零值 |
 | `clear_upper_limit` | `motor` | 清除上限 |
 | `clear_lower_limit` | `motor` | 清除下限 |
-| `clear_fault` | `motor` | 清除反馈故障，不移动 |
+| `clear_fault` | `motor`、可选的 `preserve_reference` | 清除故障，不移动。丢失跟踪后，此操作将位置归零并清除上下限。Sample Search 将 `preserve_reference` 设为 `true`，禁止重置坐标 |
 | `hold` | `motor`、`direction`、`speed`、`hold_id`、`sampled_at` | 开始连续移动 |
 | `keepalive` | `motor`、`hold_id` | 续期对应的按住移动 |
 | `release_hold` | `motor`、`hold_id` | 结束对应的按住移动 |

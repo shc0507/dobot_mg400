@@ -111,7 +111,7 @@ test("overlay geometry, retry delay and translations", () => {
   assert.equal(logic.translate("zh", "badge.live"), "实时");
   assert.equal(logic.translate("en", "age", { age: "1.0" }), "1.0 s");
   for (const key of Object.keys(cameras.i18n.en)) assert.ok(key in cameras.i18n.zh, key);
-  assert.deepEqual(cameras.VIEWS, ["camera1", "camera2", "camera3", "camera4", "camera5", "thermal", "microscope"]);
+  assert.deepEqual(cameras.VIEWS, ["camera1", "camera2", "camera4", "camera5", "thermal", "microscope"]);
   assert.throws(() => cameras.tile("camera9"), /Unknown camera view/);
 });
 
@@ -126,9 +126,15 @@ test("cameras and the microscope load from the proxy", () => {
   assert.equal(logic.streamUrl("camera2", false), "/camera/camera2.mjpeg?fps=3");
   assert.equal(logic.streamUrl("camera2", true), "/camera/camera2.mjpeg?fps=6");
   assert.equal(logic.snapshotUrl("camera4"), "/camera/camera4.full.jpg");
+  assert.equal(logic.snapshotUrl("camera5"), "/camera/camera5.full.jpg");
   assert.equal(logic.streamUrl("microscope", false), "/camera/microscope.mjpeg?fps=10");
   assert.equal(logic.streamUrl("microscope", true), "/camera/microscope.mjpeg?fps=30");
   assert.equal(logic.snapshotUrl("microscope"), "/camera/microscope.png");
+});
+
+test("a retired camera ID cannot create a tile or resolve a stream or snapshot", () => {
+  assert.throws(() => cameras.tile("camera3"), /Unknown camera view/);
+  for (const url of [logic.streamUrl, logic.videoUrl, logic.snapshotUrl]) assert.equal(url("camera3"), null);
 });
 
 test("streams use the camera port that the proxy names, or this origin without it", () => {
@@ -321,7 +327,7 @@ async function mountWorkspace() {
   return { doc, rootNode, sent, refresh, button, cell, restore };
 }
 
-test("the wall shows all 7 views without a side panel; Large view puts 1 view large beside a rail", async () => {
+test("the wall shows all 6 views and Large view puts one view beside a rail", async () => {
   const page = await mountWorkspace();
   try {
     const wall = page.rootNode.all().find(node => node.className.startsWith("lcam-wall"));
@@ -330,7 +336,7 @@ test("the wall shows all 7 views without a side panel; Large view puts 1 view la
     cameras.engine.thermal = null;
     for (const tile of cameras.engine.tiles) if (tile.view === "thermal") tile.paint();
     assert.equal(page.cell("thermal").all().find(node => node.className === "lcam-colorbar").hidden, true);
-    assert.equal(wall.children.length, 7);
+    assert.deepEqual(wall.children.map(node => node.getAttribute("data-view")), cameras.VIEWS);
     assert.equal(page.rootNode.all().some(node => /lcam-side/.test(node.className)), false);
     const camera2Tile = page.cell("camera2").children[0];
     page.button("Large view").click();

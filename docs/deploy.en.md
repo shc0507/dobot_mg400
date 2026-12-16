@@ -112,7 +112,8 @@ Preserve the effective configuration and referenced files before deployment. Res
   ```
 
   If no camera is above `1280x720`, you can use version 1.9.14 from the [go2rtc releases page](https://github.com/AlexxIT/go2rtc/releases/tag/v1.9.14).
-- For microscope recordings or H.264 camera previews, `ffmpeg` and `ffprobe` are installed on the host. On Debian or Ubuntu, the `ffmpeg` package supplies both programs: `apt-get install ffmpeg`.
+- Install `ffmpeg` and `ffprobe` for microscope recordings, compressed previews, or Arducam B0497 capture.
+  On Debian or Ubuntu, run `apt-get install ffmpeg` to install both programs.
   ffmpeg must be version 5.1 or later, because the preview encoders use `-fps_mode passthrough`.
   For NVENC, ffmpeg must support `h264_nvenc` and `hevc_nvenc`, and the host must have the NVIDIA driver.
 
@@ -209,7 +210,7 @@ The script applies these update rules:
 - If only static console JavaScript/CSS changes, do not restart services.
 - If backend code or templates change, restart `mg400-twin-test`.
 - Restart `mg400-camera-preview.service` for camera code or dependency changes only when the override below is active and verified.
-  This restart also stops go2rtc and all camera streams, including the microscope side stream. Deploy such a change only when no microscope or vision work is active.
+  This restart stops go2rtc and interrupts camera streams on both Consoles. Deploy only when no microscope or vision work is active.
 
 The script preserves the calibration profile and run data directories.
 After deployment, the script checks service health. It does not run tests.
@@ -291,9 +292,9 @@ Repeat the restart commands and readiness checks above under the same idle condi
 
 Use `mg400-microscope.service` to retain 1 microscope device owner.
 The main Console on port `8080` and test Console on port `8082` share its API on port `8770`.
-Use the `8082` microscope UI with the camera-height backend. The older `8080` microscope controls do not provide its calibration workflow.
+Use the microscope UI on `8082` for AS5600 turret calibration. The turret no longer uses a side camera.
 
-The microscope-only override below selects `/opt/mg400-microscope-v2-20261125` and uses `/opt/mg400/.venv/bin/python -m microscope`.
+The historical override example below selects `/opt/mg400-microscope-v2-20261125` and uses `/opt/mg400/.venv/bin/python -m microscope`.
 Another override can select a different import path. Inspect the [effective backend](#identify-the-effective-backend) before updating or restoring it.
 Prepare the candidate from the current live source, then apply only the reviewed microscope changes. Preserve the other developer's changes in the live baseline.
 Host settings remain in `/etc/mg400/mg400.env`. Preserve the selected backend's saved operating settings and calibration profiles.
@@ -531,8 +532,8 @@ The robot connection lock directory is `/var/lib/mg400/locks`. The AI Chemistry 
 | `MG400_PROXY_PORT` | `8080` | Proxy port, from `1024` to `65534`. The camera port is this value plus 1 |
 | `MG400_OPTIONAL_SERVICES` | Empty | Optional service names from the registry, separated by commas |
 | `MG400_ROBOT_HOST` | Address in `config/robot.toml` | Robot address |
-| `MG400_CAMERA_DEVICES` | Empty | 1 to 5 distinct camera devices separated by commas. Empty disables cameras |
-| `MG400_CAMERA_MODES` | Empty | One approved `WIDTHxHEIGHT@FPS` mode per device, in device order |
+| `MG400_CAMERA_DEVICES` | Empty | 1 to 4 distinct USB camera paths in slots 1, 2, 4, and 5. Leave slot 3 empty. Empty list disables USB cameras |
+| `MG400_CAMERA_MODES` | Empty | One approved `WIDTHxHEIGHT@FPS` mode per device. Match the device slots, including the empty third slot |
 | `MG400_STAGE_SERIAL` | Empty | Arduino serial port path. See [Stage configuration](stage-panel.en.md#configuration) |
 | `MG400_VISION_WEIGHTS` | `/var/lib/mg400/models/chip-arm-yolo26s-seg-v1.pt` | Verified local model weights |
 | `MG400_VISION_DEVICE` | Empty | Select `cuda` when available, otherwise `cpu` |
@@ -542,17 +543,23 @@ The robot connection lock directory is `/var/lib/mg400/locks`. The AI Chemistry 
 Configure the furnace caps and gas map as described in [furnace configuration](furnace.en.md#configuration).
 Configure microscope device selection, focus limits, and camera streams as described in the [microscope guide](microscope.en.md#contract-service).
 
-Use distinct camera device paths under `/dev/v4l/by-path/`. These paths distinguish cameras of the same model by their USB ports. The wrist camera uses its name under `/dev/v4l/by-id/`.
-The camera service provides only configured streams, named `camera1` through `camera5` in device order.
-With an empty mode list, ordinary cameras use `1280x720@30`; the configured `MG400_MICROSCOPE_SIDE_STREAM` uses `3840x2160@30`.
-Remove an old `MG400_CAMERA_CAPTURE_SIZES` entry. If it is set with `MG400_CAMERA_MODES`, the installer, `labctl` and preview service refuse to run.
-An explicit mode list overrides these defaults. Invalid counts, paths, or modes stop installation before host changes.
-Only streams with width at most 1280 and height at most 720 are preloaded.
-Preloaded capture continues when the browser is closed. Larger streams start on demand.
-The lab configuration uses `3840x2160@30` for `camera1` and `1280x720@30` for the other 3 cameras.
-Before several cameras use modes above `640x480`, install the [USB bandwidth patch](olares.en.md#usb-bandwidth-patch).
-After changing devices or modes, run the installer again to generate a new `go2rtc.yaml`, then run `labctl restart camera vision microscope orch`. If `vision` is not enabled, remove `vision` from the command: `restart` refuses optional services that are not enabled.
-See [Cameras](olares.en.md#cameras) for approved modes and the tray-camera configuration.
+Use `/dev/v4l/by-path/` for the stage (`camera1`) and Insert rail (`camera2`).
+Use `/dev/v4l/by-id/` for the Arducam crucible camera (`camera4`, **Tray** on `8082`) and wrist camera (`camera5`).
+Leave the third slot empty (`,,`) in both comma-separated lists. Keep the remaining entries in their original slots.
+The service skips the retired `camera3` entry in older lists and ignores `MG400_MICROSCOPE_SIDE_STREAM`.
+
+Without explicit modes or sizes, MJPEG cameras use `1280x720@30` and the Arducam uses `1920x1080@30` YUYV.
+Remove `MG400_CAMERA_CAPTURE_SIZES` before setting `MG400_CAMERA_MODES`.
+When both are set, the installer, `labctl`, and preview service refuse to run.
+Invalid counts, paths, or modes stop installation before host changes.
+
+Olares uses `MG400_CAMERA_MODES=3840x2160@30,1280x720@30,,1920x1080@30,3840x2160@30`.
+go2rtc keeps streams up to `1280x720` open. It also keeps the Arducam and wrist cameras open at all resolutions.
+With these settings, `camera2`, `camera4`, and `camera5` continue capture after the browser closes. `camera1` starts on demand.
+Before several MJPEG cameras use modes above `640x480`, install the [USB bandwidth patch](olares.en.md#usb-bandwidth-patch).
+After changing devices or modes, run the installer again to generate a new `go2rtc.yaml`.
+Then run `labctl restart camera vision microscope orch`. Omit `vision` if disabled. `restart` refuses disabled optional services.
+See [Cameras](olares.en.md#cameras) for device paths and supported modes.
 
 ## Routine commands
 
@@ -576,7 +583,7 @@ UID/GID `1000` can also run the recipe commands `run`, `rehearse`, `runs`, and `
 | `labctl calibration import microscope DIR` | Import existing microscope calibration data without overwriting files. See [Microscope](microscope.en.md) |
 | `labctl run`, `labctl rehearse`, `labctl runs`, `labctl station` | Run, rehearse, and read recipes, and manage stations. See [Recipe service](orchestrator.en.md) |
 | `labctl robot state` | Agent device groups. See the [agent CLI](agent-cli.en.md) |
-| `labctl camera-url` | Show 1 `/camera/cameraN.mjpeg` link for each camera. The links use the proxy address. A microscope side stream above 1280x720 has no link |
+| `labctl camera-url` | Show 1 `/camera/cameraN.mjpeg` link per active USB camera. The links use the proxy address |
 | `labctl camera-check` | Check camera devices, services, and capture streams in order. See [Camera failures](olares.en.md#camera-failures) |
 
 `gpu` runs `nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv` as UID `1000`.

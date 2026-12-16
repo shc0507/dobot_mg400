@@ -44,7 +44,7 @@ const state = (overrides = {}) => ({ session: { active: false, mine: false }, dr
   encoder: { available: true, healthy: true, referenced: true, ready: true, position_rotations: 0.25, raw_counts: 1024, reference_revision: 2, boot_id: "boot-1" }, ...overrides });
 
 function setup(initial = state(), { owns = true, request, today = () => new Date() } = {}) {
-  let response = initial, lang = "en", interval = null, stops = 0;
+  let response = initial, lang = "en", interval = null;
   const calls = [], notices = [], revoked = [], languageListeners = [];
   const api = {
     el, lang: () => lang, owns: () => owns, notify: (...args) => notices.push(args), onLanguage: fn => languageListeners.push(fn), onState() {},
@@ -54,11 +54,11 @@ function setup(initial = state(), { owns = true, request, today = () => new Date
     Date: class extends Date { constructor() { super(today().getTime()); } },
     setInterval: fn => { interval = fn; return 1; }, clearInterval: () => { interval = null; }, setTimeout: fn => fn(),
     Blob, URL: { createObjectURL: () => "blob:profile", revokeObjectURL: url => revoked.push(url) },
-    LabCameras: { tile: name => { assert.ok(["camera3", "microscope"].includes(name)); const node = el("div", { "data-camera": name }); node.labCameras = { stop: () => { stops++; } }; return node; } },
+    LabCameras: { tile: () => assert.fail("Encoder calibration does not use a camera") },
   };
   const ui = turret.create(api, global);
   ui._test.applyState(initial);
-  return { ui, calls, notices, revoked, setResponse: value => { response = value; }, interval: () => interval, stops: () => stops,
+  return { ui, calls, notices, revoked, setResponse: value => { response = value; }, interval: () => interval,
     lang: value => { lang = value; languageListeners.forEach(fn => fn()); } };
 }
 

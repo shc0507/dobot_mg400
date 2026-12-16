@@ -48,11 +48,11 @@ class Camera:
 
 
 def frame_service(packet=None):
-    main, side = Camera(packet), Camera(packet)
-    service = MicroscopeService(demo=True, camera=main, side_camera=side)
+    main = Camera(packet)
+    service = MicroscopeService(demo=True, camera=main)
     # Public preview's camera ownership is tested without any startup transport.
     service._started = True
-    return service, main, side
+    return service, main
 
 
 def launch(call):
@@ -74,26 +74,24 @@ def finish(thread):
     assert not thread.is_alive()
 
 
-@pytest.mark.parametrize("name,timestamp", [("microscope", 1730000000.5), ("side", 5.25)])
-def test_owned_preview_preserves_ids_and_each_camera_timestamp_domain(name, timestamp):
+def test_owned_preview_preserves_ids_and_timestamp():
+    name, timestamp = "microscope", 1730000000.5
     pixels = np.full((20, 30, 3), 127, dtype=np.uint8)
-    service, main, side = frame_service((7, timestamp, pixels))
+    service, main = frame_service((7, timestamp, pixels))
     result = service.read_frame(name, after_id=6, timeout=0.25)
     assert result.frame_id == 7 and result.captured_at == timestamp
     image = cv2.imdecode(np.frombuffer(result.jpeg, np.uint8), cv2.IMREAD_COLOR)
     assert image.shape == pixels.shape
-    selected, other = (main, side) if name == "microscope" else (side, main)
-    assert selected.calls == [dict(after_id=6, wait=True, timeout=0.25, copy=True)]
-    assert other.calls == []
+    assert main.calls == [dict(after_id=6, wait=True, timeout=0.25, copy=True)]
     assert service.read_frame(name, after_id=7, timeout=0) is None
-    assert selected.calls[-1]["wait"] is False
+    assert main.calls[-1]["wait"] is False
     assert service._frame_reads == 0 and service.lease.snapshot()["holder"] is None
     service.close()
 
 
 def test_still_is_a_lossless_full_size_png():
     pixels = np.random.default_rng(1).integers(0, 256, (1944, 2592, 3), dtype=np.uint8)
-    service, main, _ = frame_service((7, 1730000000.5, pixels))
+    service, main = frame_service((7, 1730000000.5, pixels))
     result = service.read_frame("microscope", timeout=0.25, png=True)
     assert result.jpeg.startswith(b"\x89PNG")
     image = cv2.imdecode(np.frombuffer(result.jpeg, np.uint8), cv2.IMREAD_UNCHANGED)
@@ -106,7 +104,7 @@ def test_preview_keeps_native_frame_and_shares_a_fifteen_fps_encode_budget(monke
     clock = [10.0]
     monkeypatch.setattr("microscope.service.time.monotonic", lambda: clock[0])
     pixels = np.zeros((1944, 2592, 3), np.uint8)
-    service, main, _ = frame_service((7, 1730000000.5, pixels))
+    service, main = frame_service((7, 1730000000.5, pixels))
     encoded = []
     imencode = cv2.imencode
     monkeypatch.setattr(
@@ -158,7 +156,7 @@ def test_native_preview_cache_does_not_regress_to_an_older_readers_packet(monkey
     clock = [10.0]
     monkeypatch.setattr("microscope.service.time.monotonic", lambda: clock[0])
     pixels = np.zeros((20, 30, 3), np.uint8)
-    service, main, _ = frame_service((9, 1730000000.9, pixels))
+    service, main = frame_service((9, 1730000000.9, pixels))
     current = service.read_frame("microscope", preview=True, native_preview=True)
     # An earlier concurrent read can arrive at the encode lock after a newer one.
     clock[0] += MICROSCOPE_PREVIEW_INTERVAL
@@ -169,7 +167,7 @@ def test_native_preview_cache_does_not_regress_to_an_older_readers_packet(monkey
 
 
 def test_camera_diagnostics_are_read_only_and_use_owned_camera():
-    service, main, side = frame_service()
+    service, main = frame_service()
     service._camera_session = "camera-session"
     measured = {"frame_size": [2592, 1944], "publication": {"frames": 42}}
 
@@ -188,7 +186,7 @@ def test_camera_diagnostics_are_read_only_and_use_owned_camera():
         "camera": measured,
         "native_preview_max_fps": 15.0,
     }
-    assert main.calls == side.calls == []
+    assert main.calls == []
     assert service._frame_reads == 0 and service.lease.snapshot()["holder"] is None
     assert client.get("/scope/api/camera/microscope/diagnostics?after_id=1").status_code == 400
     main.get_diagnostics = lambda: pytest.fail("HEAD must not read the camera")
@@ -199,7 +197,7 @@ def test_camera_diagnostics_are_read_only_and_use_owned_camera():
 
 @pytest.mark.parametrize("failure", ["unsupported", "failed"])
 def test_camera_diagnostics_failure_releases_read_admission(failure):
-    service, main, _ = frame_service()
+    service, main = frame_service()
     if failure == "failed":
 
         def diagnostics():
@@ -224,13 +222,13 @@ def test_camera_diagnostics_failure_releases_read_admission(failure):
     ],
 )
 def test_preview_shrinks_by_a_whole_factor_and_cuts_sides_to_units_of_8(shape, reduced):
-    service, _, side = frame_service((3, 5.25, np.zeros(shape, np.uint8)))
-    frame = service.read_frame("side", preview=True)
+    service, main = frame_service((3, 5.25, np.zeros(shape, np.uint8)))
+    frame = service.read_frame("microscope", preview=True)
     image = cv2.imdecode(np.frombuffer(frame.jpeg, np.uint8), cv2.IMREAD_UNCHANGED)
     assert image.shape == reduced
-    # The side camera counts frames from 1 again after it opens: a new time is a new frame.
-    side.packet = (3, 9.5, np.zeros(shape, np.uint8))
-    assert service.read_frame("side", preview=True) is not frame
+    # A repeated ID with a new timestamp belongs to a new frame.
+    main.packet = (3, 9.5, np.zeros(shape, np.uint8))
+    assert service.read_frame("microscope", preview=True) is not frame
     service.close()
 
 
@@ -251,10 +249,10 @@ def test_preview_shrinks_by_a_whole_factor_and_cuts_sides_to_units_of_8(shape, r
     ],
 )
 def test_invalid_preview_requests_never_reach_camera(args):
-    service, main, side = frame_service()
+    service, main = frame_service()
     with pytest.raises(ValueError):
         service.read_frame(**{"camera": "microscope", **args})
-    assert not main.calls and not side.calls and service._frame_reads == 0
+    assert not main.calls and service._frame_reads == 0
 
 
 @pytest.mark.parametrize(
@@ -271,7 +269,7 @@ def test_invalid_preview_requests_never_reach_camera(args):
     ],
 )
 def test_invalid_camera_packets_release_read_admission(packet):
-    service, _, _ = frame_service(packet)
+    service, _ = frame_service(packet)
     with pytest.raises(ServiceError):
         service.read_frame("microscope")
     assert service._frame_reads == 0
@@ -279,7 +277,7 @@ def test_invalid_camera_packets_release_read_admission(packet):
 
 
 def test_empty_or_oversized_encoded_frame_is_unavailable(monkeypatch):
-    service, main, _ = frame_service()
+    service, main = frame_service()
     assert service.read_frame("microscope") is None
     main.packet = (1, 2.0, np.zeros((2, 2), np.uint8))
     for ok, encoded in [(False, None), (True, SimpleNamespace(nbytes=16_777_217))]:
@@ -293,7 +291,7 @@ def test_empty_or_oversized_encoded_frame_is_unavailable(monkeypatch):
 
 
 def test_close_drains_accepted_reads_before_closing_owners_and_discards_late_packet(monkeypatch):
-    service, main, side = frame_service((1, 2.0, np.zeros((2, 2), np.uint8)))
+    service, main = frame_service((1, 2.0, np.zeros((2, 2), np.uint8)))
     main.release = threading.Event()
     reader, outcomes = launch(lambda: service.read_frame("microscope"))
     assert main.entered.wait(1)
@@ -301,19 +299,19 @@ def test_close_drains_accepted_reads_before_closing_owners_and_discards_late_pac
     monkeypatch.setattr(service, "stop", lambda *_: stopping.set() or "confirmed")
     closer, closed = launch(service.close)
     assert stopping.wait(1)
-    assert not main.closed and not side.closed
+    assert not main.closed
     with pytest.raises(ServiceError, match="closed"):
-        service.read_frame("side")
+        service.read_frame("microscope")
     main.release.set()
     finish(reader)
     finish(closer)
     assert len(outcomes) == 1 and isinstance(outcomes[0], ServiceError)
-    assert closed == [None] and main.closed and side.closed
+    assert closed == [None] and main.closed
     assert service._frame_reads == 0
 
 
 def test_drain_timeout_retains_owners_and_retry_can_finish(monkeypatch):
-    service, main, side = frame_service()
+    service, main = frame_service()
     main.release = threading.Event()
     reader, outcomes = launch(lambda: service.read_frame("microscope"))
     assert main.entered.wait(1)
@@ -321,18 +319,18 @@ def test_drain_timeout_retains_owners_and_retry_can_finish(monkeypatch):
         patch.setattr(service._frame_condition, "wait_for", lambda *_a, **_k: False)
         with pytest.raises(RuntimeError, match="reads are still stopping"):
             service.close()
-    assert not main.closed and not side.closed and not service._shutdown_complete
+    assert not main.closed and not service._shutdown_complete
     with pytest.raises(ServiceError, match="closed"):
-        service.read_frame("side")
+        service.read_frame("microscope")
     main.release.set()
     finish(reader)
     assert isinstance(outcomes[0], ServiceError)
     service.close()
-    assert main.closed and side.closed and service._shutdown_complete
+    assert main.closed and service._shutdown_complete
 
 
 def test_frame_admission_caps_simultaneous_reads_without_touching_lease():
-    service, main, _ = frame_service()
+    service, main = frame_service()
     main.release = threading.Event()
     entered = threading.Barrier(5)
     original = main.get_frame_packet
@@ -345,7 +343,7 @@ def test_frame_admission_caps_simultaneous_reads_without_touching_lease():
     readers = [launch(lambda: service.read_frame("microscope")) for _ in range(4)]
     entered.wait(timeout=2)
     with pytest.raises(ServiceError, match="busy"):
-        service.read_frame("side")
+        service.read_frame("microscope")
     assert service.lease.snapshot()["holder"] is None
     main.release.set()
     for thread, result in readers:
@@ -391,7 +389,9 @@ def test_removed_panel_routes_are_not_served():
     assert service.calls == []
 
 
-@pytest.mark.parametrize("route", ["state", "events", "camera/side/frame.jpg", "camera/side/mjpeg"])
+@pytest.mark.parametrize(
+    "route", ["state", "events", "camera/microscope/frame.jpg", "camera/microscope/mjpeg"]
+)
 def test_data_routes_allow_head(route):
     service = PanelService()
     client = create_app(service).test_client()
@@ -404,11 +404,14 @@ def test_data_routes_allow_head(route):
     "suffix",
     [
         "other/frame.jpg",
-        "side/frame.jpg?after_id=-1",
-        "side/frame.jpg?after_id=1.5",
-        "side/frame.jpg?after_id=9223372036854775808",
-        "side/frame.jpg?after_id=1&after_id=2",
-        "side/mjpeg?token=nope",
+        "side/frame.jpg",
+        "side/still.png",
+        "side/mjpeg",
+        "microscope/frame.jpg?after_id=-1",
+        "microscope/frame.jpg?after_id=1.5",
+        "microscope/frame.jpg?after_id=9223372036854775808",
+        "microscope/frame.jpg?after_id=1&after_id=2",
+        "microscope/mjpeg?token=nope",
     ],
 )
 def test_camera_route_rejects_unknown_names_and_unbounded_or_ambiguous_cursors(suffix):
@@ -425,18 +428,18 @@ def test_single_frame_cursor_and_multipart_headers():
     assert response.data == b"fake-jpeg" and response.mimetype == "image/jpeg"
     assert response.headers["X-Frame-Id"] == "7" and response.headers["X-Captured-At"] == "10.5"
     assert service.calls[-1] == ("microscope", {"after_id": 6, "timeout": 0.5})
-    response = client.get("/api/camera/side/mjpeg", buffered=False)
+    response = client.get("/api/camera/microscope/mjpeg", buffered=False)
     part = next(response.response)
     assert (
         part == b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 9\r\n"
         b"X-Frame-Id: 7\r\nX-Captured-At: 10.5\r\n\r\nfake-jpeg\r\n"
     )
-    assert service.calls[-1] == ("side", {"after_id": None, "timeout": 0.5, "preview": True})
+    assert service.calls[-1] == ("microscope", {"after_id": None, "timeout": 0.5, "preview": True})
     service.frame = ServiceError(503, "camera closed")
     assert list(response.response) == []
     response.close()
     service.frame = None
-    assert client.get("/api/camera/side/frame.jpg").status_code == 204
+    assert client.get("/api/camera/microscope/frame.jpg").status_code == 204
 
 
 def test_still_route_serves_png_and_takes_no_cursor():
@@ -452,10 +455,10 @@ def test_still_route_serves_png_and_takes_no_cursor():
     assert client.get("/api/camera/microscope/still.png").status_code == 204
 
 
-def test_side_stream_sends_each_preview_at_once_and_pauses_only_without_one():
+def test_reduced_stream_sends_each_preview_at_once_and_pauses_only_without_one():
     service = PanelService()
     frames = iter([None, None])
-    response = create_app(service).test_client().get("/api/camera/side/mjpeg", buffered=False)
+    response = create_app(service).test_client().get("/api/camera/microscope/mjpeg", buffered=False)
     parts = iter(response.response)
     started = time.monotonic()
     # The read waits for the next frame, so the stream adds no pause between frames.
@@ -541,7 +544,7 @@ def test_native_stream_paces_skips_duplicates_and_cancels_before_another_read(
 
 
 def test_legacy_microscope_preview_keeps_reduced_size_and_separate_cache():
-    service, _, _ = frame_service((7, 10.5, np.zeros((1944, 2592, 3), np.uint8)))
+    service, _ = frame_service((7, 10.5, np.zeros((1944, 2592, 3), np.uint8)))
     native = service.read_frame("microscope", preview=True, native_preview=True)
     reduced = service.read_frame("microscope", preview=True)
     assert cv2.imdecode(np.frombuffer(native.jpeg, np.uint8), 1).shape == (1944, 2592, 3)
@@ -555,7 +558,7 @@ def test_legacy_microscope_preview_keeps_reduced_size_and_separate_cache():
 def unopened_stream(app):
     # Flask test_client starts the iterable. Direct dispatch tests the earlier
     # close window where a WSGI server has not entered the generator at all.
-    with app.test_request_context("/api/camera/side/mjpeg"):
+    with app.test_request_context("/api/camera/microscope/mjpeg"):
         return app.full_dispatch_request()
 
 
@@ -630,8 +633,7 @@ def test_actual_demo_visual_profile_on_contract_lease_and_ordinary_controls(demo
         assert not state["focus_zero_known"]
         assert not rig.port.sim.focus.enabled
     assert rig.client.get("/api/camera/microscope/frame.jpg").status_code == 200
-    # Motion opens the side reader only for objective identification and rough positioning.
-    assert rig.client.get("/api/camera/side/frame.jpg").status_code == 503
+    assert rig.client.get("/api/camera/side/frame.jpg").status_code == 400
     stop = service_post(rig, "stop", {"wait_s": 1}, actor="other-operator")
     assert stop.status_code == 200 and stop.json["stop"] == "confirmed"
     assert not rig.service.snapshot()["focus_zero_known"]
@@ -1412,7 +1414,6 @@ def test_close_retains_all_owners_until_accepted_camera_command_drains(recording
 
     for name, owner, method in (
         ("readings", rig.readings, "close"),
-        ("side", rig.service._side, "close"),
         ("camera", rig.camera, "close"),
         ("motor", rig.service._motor, "disconnect"),
     ):
@@ -1451,7 +1452,7 @@ def test_close_retains_all_owners_until_accepted_camera_command_drains(recording
     rig.service.close()
     rig.service.close()
     assert rig.service._shutdown_complete
-    assert closes == ["readings", "side", "camera", "motor"]
+    assert closes == ["readings", "camera", "motor"]
     assert not rig.camera.is_open and not rig.service._motor.connected
 
 

@@ -74,7 +74,7 @@ def create_app(service, *, base_path="/"):
         return {**service.snapshot(), "lease": service.lease.snapshot()}
 
     def camera_arguments(camera):
-        if camera not in ("microscope", "side"):
+        if camera != "microscope":
             raise ValueError("Unknown microscope camera")
         if set(request.args) - {"after_id"}:
             raise ValueError("Unexpected camera query parameter")

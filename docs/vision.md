@@ -24,7 +24,7 @@ uv run python -m vision --demo
 ```
 
 演示模式读取 `tests/fixtures/vision/scene.ppm` 和 `tests/fixtures/vision/detections.json`。
-4 个演示摄像头编号使用相同的图像和检测结果。
+演示摄像头 1、2 和 4 使用相同的图像和检测结果。
 演示使用真实 QR 读取器和模拟定位器，不导入 torch，也不访问摄像头。
 演示结果不能验证真实模型或摄像头几何关系。
 演示摄像头没有稳定端口路径。`calibrate_camera`、`check_calibration` 和 `observe_slots` 返回 400，`read_markers` 返回 `camera_device=null`。
@@ -72,7 +72,7 @@ GPU 内存配置在模型加载前执行。
 
 ## 图像来源与坐标
 
-真实模式的摄像头编号为 1 到已配置设备数量的整数，最多为 4。
+真实模式沿用原摄像头编号。位移台为 1，插入导轨为 2，托盘为 4，腕部为 5。编号 3 已停用。
 服务与安装器、预览使用相同的 `MG400_CAMERA_DEVICES` 和 `MG400_CAMERA_MODES` 配置。
 允许的模式和默认值见[摄像头](olares.md#摄像头)。设备配置为空时，关闭真实图像命令。
 命令参数说明只列出已配置的摄像头编号。服务在请求图像前拒绝未配置的编号。

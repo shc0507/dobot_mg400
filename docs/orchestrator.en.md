@@ -403,7 +403,7 @@ The step needs measured inputs with no hardware defaults:
 | Setting | Requirement |
 | --- | --- |
 | `MG400_ORCH_TRAY_FILE` | Tray-model TOML file of at most 16 KiB |
-| `MG400_ORCH_TRAY_CAMERA` | Calibrated tray camera from 1 to 4 |
+| `MG400_ORCH_TRAY_CAMERA` | Calibrated tray camera number (1, 2, or 4) |
 | `MG400_ORCH_CHIP_AXIS` | Chip axis `long` or `short` |
 | `MG400_ORCH_CHIP_R_OFFSET_DEG` | Flange R offset |
 | `MG400_ORCH_CHIP_R_MIN_DEG`, `MG400_ORCH_CHIP_R_MAX_DEG` | Permitted flange R window, wider than 0 and narrower than 180 degrees |

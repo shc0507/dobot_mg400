@@ -168,7 +168,7 @@ def _parser():
             record.add_argument("--mode", choices=["time_lapse", "live"])
             record.add_argument("--name")
             frame = verb(verbs, "frame")
-            frame.add_argument("camera", choices=["microscope", "side"])
+            frame.add_argument("camera", choices=["microscope"])
             frame.add_argument("--png", action="store_true")
             frame.add_argument("--out")
         elif device == "vision":

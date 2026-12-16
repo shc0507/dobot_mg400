@@ -13,9 +13,9 @@
     { id: "z+", axis: "z", sign: 1, label: "Z ↑" }, { id: "r+", axis: "r", sign: 1, label: "R +" },
     { id: "z-", axis: "z", sign: -1, label: "Z ↓" }, { id: "r-", axis: "r", sign: -1, label: "R −" },
   ];
-  const CAMERAS = ["camera2", "camera4", "camera3"];
+  const CAMERAS = ["camera2", "camera4"];
   // Each station shows the view of its own device first. Any of its views can take the frame.
-  const STATION_VIEWS = { arm: ["camera2", "camera4", "camera3", "camera1", "camera5", "microscope", "thermal"], stage: ["microscope", "camera1", "camera3", "camera2", "camera4", "camera5", "thermal"] };
+  const STATION_VIEWS = { arm: [...CAMERAS, "camera1", "camera5", "microscope", "thermal"], stage: ["microscope", "camera1", ...CAMERAS, "camera5", "thermal"] };
   // Keyboard jog: the robot service moves while it sees a key held (lease 0.4 s).
   const KEYS = "WASDQERFZX";
   // The keyboard jog keys in pairs, each with the label of its pair. The first key of a pair moves out, +, up or opens.
@@ -378,7 +378,7 @@
       "res.ok": "ok", "res.failed": "failed", "res.refused": "refused",
       "cam.offline": "OFFLINE",
       "view.arm": "Arm view", "view.stage": "Stage view", "view.camera2": "Insert rail", "view.camera4": "Tray",
-      "view.camera5": "Wrist", "view.camera3": "Microscope side", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
+      "view.camera5": "Wrist", "view.microscope": "Microscope", "view.camera1": "Stage", "view.thermal": "Thermal",
 
       "position.waiting": "Waiting for fresh encoder feedback",
       "position.current": "Live encoder position",
@@ -512,7 +512,7 @@
       "res.ok": "完成", "res.failed": "失败", "res.refused": "被拒绝",
       "cam.offline": "离线",
       "view.arm": "机械臂视图", "view.stage": "位移台视图", "view.camera2": "插入导轨", "view.camera4": "托盘",
-      "view.camera5": "腕部", "view.camera3": "显微镜侧视", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
+      "view.camera5": "腕部", "view.microscope": "显微镜", "view.camera1": "位移台", "view.thermal": "热像仪",
 
       "position.waiting": "等待编码器反馈",
       "position.current": "实时编码器位置",

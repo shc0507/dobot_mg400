@@ -29,8 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import assets  # noqa: E402
 
-from cameras.config import camera_configuration  # noqa: E402
-from cameras.config import camera_devices as camera_devices  # noqa: E402
+from cameras.config import CameraConfig, camera_configuration, source  # noqa: E402
 from labkit import ports  # noqa: E402
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -308,18 +307,6 @@ def merge_settings(current, example):
     return "\n".join(lines) + "\n", changed
 
 
-def camera_capture_sizes(value, devices, side_stream=""):
-    """Keep the legacy size API with the shared mode and side-stream policy."""
-    configured = camera_configuration(
-        {
-            "MG400_CAMERA_DEVICES": ",".join(devices),
-            "MG400_CAMERA_CAPTURE_SIZES": value,
-            "MG400_MICROSCOPE_SIDE_STREAM": side_stream,
-        }
-    )
-    return [mode[:2] for mode in configured.modes]
-
-
 # go2rtc 1.9.14 ffmpeg templates for the previews, changed so that a view shows its first
 # frame without delay:
 # - -fpsprobesize 2: ffmpeg guesses the input rate from 2 frames, not 20. At the 3 fps of
@@ -416,38 +403,20 @@ def microscope_preview_source(*, nvenc=False, hevc=False):
     )
 
 
-def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
+def render_go2rtc(configured: CameraConfig, *, nvenc=False):
     """Return per-camera MJPEG capture settings and on-demand H.264 previews.
 
     With nvenc, the previews use the GPU encoder. It needs 3 Mbit/s for the quality
     that libx264 gives at 4 Mbit/s at 1280x720. Each H.264 preview then also has an
     H.265 preview, <name>_h265, at 2 Mbit/s. A camera above 1280x720 gets only an H.265
-    preview at its own resolution, unless it is the microscope side stream: 6 Mbit/s for
-    the wrist camera, which shows what the arm sees, and 3 Mbit/s for any other camera.
+    preview at its own resolution. The wrist camera gets 6 Mbit/s and the others get 3 Mbit/s.
 
     The API and RTSP listen on loopback only. ffmpeg reads and returns the H.264
     previews through RTSP. The microscope preview comes from the microscope service.
     """
-    if sizes is not None and modes is not None:
-        raise ValueError("Use camera sizes or modes, not both.")
-    settings = {"MG400_CAMERA_DEVICES": ",".join(devices)}
-    if modes is not None:
-        if any(len(mode) != 3 or any(type(value) is not int for value in mode) for mode in modes):
-            raise ValueError("Invalid per-camera capture mode.")
-        settings["MG400_CAMERA_MODES"] = ",".join(f"{w}x{h}@{fps}" for w, h, fps in modes)
-    elif sizes is not None:
-        if any(len(size) != 2 or any(type(value) is not int for value in size) for size in sizes):
-            raise ValueError("Invalid per-camera capture dimensions.")
-        settings["MG400_CAMERA_CAPTURE_SIZES"] = ",".join(f"{w}x{h}" for w, h in sizes)
-    configured = camera_configuration(settings)
-    if (modes is not None and len(modes) != configured.count) or (
-        sizes is not None and len(sizes) != configured.count
-    ):
-        raise ValueError("Supply one capture mode per camera device.")
     streams = "".join(
-        f"  camera{number}: v4l2:device?video={device}"
-        f"&input_format=mjpeg&video_size={mode[0]}x{mode[1]}&framerate={mode[2]}\n"
-        for number, (device, mode) in enumerate(zip(configured.devices, configured.modes), 1)
+        f"  {name}: {source(device, mode)}\n"
+        for name, device, mode in zip(configured.streams, configured.devices, configured.modes)
     )
     # go2rtc starts each ffmpeg encoder for its first viewer and stops it after the last.
     # Sensor noise can raise a 640x480 stream to about 9 Mbit/s. A 1280x720 preview gets
@@ -470,11 +439,9 @@ def render_go2rtc(devices, sizes=None, *, modes=None, nvenc=False, side=""):
         streams += "".join(
             f"  {name}_h265: ffmpeg:{ports.url('go2rtc', f'api/stream.mjpeg?src={name}')}"
             f"#input=mjpeg#video=h265#bitrate={'6M' if name in wrist else '3M'}\n"
-            for name in configured.large(side)
+            for name in configured.large()
         )
     # Native microscope frames use HTTP MJPEG, including widths above 2040 pixels.
-    # With its 3 Mbit/s cap, the microscope and 5 previews at 1280x720 need about
-    # 18 Mbit/s of the 22 Mbit/s VPN link with NVENC, and about 23 Mbit/s with libx264.
     streams += (
         f"  microscope: {ports.url('microscope', 'api/camera/microscope/mjpeg')}\n"
         f"  microscope_h264: {microscope_preview_source(nvenc=nvenc)}\n"
@@ -926,12 +893,7 @@ def install(args, host, run, chown, out):
         if not args.dry_run:
             write_file(
                 host.go2rtc_config,
-                render_go2rtc(
-                    devices,
-                    modes=camera_config.modes,
-                    nvenc=nvenc,
-                    side=settings.get("MG400_MICROSCOPE_SIDE_STREAM", "").strip(),
-                ),
+                render_go2rtc(camera_config, nvenc=nvenc),
                 0o640,
                 (0, SERVICE_GID),
                 chown,

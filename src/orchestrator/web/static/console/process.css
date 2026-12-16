@@ -27,7 +27,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-layout { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 #ws-process .pr-card { min-width: 0; gap: 12px; padding: 12px 12px 14px; border: 0; border-radius: 20px; background: var(--pr-card); box-shadow: var(--pr-shadow); }
 #ws-process .pr-card > * { margin-left: 4px; margin-right: 4px; }
-#ws-process .pr-card > .pr-preview { margin: 0; }
 #ws-process .pr-scope { flex: 711 1 640px; }
 #ws-process .pr-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--lc-fill); align-self: flex-start; }
 #ws-process .pr-tab { border: 0; border-radius: 9px; background: transparent; color: var(--lc-text-2); min-height: 38px; padding: 8px 18px; font: inherit; font-size: 14px; cursor: pointer; }
@@ -75,7 +74,7 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-workspace > .pr-warn { align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: var(--pr-warn-soft); font-size: 12px; font-weight: 600; }
 
 /* Buttons: soft fills, no borders; blue only for the primary action and for what is on. */
-#ws-process .lc-button, #ws-process .lc-danger, #ws-process .lc-stop, #ws-process .pr-seg-button, #ws-process .pr-step-button {
+#ws-process .lc-button, #ws-process .lc-danger, #ws-process .lc-stop, #ws-process .pr-step-button {
   font: inherit; font-size: 14px; font-weight: 600; border: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease-out, transform 120ms ease-out;
 }
 #ws-process .lc-button { min-height: 40px; padding: 0 14px; border-radius: 12px; background: var(--pr-fill); color: var(--pr-text); }
@@ -94,8 +93,7 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* A stop is never disabled; keep it at full strength in every state. */
 #ws-process [data-role^="stop-"]:disabled, #ws-process [data-role^="close-gas-"]:disabled { opacity: 1; }
 
-/* Preview: 1 view at a time in a dark well. The view tabs, the state badge and the tile buttons sit on the media. */
-#ws-process .pr-preview { position: relative; }
+/* The microscope preview shows the state badge and tile buttons over the image. */
 #ws-process .pr-pane { position: relative; aspect-ratio: 16 / 10; max-height: max(300px, calc(100vh - var(--lc-top, 110px) - 360px)); width: 100%; overflow: hidden; border-radius: 16px; background: var(--pr-well); }
 #ws-process .pr-pane .lcam-tile { position: absolute; inset: 0; border: 0; border-radius: 0; background: transparent; }
 #ws-process .pr-pane .lcam-stage { position: absolute; inset: 0; aspect-ratio: auto; background: var(--pr-well); cursor: default; }
@@ -116,10 +114,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-pane .lcam-buttons { position: absolute; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 6px; }
 #ws-process .pr-pane .lcam-buttons .lc-button { min-height: 32px; padding: 0 12px; border-radius: 10px; background: var(--pr-well-chip); color: var(--pr-text); font-size: 13px; }
 #ws-process .pr-pane .lcam-buttons .lc-button:hover:not(:disabled) { background: var(--lc-well-chip-hover); }
-#ws-process .pr-seg { position: absolute; top: 8px; left: 8px; z-index: 4; display: flex; flex-wrap: wrap; gap: 6px; }
-#ws-process .pr-seg-button { min-height: 32px; padding: 0 12px; border-radius: 10px; background: var(--pr-well-chip); color: var(--pr-text); font-size: 13px; }
-#ws-process .pr-seg-button:hover { background: var(--lc-well-chip-hover); }
-#ws-process .pr-seg-button[aria-pressed="true"], #ws-process .pr-seg-button[aria-pressed="true"]:hover { background: var(--pr-action); color: var(--pr-on-action); }
 /* Without the Cameras workspace a view shows its state word on a centered chip. */
 #ws-process .pr-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--pr-well); }
 #ws-process .pr-view-name { padding: 4px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.12); color: var(--pr-well-text); font-size: 13px; font-weight: 600; }

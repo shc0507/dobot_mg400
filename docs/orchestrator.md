@@ -402,7 +402,7 @@ on_fail = "hold"
 | 设置 | 要求 |
 | --- | --- |
 | `MG400_ORCH_TRAY_FILE` | 托盘模型 TOML 文件，不超过 16 KiB |
-| `MG400_ORCH_TRAY_CAMERA` | 已校准托盘相机，范围为 1 到 4 |
+| `MG400_ORCH_TRAY_CAMERA` | 已校准的托盘相机编号（1、2 或 4） |
 | `MG400_ORCH_CHIP_AXIS` | 芯片轴 `long` 或 `short` |
 | `MG400_ORCH_CHIP_R_OFFSET_DEG` | 法兰 R 偏移 |
 | `MG400_ORCH_CHIP_R_MIN_DEG`、`MG400_ORCH_CHIP_R_MAX_DEG` | 允许的法兰 R 窗口，宽度大于 0 且小于 180 度 |

@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from cameras import go2rtc
-from cameras.config import camera_configuration
+from cameras.config import ACTIVE_CAMERA_NUMBERS, camera_configuration
 from cameras.go2rtc import FrameError
 
 __all__ = ["DemoSource", "FrameError", "Go2RTCSource", "still", "validate_camera"]
@@ -24,8 +24,8 @@ def validate_camera(camera: int, count: int = 4) -> int:
     """Return a configured camera number; reject other types and values."""
     if type(count) is not int or not 0 <= count <= 5:
         raise ValueError("Configured camera count must be an integer from 0 through 5.")
-    if type(camera) is not int or not 1 <= camera <= count:
-        raise ValueError("camera must identify a configured stream from camera1 to camera5.")
+    if type(camera) is not int or camera not in ACTIVE_CAMERA_NUMBERS or camera > count:
+        raise ValueError("camera must identify an active configured stream.")
     return camera
 
 
@@ -92,7 +92,7 @@ class Go2RTCSource:
 
     def still(self, camera: int) -> Image.Image:
         """Read one frame from the same configured stream and check its dimensions."""
-        camera = validate_camera(camera, self.camera_count)
+        expected = self.configuration.mode(camera)[:2]
         try:
             data = go2rtc.read_jpeg(
                 f"camera{camera}",
@@ -102,7 +102,6 @@ class Go2RTCSource:
                 clock=self._clock,
             )
             image = _decode(data, "JPEG")
-            expected = self.configuration.mode(camera)[:2]
             if image.size != expected:
                 raise FrameError(
                     f"Camera {camera} frame size {image.size[0]}x{image.size[1]} "

@@ -33,7 +33,7 @@ Services retain Stop, 1 controller per device, furnace caps, robot speed and ala
 | `labctl <device> call ACTION [NAME=VALUE ...]` | Send 1 described command |
 | `labctl <device> wait [COMMAND_ID] [--timeout S]` | Wait for a command sent with `--no-wait`. For the robot, wait until it is idle |
 | `labctl camera still VIEW [--out PATH]` | Save 1 JPEG from the camera preview, for example `camera1` |
-| `labctl microscope frame microscope\|side [--png] [--out PATH]` | Save 1 microscope or side camera frame |
+| `labctl microscope frame microscope [--png] [--out PATH]` | Save a microscope frame |
 
 Devices: `robot`, `stage`, `furnace`, `microscope`, `vision`, `thermal`.
 
@@ -50,7 +50,7 @@ Shortcuts:
 | `stage goto MOTOR POSITION [--speed N]` | `move_to_position` at an absolute rotation coordinate. Default speed is 0.25 rotations/s |
 | `stage calibrate MOTOR [--speed N]` | `calibrate`. Default speed is 0.25 rotations/s |
 | `stage reset-position MOTOR`, `stage set-limit MOTOR` | `reset_position`, `set_limit` |
-| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`, `clear_lower_limit`, `clear_fault` |
+| `stage clear-upper-limit MOTOR`, `stage clear-lower-limit MOTOR`, `stage clear-fault MOTOR` | `clear_upper_limit`, `clear_lower_limit`, `clear_fault`. After tracking loss, clearing the fault sets this axis to zero and removes both limits without motion |
 | `stage connect [PORT]` | Connect the stage port. Without PORT, list the ports |
 | `furnace setpoint C --ramp C_PER_MIN` | `apply_setpoint` |
 | `furnace sequence FILE [--start]` | `set_sequence`, or `start_sequence`, from a JSON file |

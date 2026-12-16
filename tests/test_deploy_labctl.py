@@ -395,20 +395,16 @@ def test_camera_url_uses_the_proxy_when_it_is_enabled(ctl):
     assert ctl.out.getvalue() == "http://[fd00::1]:9443/camera/camera1.mjpeg\n"
 
 
-def test_camera_url_omits_the_microscope_side_stream_above_720p(ctl):
-    devices = "MG400_CAMERA_DEVICES=" + ",".join(CAMERAS[:2]) + "\n"
-    ctl.host.settings.write_text(SETTINGS + devices + "MG400_MICROSCOPE_SIDE_STREAM=camera2\n")
-    assert ctl.call("camera-url") == 0
-    assert ctl.out.getvalue() == "http://127.0.0.1:8080/camera/camera1.mjpeg\n"
-    ctl.out.truncate(0)
-    ctl.out.seek(0)
+def test_camera_url_keeps_tray_and_wrist_numbers_with_legacy_settings(ctl):
+    devices = [*CAMERAS, "/dev/v4l/by-id/wrist-video-index0"]
     ctl.host.settings.write_text(
         SETTINGS
-        + devices
-        + "MG400_MICROSCOPE_SIDE_STREAM=camera2\nMG400_CAMERA_MODES=1280x720@30,1280x720@30\n"
+        + f"MG400_CAMERA_DEVICES={','.join(devices)}\nMG400_MICROSCOPE_SIDE_STREAM=camera3\n"
     )
     assert ctl.call("camera-url") == 0
-    assert ctl.out.getvalue().splitlines()[-1] == "http://127.0.0.1:8080/camera/camera2.mjpeg"
+    assert ctl.out.getvalue().splitlines() == [
+        f"http://127.0.0.1:8080/camera/camera{n}.mjpeg" for n in (1, 2, 4, 5)
+    ]
 
 
 def test_camera_url_without_cameras(ctl):
@@ -450,7 +446,7 @@ def test_missing_service_user_is_reported(ctl, capsys):
 
 
 CAMERAS = [
-    f"/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.{port}:1.0-video-index0" for port in (2, 3, 4)
+    f"/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.{port}:1.0-video-index0" for port in (2, 3, 4, 5)
 ]
 
 
@@ -463,7 +459,7 @@ def plug(ctl, devices):
         (ctl.host.dev / device.removeprefix("/dev/")).symlink_to(node)
 
 
-def answer(states, preload="camera1 camera2 camera3"):
+def answer(states, preload="camera1 camera2 camera4"):
     def run(command, **_):
         if command[0] == "curl":
             return SimpleNamespace(returncode=0, stdout=preload)
@@ -483,11 +479,13 @@ def cameras(ctl):
 
 
 def test_camera_check_passes_when_devices_services_and_streams_work(cameras):
-    plug(cameras, CAMERAS)
+    plug(cameras, [CAMERAS[0], CAMERAS[1], CAMERAS[3]])
     cameras.run.side_effect = answer(ACTIVE)
     assert cameras.call("camera-check") == 0
     output = cameras.out.getvalue()
     assert output.count(" ok ") == 3
+    assert "camera3" not in output
+    assert f"camera4  ok       {CAMERAS[3]}" in output
     assert f"{CAMERAS[1]} -> /dev/video2" in output
     assert "streams  configured preloads loaded" in output
 
@@ -497,7 +495,7 @@ def test_camera_check_passes_when_devices_services_and_streams_work(cameras):
     [
         ([], "Check the USB hub"),
         (CAMERAS[:2], "Check the cable of each missing camera"),
-        ([*CAMERAS[:2], CAMERAS[2].replace("12.1.4", "12.1.1")], "on another USB port"),
+        ([*CAMERAS[:2], CAMERAS[3].replace("12.1.5", "12.1.1")], "on another USB port"),
     ],
     ids=["hub", "cable", "moved"],
 )
@@ -505,7 +503,8 @@ def test_missing_camera_is_reported_before_the_services(cameras, plugged, hint):
     plug(cameras, plugged)
     assert cameras.call("camera-check") == 1
     output = cameras.out.getvalue()
-    assert f"camera3  missing  {CAMERAS[2]}" in output
+    assert f"camera4  missing  {CAMERAS[3]}" in output
+    assert "camera3" not in output
     assert hint in output
     cameras.run.assert_not_called()
 
@@ -515,7 +514,7 @@ def test_camera_check_reports_stopped_services_and_missing_streams(cameras):
     cameras.run.side_effect = answer({**ACTIVE, "mg400-camera-capture.service": "inactive"})
     assert cameras.call("camera-check") == 1
     assert "labctl start camera" in cameras.out.getvalue()
-    cameras.run.side_effect = answer(ACTIVE, preload='{"camera1": {}, "camera3": {}}')
+    cameras.run.side_effect = answer(ACTIVE, preload='{"camera1": {}, "camera4": {}}')
     assert cameras.call("camera-check") == 1
     assert "not loaded: camera2" in cameras.out.getvalue()
 
@@ -529,18 +528,19 @@ def test_camera_check_without_cameras(ctl):
 def test_camera_check_expects_only_low_resolution_preloads(cameras):
     plug(cameras, CAMERAS)
     with cameras.host.settings.open("a") as settings:
-        settings.write("MG400_CAMERA_MODES=640x480@30,1920x1080@30,3840x2160@30\n")
+        settings.write("MG400_CAMERA_MODES=640x480@30,1920x1080@30,,3840x2160@30\n")
     cameras.run.side_effect = answer(ACTIVE, preload='{"camera1": {}}')
     assert cameras.call("camera-check") == 0
     assert "camera2 starts on demand" in cameras.out.getvalue()
-    assert "camera3 starts on demand" in cameras.out.getvalue()
+    assert "camera4 starts on demand" in cameras.out.getvalue()
+    assert "camera3" not in cameras.out.getvalue()
     assert sum(command[0] == "curl" for command in systemctl(cameras)) == 1
 
 
 def test_camera_check_all_large_streams_does_not_open_them(cameras):
     plug(cameras, CAMERAS)
     with cameras.host.settings.open("a") as settings:
-        settings.write("MG400_CAMERA_MODES=1600x1200@30,1920x1080@60,3840x2160@30\n")
+        settings.write("MG400_CAMERA_MODES=1600x1200@30,1920x1080@60,,3840x2160@30\n")
     cameras.run.side_effect = answer(ACTIVE, preload="")
     assert cameras.call("camera-check") == 0
     assert "no continuous preloads" in cameras.out.getvalue()
@@ -550,8 +550,8 @@ def test_camera_check_all_large_streams_does_not_open_them(cameras):
 def test_camera_check_rejects_conflicting_modes_before_device_or_service_checks(cameras, capsys):
     with cameras.host.settings.open("a") as settings:
         settings.write(
-            "MG400_CAMERA_MODES=640x480@30,640x480@30,640x480@30\n"
-            "MG400_CAMERA_CAPTURE_SIZES=640x480,640x480,640x480\n"
+            "MG400_CAMERA_MODES=640x480@30,640x480@30,,640x480@30\n"
+            "MG400_CAMERA_CAPTURE_SIZES=640x480,640x480,,640x480\n"
         )
     assert cameras.call("camera-check") == 1
     assert "MG400_CAMERA" in capsys.readouterr().err

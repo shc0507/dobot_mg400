@@ -148,7 +148,8 @@ const node = window.LabCameras
 root.append(node);
 ```
 
-Views are `camera1` to `camera5`, `thermal`, and `microscope`. Pass the workspace `api`.
+Pass the workspace `api` and a supported view ID. The USB views are `camera1` (Stage), `camera2` (Insert rail), `camera4` (Tray) and `camera5` (Wrist).
+Use `thermal` for the thermal camera and `microscope` for the Toupcam. Keep these IDs stable when a camera is absent.
 Use `onSelect` for selection and `onExpand` only when replacing default Expand behavior. Size the tile through its container.
 Shared `lcam-*` styles work outside Cameras. Tiles manage visibility, reconnection, status, and snapshots. Remove the node when no longer needed.
 Do not create a second capture owner or hard-code capture rates in another workspace.

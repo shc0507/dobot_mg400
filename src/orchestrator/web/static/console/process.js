@@ -54,7 +54,7 @@
       "tile.ramp": "Ramp °C/min",
       "confirm.ok": "Confirm", "confirm.cancel": "Cancel",
       "scope.title": "Microscope",
-      "scope.stop": "Stop", "scope.view": "Toupcam", "view.scope": "Microscope", "view.side": "Side camera", "view.switch": "Preview",
+      "scope.stop": "Stop", "scope.view": "Toupcam",
       "tile.offline": "OFFLINE",
       "obj.title": "Objective", "obj.name": "Objective {id}", "obj.named": "Objective {id}, {name}", "turret.title": "Turret",
       "obj.nudge": "Turn the turret {steps} full steps", "obj.offset": "Turret {offset} / ±{limit} full steps",
@@ -143,7 +143,7 @@
       "tile.ramp": "速率 °C/min",
       "confirm.ok": "确认", "confirm.cancel": "取消",
       "scope.title": "显微镜",
-      "scope.stop": "停止", "scope.view": "Toupcam", "view.scope": "显微镜", "view.side": "侧面相机", "view.switch": "预览",
+      "scope.stop": "停止", "scope.view": "Toupcam",
       "tile.offline": "离线",
       "obj.title": "物镜", "obj.name": "物镜 {id}", "obj.named": "物镜 {id}，{name}", "turret.title": "转盘",
       "obj.nudge": "转盘转动 {steps} 整步", "obj.offset": "转盘 {offset} / ±{limit} 整步",
@@ -392,7 +392,7 @@
 
   const view = { api: null, root: null, global: null, timer: null, status: null, describe: {}, describeAt: {}, rows: null, dirty: false,
     endGas: { 0: "0", 1: "0", 2: "0" }, endUntil: "", target: "200", ramp: "10", jog: "100", flows: { 0: "0", 1: "0", 2: "0" },
-    confirm: null, busy: new Set(), tiles: {}, nodes: {}, open: {}, scopeView: "microscope", scopeTab: "operate", turretCalibration: null,
+    confirm: null, busy: new Set(), scopeTile: null, nodes: {}, open: {}, scopeTab: "operate", turretCalibration: null,
     focusTravel: "20000", focusTravelDirty: false, focusTravelSaved: null, focusTravelRead: false,
     cameraSettings: null, cameraDraft: { auto_exposure: null, exposure_ms: "", gain: "" }, cameraDirty: new Set(), cameraReadAttempted: false,
     cameraReading: false, cameraReadEpoch: 0, cameraDraftEpoch: 0, cameraPending: null, cameraError: "", cameraMessage: "", cameraUnknown: false,
@@ -568,17 +568,18 @@
     if (opener) findRole(view.root, opener)?.focus?.();
   }
 
-  function cameraTile(name, label) {
-    if (view.tiles[name]) return view.tiles[name];
+  function microscopeTile() {
+    if (view.scopeTile) return view.scopeTile;
     const { el, t } = view.api;
     let tile = null;
-    try { tile = view.global.LabCameras?.tile?.(name, { api: view.api, large: name === "microscope" }) || null; } catch { tile = null; }
+    try { tile = view.global.LabCameras?.tile?.("microscope", { api: view.api, large: true }) || null; } catch { tile = null; }
     if (!tile) {
+      const label = t("scope.view");
       tile = el("div", { class: "pr-view pr-offline", role: "img", "aria-label": label + " · " + t("tile.offline") },
         el("span", { class: "pr-badge", text: "● " + t("tile.offline") }),
         el("span", { class: "pr-view-name", text: label }));
     }
-    view.tiles[name] = tile;
+    view.scopeTile = tile;
     return tile;
   }
 
@@ -624,7 +625,7 @@
     return node;
   }
 
-  /** Show 1 preview view. The hidden view stops its stream. */
+  /** Suspend the microscope stream while the encoder calibration is visible. */
   function showScopeTab(tab) {
     view.scopeTab = tab === "calibration" ? "calibration" : "operate";
     const calibration = view.scopeTab === "calibration", n = view.nodes;
@@ -636,15 +637,7 @@
       button.setAttribute("tabindex", "0");
     });
     view.turretCalibration?.setCalibrationVisible?.(calibration);
-    if (calibration) Object.values(view.tiles).forEach(tile => tile?.labCameras?.stop?.());
-    else showView(view.scopeView);
-  }
-
-  function showView(name) {
-    view.scopeView = name === "camera3" ? "camera3" : "microscope";
-    const n = view.nodes;
-    for (const pane of n.viewPanes || []) pane.hidden = pane.getAttribute("data-view") !== view.scopeView;
-    for (const node of n.viewButtons || []) node.setAttribute("aria-pressed", node.getAttribute("data-role") === "view-" + view.scopeView ? "true" : "false");
+    if (calibration) view.scopeTile?.labCameras?.stop?.();
   }
 
   function capped(label, cap) {
@@ -809,12 +802,7 @@
     n.recInterval = input({ type: "number", min: "0.1", max: "3600", step: "0.1", class: "pr-input pr-narrow", "data-role": "rec-interval" }, view.rec.interval, value => { view.rec.interval = value; });
     n.recFps = input({ type: "number", min: "0.1", max: "120", step: "0.1", class: "pr-input pr-narrow", "data-role": "rec-fps" }, view.rec.fps, value => { view.rec.fps = value; });
 
-    // One preview: the view switch sits inside the frame, and only the shown view streams.
-    const views = [["microscope", t("view.scope"), t("scope.view")], ["camera3", t("view.side"), "camera3"]];
-    n.viewButtons = views.map(([name, text]) => button(text, () => showView(name), { class: "pr-seg-button", "data-role": "view-" + name, "aria-pressed": "false" }));
-    n.viewPanes = views.map(([name, , label]) => el("div", { class: "pr-pane", "data-view": name }, cameraTile(name, label)));
-    const preview = el("div", { class: "pr-preview" }, ...n.viewPanes,
-      el("div", { class: "pr-seg", role: "group", "aria-label": t("view.switch") }, ...n.viewButtons));
+    const preview = el("div", { class: "pr-pane", "data-view": "microscope" }, microscopeTile());
 
     n.profileNote = el("p", { class: "pr-profile-note", "data-role": "profile-note", role: "status" });
     n.power = el("div", { class: "pr-power", "data-role": "motor-power" });

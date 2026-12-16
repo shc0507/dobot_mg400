@@ -74,7 +74,7 @@ def jpeg(size=(1280, 720)):
     return encoded.getvalue()
 
 
-@pytest.mark.parametrize("camera", [True, 0, 4, 5, -1, "1", 1.0, None])
+@pytest.mark.parametrize("camera", [True, 0, 3, 4, 5, -1, "1", 1.0, None])
 def test_invalid_camera_never_opens_a_source(camera):
     opener = Mock(side_effect=AssertionError("No source access"))
     with pytest.raises(ValueError):
@@ -186,7 +186,9 @@ def test_default_frame_opener_rejects_redirect_before_second_request(monkeypatch
 def test_demo_source_missing_and_valid_fixture(tmp_path):
     with pytest.raises(FrameError):
         DemoSource(tmp_path).read(1)
-    assert DemoSource().read(3).size == (96, 64)
+    assert DemoSource().read(2).size == (96, 64)
+    with pytest.raises(ValueError):
+        DemoSource().read(3)
 
 
 def test_camera_four_still_uses_the_existing_stream_and_checks_its_mode():
@@ -206,7 +208,7 @@ def test_camera_four_still_uses_the_existing_stream_and_checks_its_mode():
 def test_frame_source_rejects_unconfigured_stream_before_any_request(count):
     opener = Mock(side_effect=AssertionError("No request to an unconfigured stream"))
     source = Go2RTCSource(settings=camera_settings(count), opener=opener)
-    assert source.camera_count == count
+    assert source.camera_count == count - int(count >= 3)
     with pytest.raises(ValueError):
         source.still(count + 1)
     opener.assert_not_called()
@@ -229,6 +231,31 @@ def test_camera_four_contract_and_read_route_in_demo(make_service):
     response = create_app(service).test_client().get("/api/detect?camera=4")
     assert response.status_code == 200 and response.json["camera"] == 4
     assert DemoSource().still(4).size == (96, 64)
+
+
+def test_sparse_camera_contract_preserves_tray_and_wrist_and_refuses_side(make_service):
+    devices = [
+        "/dev/v4l/by-path/stage",
+        "/dev/v4l/by-path/insert",
+        "",
+        "/dev/v4l/by-id/usb-Arducam_Arducam_B0497_123-video-index0",
+        "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_456-video-index0",
+    ]
+    source = Go2RTCSource(settings={"MG400_CAMERA_DEVICES": ",".join(devices)})
+    source.read = Mock(side_effect=AssertionError("No retired stream access"))
+    service = make_service(frames=source)
+    params = service.describe()["commands"]["detect"]["params"]
+    assert params["properties"]["camera"]["enum"] == [1, 2, 4, 5]
+    assert service._devices[4] == devices[3] and not service._is_wrist(4)
+    assert service._devices[5] == devices[4] and service._is_wrist(5)
+    client = create_app(service).test_client()
+    assert_error(client.get("/api/detect?camera=3"), 400)
+    headers = {"X-MG400-Client": "operator"}
+    client.post("/api/heartbeat", headers=headers, json={})
+    assert_error(
+        client.post("/api/command", headers=headers, json={"action": "detect", "camera": 3}), 400
+    )
+    source.read.assert_not_called()
 
 
 def test_contract_limits_match_the_configured_source(make_service):

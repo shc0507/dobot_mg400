@@ -95,9 +95,14 @@ Each scan uses the image for its objective. The 20x scan follows 5x, and the 50x
 
 1. Click **New profile**. Keep the date-based name or enter a different name.
 2. Upload a PNG or JPEG in each objective's card. You can save a partial profile.
-3. Click a point in each image to mark the target center. The crosshair shows the selected point; **Save changes** stores it. An unmarked image uses its geometric center.
-4. Click **Save changes**, then select the saved profile for the search.
-5. Use **Load profile** to edit a profile, **Save copy** to preserve the original, or **Delete profile** to remove it.
+3. Click the target center in each image. The crosshair shows the selected point. An unmarked image uses its geometric center.
+4. Click **Save changes** to store the images and marked points. Select the saved profile for the search.
+
+For an existing profile, select its name and click **Load profile**. Check the preview for the objective you plan to use.
+Click **Large view** to enlarge the previews together. Click **Small view** to restore the compact layout.
+Use **+** and **−** to zoom each preview independently. Drag the enlarged image to inspect another area. The target stays on the same feature.
+Click **Edit profile** to manage the images or change the name. Clicking a preview also opens the editor and marks the target.
+Use **Save copy** to preserve the original or **Delete profile** to remove it.
 
 The marked point identifies the feature that should finish at the center of the microscope view.
 The matcher transforms this point from the reference image into each captured image. The selected XY calibration converts that displacement to stage rotations.

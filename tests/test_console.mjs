@@ -459,6 +459,19 @@ test("a failed control status read sends no equipment command and never delays S
   assert.equal(calls[1].init.headers["X-MG400-Control-Epoch"], undefined);
 });
 
+test("the Sample Search panel and scan STOP buttons use the Stop path", async () => {
+  // No authority state is known: a normal command would read it first, a Stop never does.
+  const { LabConsole, calls } = load({ authority: null });
+  for (const path of ["/api/console/ws/sample-search/stop", "/api/console/ws/sample-search/scan/stop"]) {
+    assert.equal(LabConsole.logic.isStop(path, {}), true, path);
+  }
+  assert.equal(LabConsole.logic.isStop("/api/console/ws/sample-search/scan/start", {}), false);
+  await LabConsole._internal.request("/api/console/ws/sample-search/scan/stop", {});
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/api\/console\/ws\/sample-search\/scan\/stop$/);
+  assert.equal(calls[0].init.headers["X-MG400-Control-Epoch"], undefined);
+});
+
 test("an authority rejection never retries a hardware command", async () => {
   const { LabConsole, calls } = load({
     authority: { activated: true, control_epoch: "boot-a:1" },

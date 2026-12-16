@@ -21,6 +21,7 @@ STOP_PATHS = {
     "/api/console/ws/process/gas-stop",
     "/api/console/ws/sample-transfer/stop",
     "/api/console/ws/sample-search/stop",
+    "/api/console/ws/sample-search/scan/stop",
     "/api/console/ws/motion/stage/release",
 }
 

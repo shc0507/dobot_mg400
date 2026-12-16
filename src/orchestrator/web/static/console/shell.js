@@ -190,7 +190,7 @@
   function isStop(path, data) {
     if (["/api/stop", "/api/dashboard/motion", "/api/dashboard/heat", "/api/dashboard/gas",
       "/api/console/ws/process/gas-stop", "/api/console/ws/sample-transfer/stop",
-      "/api/console/ws/sample-search/stop",
+      "/api/console/ws/sample-search/stop", "/api/console/ws/sample-search/scan/stop",
       "/api/console/ws/motion/stage/release"].includes(path)) return true;
     if (path.startsWith("/api/console/stop/")) return SERVICES.includes(path.slice("/api/console/stop/".length));
     return path === "/api/console/ws/motion/keys" && data && Object.keys(data).length === 2 &&

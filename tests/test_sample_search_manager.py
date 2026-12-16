@@ -178,6 +178,34 @@ def test_current_height_autofocus_and_objective_require_verified_state(harness):
     assert not adapter.moves
 
 
+def test_autofocus_reads_the_stage_while_stop_can_take_the_fence(harness):
+    # A device Stop calls cancel(), which takes the fence. A device read under the
+    # fence would make that Stop wait for the read.
+    manager, adapter = harness
+    stage, fence_held = adapter.stage, []
+
+    def fence_free():
+        result = []
+
+        def probe():
+            result.append(manager.fence.acquire(timeout=1))
+            if result[0]:
+                manager.fence.release()
+
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join()
+        return result[0]
+
+    def read():
+        fence_held.append(not fence_free())
+        return stage()
+
+    adapter.stage = read
+    assert run(manager, "autofocus")["operation"]["status"] == "completed"
+    assert fence_held and not any(fence_held)
+
+
 def test_external_stage_movement_during_capture_is_not_published(harness):
     manager, adapter = harness
 

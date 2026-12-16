@@ -8,6 +8,7 @@
   "use strict";
 
   const POLL_MS = 1000;
+  const LENS_OFFSET_PATH = "microscope/lens-offset";
   const DESCRIBE_RETRY_MS = 10000;
   const HISTORY_S = 3600;
   const CHART = { width: 560, height: 160, left: 40, right: 550, top: 20, bottom: 120 };
@@ -59,6 +60,16 @@
       "obj.title": "Objective", "obj.name": "Objective {id}", "obj.named": "Objective {id}, {name}", "turret.title": "Turret",
       "obj.nudge": "Turn the turret {steps} full steps", "obj.offset": "Turret {offset} / ±{limit} full steps",
       "obj.offsetUnknown": "Turret offset unknown. Select another objective first.",
+      "offset.title": "Lens offset", "offset.profile": "Lens Offsets profile", "offset.change": "Lens change",
+      "offset.choose": "Select change", "offset.apply": "Apply offset", "offset.stop": "Stop stage",
+      "offset.take": "Take stage control", "offset.release": "Release stage", "offset.other": "Stage in use",
+      "offset.empty": "No ready profile", "offset.setup": "Save a profile in Sample Search → Calibration → Lens Offsets.",
+      "offset.hint": "After switching lenses, select the change. Apply once to shift the current X/Y position.",
+      "offset.control": "Take microscope and stage control to apply the offset.",
+      "offset.demoControl": "Take stage control to try the offset in the preview.",
+      "offset.wait": "Wait for the current operation to finish.", "offset.moving": "Moving the X/Y stage…",
+      "offset.done": "Move completed. Measured X {x} · Y {y} rot", "offset.unavailable": "Lens offsets are unavailable.",
+      "offset.failed": "The offset move did not finish. Check the stage position before trying again.",
       "focus.title": "Focus", "focus.jog": "Jog pulses", "focus.down": "Jog focus −", "focus.up": "Jog focus +",
       "focus.local": "Autofocus",
       "scope.operate": "Operation", "scope.calibration": "Calibration", "scope.tabs": "Microscope sections",
@@ -148,6 +159,16 @@
       "obj.title": "物镜", "obj.name": "物镜 {id}", "obj.named": "物镜 {id}，{name}", "turret.title": "转盘",
       "obj.nudge": "转盘转动 {steps} 整步", "obj.offset": "转盘 {offset} / ±{limit} 整步",
       "obj.offsetUnknown": "转盘偏移未知。先选择其他物镜。",
+      "offset.title": "物镜偏移", "offset.profile": "物镜偏移配置", "offset.change": "物镜切换",
+      "offset.choose": "选择切换方向", "offset.apply": "应用偏移", "offset.stop": "停止位移台",
+      "offset.take": "获取位移台控制权", "offset.release": "释放位移台", "offset.other": "位移台使用中",
+      "offset.empty": "暂无可用配置", "offset.setup": "请先在样品搜索 → 校准 → 物镜偏移中保存配置。",
+      "offset.hint": "切换物镜后，选择切换方向。应用一次偏移，从当前 X/Y 位置移动。",
+      "offset.control": "请先获取显微镜和位移台控制权。",
+      "offset.demoControl": "请先获取位移台控制权，再预览偏移效果。",
+      "offset.wait": "请等待当前操作完成。", "offset.moving": "正在移动 X/Y 位移台…",
+      "offset.done": "移动完成。实测 X {x} · Y {y} 转", "offset.unavailable": "无法读取物镜偏移配置。",
+      "offset.failed": "偏移移动未完成。重试前请检查位移台位置。",
       "focus.title": "对焦", "focus.jog": "点动脉冲", "focus.down": "对焦点动 −", "focus.up": "对焦点动 +",
       "focus.local": "自动对焦",
       "scope.operate": "操作", "scope.calibration": "校准", "scope.tabs": "显微镜分区",
@@ -393,6 +414,7 @@
   const view = { api: null, root: null, global: null, timer: null, status: null, describe: {}, describeAt: {}, rows: null, dirty: false,
     endGas: { 0: "0", 1: "0", 2: "0" }, endUntil: "", target: "200", ramp: "10", jog: "100", flows: { 0: "0", 1: "0", 2: "0" },
     confirm: null, busy: new Set(), scopeTile: null, nodes: {}, open: {}, scopeTab: "operate", turretCalibration: null,
+    lensOffset: { state: null, profile: "", change: "", error: "", reading: false, epoch: 0, readAt: 0 },
     focusTravel: "20000", focusTravelDirty: false, focusTravelSaved: null, focusTravelRead: false,
     cameraSettings: null, cameraDraft: { auto_exposure: null, exposure_ms: "", gain: "" }, cameraDirty: new Set(), cameraReadAttempted: false,
     cameraReading: false, cameraReadEpoch: 0, cameraDraftEpoch: 0, cameraPending: null, cameraError: "", cameraMessage: "", cameraUnknown: false,
@@ -401,6 +423,7 @@
 
   function show() {
     if (!view.api || view.timer) return;
+    view.lensOffset.readAt = 0;
     view.turretCalibration?.show();
     view.turretCalibration?.setCalibrationVisible?.(view.scopeTab === "calibration");
     poll();
@@ -417,6 +440,7 @@
     // Keep status and settings reads in one poll so older replies cannot replace them.
     if (view.polling) return;
     view.polling = true;
+    if (view.scopeTab === "operate") readLensOffset();
     try {
       const afEpoch = view.afSettingsEpoch, afPollSequence = ++view.afPollSequence;
       const currentSettingsRead = () => afEpoch === view.afSettingsEpoch && afPollSequence >= view.afAcceptedSequence;
@@ -653,6 +677,119 @@
     ];
   }
 
+  function buildLensOffset() {
+    const { el, t } = view.api, n = view.nodes, panel = view.lensOffset;
+    const field = (name, pick) => el("select", { class: "pr-input", "data-role": "offset-" + name,
+      onchange: event => { pick(event.target.value); panel.error = ""; update(); } });
+    n.offsetProfile = field("profile", value => { panel.profile = value; panel.change = ""; });
+    n.offsetChange = field("change", value => { panel.change = value; });
+    n.offsetControl = button("", () => act("offset-control", async () => {
+      if (view.api.owns("stage")) await view.api.release("stage");
+      else await view.api.take("stage");
+    }), { "data-role": "offset-control" });
+    n.offsetApply = button(t("offset.apply"), applyLensOffset, { class: "lc-button pr-primary", "data-role": "offset-apply" });
+    n.offsetDelta = el("span", { class: "pr-mono", "data-role": "offset-delta" });
+    n.offsetState = el("span", { "data-role": "offset-state", role: "status" });
+    return el("section", { class: "pr-lens-offset", "aria-labelledby": "pr-offset-title" },
+      el("div", { class: "pr-row pr-end" },
+        el("label", { class: "pr-field pr-offset-profile" }, t("offset.profile"), n.offsetProfile),
+        el("label", { class: "pr-field" }, t("offset.change"), n.offsetChange),
+        n.offsetApply),
+      el("div", { class: "pr-row" }, n.offsetControl,
+        button(t("offset.stop"), () => stopDevice("stage"), { class: "lc-danger pr-danger", "data-role": "offset-stop" }),
+        n.offsetDelta),
+      n.offsetState, messageNode("offset-error", "pr-note"));
+  }
+
+  const changeKey = change => change.source_objective + "→" + change.destination_objective;
+
+  function setLensOffsetState(state) {
+    const panel = view.lensOffset;
+    if (!Array.isArray(state?.profiles)) throw new Error(view.api.t("offset.unavailable"));
+    const profiles = state.profiles.filter(item => item.complete);
+    const previous = panel.state?.profiles.find(item => item.id === panel.profile);
+    const chosen = profiles.find(item => item.id === panel.profile) || profiles.find(item => item.id === state.selected_id) || profiles[0];
+    if (previous?.id !== chosen?.id || previous?.revision !== chosen?.revision) panel.change = "";
+    panel.profile = chosen?.id || "";
+    panel.state = state;
+    panel.readAt = Date.now();
+    panel.readError = "";
+  }
+
+  async function readLensOffset() {
+    const panel = view.lensOffset, epoch = panel.epoch;
+    if (panel.reading || view.busy.has("lens-offset")) return;
+    if (!panel.state?.busy && panel.state?.operation?.status !== "running" && Date.now() - panel.readAt < 5000) return;
+    panel.reading = true;
+    try {
+      const state = await view.api.request(LENS_OFFSET_PATH);
+      if (panel.epoch === epoch) setLensOffsetState(state);
+    } catch (error) {
+      if (panel.epoch === epoch) panel.readError = error.message || view.api.t("offset.unavailable");
+    } finally { panel.reading = false; update(); }
+  }
+
+  function updateLensOffset(idle, scopeMoving, moving) {
+    const { el, t } = view.api, panel = view.lensOffset, n = view.nodes;
+    const state = panel.state, operation = state?.operation;
+    const profiles = state?.profiles.filter(item => item.complete) || [];
+    const selected = profiles.find(item => item.id === panel.profile);
+    const changes = selected?.changes || [], change = changes.find(item => changeKey(item) === panel.change);
+    const signature = JSON.stringify([profiles.map(p => [p.id, p.revision, p.name]), panel.profile]);
+    if (n.offsetSignature !== signature) {
+      n.offsetSignature = signature;
+      const option = (value, text) => el("option", { value, text });
+      n.offsetProfile.replaceChildren(...(profiles.length ? profiles.map(p => option(p.id, p.name)) : [option("", t("offset.empty"))]));
+      n.offsetChange.replaceChildren(option("", t("offset.choose")), ...changes.map(item =>
+        option(changeKey(item), changeKey(item).replaceAll("x", "×").replace("→", " → "))));
+    }
+    n.offsetProfile.value = panel.profile;
+    n.offsetChange.value = panel.change;
+    const stage = holder(view.api, "stage"), owned = stage === "mine" && (state?.demo || view.api.owns("microscope"));
+    setText(n.offsetControl, t(stage === "mine" ? "offset.release" : stage === "other" ? "offset.other" : "offset.take"));
+    n.offsetControl.disabled = stage === "other" || view.busy.has("offset-control");
+    n.offsetProfile.disabled = n.offsetChange.disabled = moving || !selected;
+    const waiting = state?.busy || scopeMoving || (!state?.demo && !idle);
+    n.offsetApply.disabled = !owned || !change || moving || waiting || !!panel.readError || view.busy.has("offset-control");
+    const delta = change?.offset_rotations;
+    const rotation = v => (v > 0 ? "+" : "") + fmt(v, 5);
+    setText(n.offsetDelta, delta ? "ΔX " + rotation(delta.x) + " · ΔY " + rotation(delta.y) + " rot" : "");
+    const actual = operation?.measured_position_rotations;
+    const done = operation?.status === "completed" && actual && !change && !moving && !panel.error &&
+      operation.profile_id === selected?.id && operation.profile_revision === selected?.revision;
+    setText(n.offsetState, moving ? t("offset.moving")
+      : done ? t("offset.done", { x: fmt(actual.x, 5), y: fmt(actual.y, 5) })
+      : !state ? "" : !selected ? t("offset.setup") : !owned ? t(state.demo ? "offset.demoControl" : "offset.control")
+      : waiting ? t("offset.wait") : t("offset.hint"));
+    n.offsetState.className = done ? "pr-offset-done" : "";
+    const failure = ["failed", "cancelled"].includes(operation?.status) && !change && !moving;
+    const error = panel.readError || panel.error || (failure && (operation.message || t("offset.failed")));
+    updateMessage("offset-error", error || null, error || "");
+  }
+
+  function applyLensOffset() {
+    const panel = view.lensOffset;
+    const profile = panel.state?.profiles.find(item => item.id === panel.profile);
+    const pair = profile?.changes.find(item => changeKey(item) === panel.change);
+    if (!pair || view.nodes.offsetApply.disabled) return;
+    return act("lens-offset", async () => {
+      // The offset is relative to the current position. Never resend it on a timeout.
+      panel.epoch++;
+      panel.change = "";
+      panel.error = "";
+      delete view.messages["offset-error"].dismissed;
+      try {
+        setLensOffsetState(await view.api.request(LENS_OFFSET_PATH, {
+          profile_id: profile.id, profile_revision: profile.revision,
+          source_objective: pair.source_objective, destination_objective: pair.destination_objective,
+        }, { timeout: 45000 }));
+      } catch (error) {
+        panel.error = error.message || view.api.t("offset.failed");
+        panel.readAt = 0;
+      }
+    });
+  }
+
   function build() {
     if (!view.api) return;
     const { el, t } = view.api;
@@ -836,6 +973,8 @@
           el("div", { class: "pr-objectives", role: "radiogroup", "aria-labelledby": "pr-obj-title" }, ...n.objectives),
           view.turretCalibration?.profileSelector,
           view.turretCalibration?.operationReference),
+        el("span", { class: "pr-band-label", id: "pr-offset-title", text: t("offset.title") }),
+        buildLensOffset(),
         el("span", { class: "pr-band-label", text: t("focus.title") }),
         el("div", { class: "pr-focus" },
           el("div", { class: "pr-row" },
@@ -1025,8 +1164,11 @@
       scopeFault ? t("scope.faultActive") : "");
     setDisabled("take-microscope", mMine || mHolder === "other" || busy("take-microscope"));
     setDisabled("release-microscope", !mMine || busy("release-microscope"));
-    const idle = mMine && scope?.connected === true && !scope?.busy && !scope?.locked;
-    view.turretCalibration?.setMicroscopeBusy(scope?.busy || ["select_objective", "nudge", "focus_move", "autofocus", "autofocus_sequence"].some(key => view.busy.has(key)));
+    const offsetMoving = busy("lens-offset") || view.lensOffset.state?.operation?.status === "running";
+    const idle = mMine && scope?.connected === true && !scope?.busy && !scope?.locked && !offsetMoving;
+    const scopeMoving = scope?.busy || ["select_objective", "nudge", "focus_move", "autofocus", "autofocus_sequence"].some(key => view.busy.has(key));
+    view.turretCalibration?.setMicroscopeBusy(scopeMoving || offsetMoving);
+    updateLensOffset(idle, scopeMoving, offsetMoving);
     const profileReady = scope?.turret_profile?.ready === true;
     const encoderReady = scope?.turret_encoder?.ready === true;
     const canMove = idle && profileReady && encoderReady;

@@ -63,6 +63,10 @@
     "centerHelp": "Uses the selected {lens} XY calibration for rough centering. Adjust manually, then record the position.",
     "centerMapping": "For automatic centering, select a saved {lens} XY calibration. You can still center manually and record.",
     "centerLiveHelp": "Click a feature for optional automatic centering. Align the same feature with the crosshair at each lens, then record.",
+    "centerTurretChanged": "“{profile}” uses a different turret calibration. Check the active turret profile and click the feature again.",
+    "centerRoughOnly": "“{profile}” uses a different turret calibration. Center feature gives rough alignment only. Fine-tune by hand before recording.",
+    "centerRoughLabel": "Different turret calibration · Rough centering only",
+    "centerMarked": "Feature selected. Choose Center feature to move, then fine-tune by hand before recording.",
     "crosshairOpacity": "Crosshair opacity",
     "centerConsumed": "Adjust the feature manually, then record its position. Click the live image again only if you want another centering move.",
     "centering": "Moving the selected landmark toward the image center…",
@@ -188,6 +192,10 @@
     "centerHelp": "使用已选的 {lens} XY 校准粗略居中。手动调整后，再记录位置。",
     "centerMapping": "自动居中需要选择 {lens} XY 校准。仍可手动居中并记录位置。",
     "centerLiveHelp": "点击特征可使用自动居中。在各物镜下将同一特征对准十字线，再记录位置。",
+    "centerTurretChanged": "“{profile}”使用了不同的转盘校准。请检查当前转盘配置，再次点击特征。",
+    "centerRoughOnly": "“{profile}”使用了不同的转盘校准。“居中特征”只能粗略对齐，请手动微调后再记录。",
+    "centerRoughLabel": "转盘校准不同 · 仅用于粗略居中",
+    "centerMarked": "已选定特征。点击“居中特征”移动，再手动微调并记录。",
     "centerConsumed": "手动调整特征后记录位置。如需再次自动居中，请重新点击实时画面。",
     "centering": "正在将所选特征点移向图像中心…",
     "name": "配置名称",
@@ -522,7 +530,7 @@
         onpointerdown: event => { if (calibrationTab() && !liveSelection && jogWritable()) jog?.start(axis, direction, jogSpeed[axis], event); }, onpointerup: () => jog?.stop(), onpointercancel: () => jog?.stop(), onlostpointercapture: () => jog?.stop(), oncontextmenu: event => { event.preventDefault(); jog?.stop(); } });
       nodes.jogHelp = h("p", { class: "ss-muted" });
       nodes.jogPanel = h("section", { class: "ss-stack ss-divider", "data-role": "ss-jog-panel" }, h("h3", { text: t("jog") }), h("div", { class: "ss-fields" }, ...jogFields), h("div", { class: "ss-row ss-jog" }, ...Object.values(nodes.jogButtons)), nodes.jogHelp);
-      nodes.liveHelp = h("p", { class: "ss-muted" });
+      nodes.liveHelp = h("p", { class: "ss-muted", role: "status", "data-role": "ss-live-help" });
       nodes.centerOpacity = h("input", { type: "range", min: 0, max: 100, step: 1, value: crosshairOpacity, "aria-label": t("crosshairOpacity"), "aria-orientation": "vertical", "data-role": "ss-center-opacity", oninput: event => {
         crosshairOpacity = Math.max(0, Math.min(100, Number(event.target.value))); renderCenterOpacity();
       } });
@@ -590,6 +598,28 @@
       render();
     }
     function syncMarkInputs() { if (nodes.pixelX) { nodes.pixelX.value = mark()[0]; nodes.pixelY.value = mark()[1]; } }
+    function renderCenterHelp(centering, image, valid) {
+      const lens = image?.objective || state?.objective;
+      const mismatches = centering?.mismatches || [];
+      const profile = lensProfiles("xy", lens).find(item => item.id === centering?.xy_profile_id);
+      const markedFrame = image?.capture_kind === "offset" && lens === state?.objective;
+      let message = t("centerLiveHelp"), warn = false;
+      if (liveSelection) message = t("liveWaiting");
+      else if (markedFrame && centering?.ready && centering.warning === "saved_turret_changed") {
+        warn = true;
+        message = profile ? t("centerRoughOnly", { profile: profile.name }) : t("centerRoughLabel");
+        if (!valid && reviewNote === "reviewMismatch") message += " " + t("reviewMismatch");
+      } else if (markedFrame && !centering?.ready) {
+        warn = true;
+        if (profile && mismatches.length && mismatches.every(key => ["turret_profile_id", "turret_profile_revision"].includes(key))) {
+          message = t("centerTurretChanged", { profile: profile.name });
+        } else if (mismatches.includes("no_profile_selected")) message = t("centerMapping", { lens });
+        else message = mismatches.length ? bindingMessage(centering, lens) : centering?.message || t("centerMapping", { lens });
+      } else if (markedFrame && valid && canCenter()) message = t("centerMarked");
+      else if (markedFrame && !valid && reviewNote === "reviewMismatch") message = t("reviewMismatch");
+      nodes.liveHelp.className = warn ? "ss-status ss-error" : "ss-muted";
+      text(nodes.liveHelp, message);
+    }
     function renderPoint() {
       if (!nodes.record) return;
       const image = shown(), values = pixel(), valid = validPixel(values, image);
@@ -605,6 +635,7 @@
       nodes.offsetRecord.disabled = !canRecordPosition(state?.objective);
       text(nodes.offsetRecord, LENSES.includes(state?.objective) ? t(calibration("offset").positions?.[state.objective] ? "updateLens" : "recordLens", { lens: state.objective }) : t("recordPosition"));
       const centering = calibration("offset").centering, lens = image?.objective || state?.objective || "5x";
+      if (section === "offset") renderCenterHelp(centering, image, valid);
       text(nodes.pointNote, section === "offset" && (consumedCenters.has(state?.observation?.id) || !image && state?.operation?.action === "offset/center") ? t("centerConsumed")
         : section !== "acquisition" && !historical && state?.observation?.capture_kind !== kind() ? t("captureHere")
         : section === "offset" ? centering?.ready ? t("centerHelp", { lens }) : t("centerMapping", { lens }) + (centering?.message ? " " + centering.message : "")
@@ -617,7 +648,8 @@
     }
     function readiness(item) { return t(item?.ready || item?.complete ? "ready" : "incomplete"); }
     function renderSelection() {
-      const signature = JSON.stringify([calibration("xy"), calibration("offset").profiles, calibration("offset").selected_id, calibration("offset").compatibility, busy(), available]);
+      const center = section === "offset" ? calibration("offset").centering : null;
+      const signature = JSON.stringify([calibration("xy"), calibration("offset").profiles, calibration("offset").selected_id, calibration("offset").compatibility, center, busy(), available]);
       if (signature === selectionSignature) return; selectionSignature = signature;
       for (const key of [...LENSES, "offset"]) {
         const value = key === "offset" ? "offset" : "xy", current = calibration(value), list = lensProfiles(value, key);
@@ -625,7 +657,9 @@
         const compatibility = value === "xy" ? current.compatibility_by_objective?.[key] : current.compatibility;
         nodes.selects[key].replaceChildren(h("option", { value: "", text: t("none") }), ...list.map(item => h("option", { value: item.id, disabled: !isComplete(item, key), text: `${item.name} · ${t(isComplete(item, key) ? "ready" : "incomplete")}` })));
         nodes.selects[key].value = selected || ""; nodes.selects[key].disabled = !metadataWritable();
-        text(nodes.selectionInfo[key], chosen ? `${t(isComplete(chosen, key) ? "ready" : "incomplete")} · ${bindingMessage(compatibility, value === "xy" ? key : null)}` : t("notSelected"));
+        const roughOnly = center?.ready && center.warning === "saved_turret_changed" && center.objective === key && chosen?.id === center.xy_profile_id;
+        const status = chosen ? `${t(isComplete(chosen, key) ? "ready" : "incomplete")} · ${bindingMessage(compatibility, value === "xy" ? key : null)}` : t("notSelected");
+        text(nodes.selectionInfo[key], roughOnly ? t("centerRoughLabel") : status);
       }
     }
     function renderDraftState() { if (nodes.draftState) text(nodes.draftState, t("editing") + ": " + t(names[kind()].dirty || names[kind()].dataDirty || calibration(kind()).dirty ? "unsaved" : calibration(kind()).loaded_revision != null ? "saved" : "newDraft")); }
@@ -781,7 +815,10 @@
       nodes.acquisition.hidden = !["xy", "offset"].includes(section); nodes.profileCard.hidden = section === "acquisition" || section === "window";
       nodes.window.hidden = section !== "window"; windowEditor?.update();
       nodes.evidence.hidden = section === "window" || section === "offset" && !shown(); nodes.deviceControls.hidden = !calibrationTab(); nodes.capture.hidden = section === "window";
-      text(nodes.liveHelp, t(section === "window" ? "windowLiveHelp" : section === "offset" ? "centerLiveHelp" : "liveHelp"));
+      if (section !== "offset") {
+        nodes.liveHelp.className = "ss-muted";
+        text(nodes.liveHelp, t(section === "window" ? "windowLiveHelp" : "liveHelp"));
+      }
       renderLiveGuides();
       for (const node of [nodes.focus, nodes.capture, nodes.selectLens]) node.disabled = !writable();
       nodes.lens.disabled = busy(); nodes.pixelX.disabled = nodes.pixelY.disabled = busy() || section === "xy" && paired();

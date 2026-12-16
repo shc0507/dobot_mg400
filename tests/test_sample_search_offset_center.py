@@ -88,7 +88,8 @@ def center(manager, observation, pixel=(280, 180)):
 def test_off_center_click_uses_full_rotated_matrix_and_consumes_source(centering):
     manager, adapter, profiles = centering
     frame = capture(manager, adapter)
-    assert manager.state("page")["calibration"]["offset"]["centering"]["ready"]
+    readiness = manager.state("page")["calibration"]["offset"]["centering"]
+    assert readiness["ready"] and not readiness.get("warning")
     result = center(manager, frame)
     assert result["operation"]["status"] == "completed", result["operation"]
     expected = np.array([1, 2]) + np.linalg.solve(np.array(MATRIX), [40, 60])
@@ -105,6 +106,78 @@ def test_off_center_click_uses_full_rotated_matrix_and_consumes_source(centering
     with pytest.raises(ValueError, match="Capture a new image"):
         center(manager, frame)
     assert len(adapter.moves) == 1
+
+
+@pytest.mark.parametrize(
+    ("lens", "saved"),
+    [
+        ("5x", {"turret_profile_id": "old", "turret_profile_revision": "old-digest"}),
+        ("20x", {"turret_profile_revision": "old-digest"}),
+        ("50x", {"turret_profile_id": "old"}),
+    ],
+)
+def test_only_rough_centering_can_reuse_xy_from_a_different_turret(centering, lens, saved):
+    manager, adapter, profiles = centering
+    profiles[lens]["bindings"].update(saved)
+    original = copy.deepcopy(profiles[lens])
+    frame = capture(manager, adapter, lens)
+    calibration = manager.state("page")["calibration"]
+    strict = calibration["xy"]["compatibility_by_objective"][lens]
+    assert not strict["compatible"] and strict["mismatches"] == sorted(saved)
+    readiness = calibration["offset"]["centering"]
+    assert readiness["ready"] and readiness["warning"] == "saved_turret_changed"
+    assert adapter.moves == []
+
+    result = center(manager, frame)
+    assert result["operation"]["status"] == "completed"
+    matrix = original["lenses"][lens]["fit"]["matrix_px_per_rotation"]
+    expected = np.array([1, 2]) + np.linalg.solve(matrix, [40, 60])
+    assert len(adapter.moves) == 1
+    assert adapter.moves[0] == pytest.approx(dict(zip(("x", "y"), expected, strict=True)))
+    assert result["calibration"]["offset"]["positions"][lens] is None
+    proof = result["operation"]["centering"]
+    assert proof["source_image"]["bindings"]["turret_profile_id"] == "turret-a"
+    assert proof["xy_profile"]["revision"] == original["revision"]
+    assert profiles[lens] == original
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"turret_profile_id": None},
+        {"turret_profile_revision": None},
+        {"turret_profile_id": ""},
+        {"camera_settings": {"binning": 2}},
+        {"stage_reference_revision": None},
+    ],
+)
+def test_old_turret_does_not_excuse_missing_bindings_or_changed_geometry(centering, change):
+    manager, adapter, profiles = centering
+    frame = capture(manager, adapter)
+    bindings = profiles["5x"]["bindings"]
+    bindings.update(turret_profile_id="old", turret_profile_revision="old-digest")
+    bindings.update(change)
+    assert not manager.state("page")["calibration"]["offset"]["centering"]["ready"]
+    with pytest.raises(ValueError):
+        center(manager, frame)
+    assert adapter.moves == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"id": "new"}, {"digest": "new-digest"}, {"id": None}, {"digest": None}, {"ready": False}],
+)
+def test_live_turret_must_still_match_the_capture(centering, change):
+    manager, adapter, profiles = centering
+    profiles["5x"]["bindings"].update(turret_profile_id="old", turret_profile_revision="old-digest")
+    frame = capture(manager, adapter)
+    live = adapter.microscope()
+    live["turret_profile"].update(change)
+    adapter.microscope = lambda: live
+    assert not manager.state("page")["calibration"]["offset"]["centering"]["ready"]
+    with pytest.raises(ValueError):
+        center(manager, frame)
+    assert adapter.moves == []
 
 
 def test_each_actual_lens_uses_its_own_selected_mapping_and_saves_provenance(centering):

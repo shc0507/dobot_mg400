@@ -122,6 +122,12 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* Objective and focus: 1 labelled band under the preview. */
 #ws-process .pr-band { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px 16px; }
 #ws-process .pr-band-label { min-height: 42px; display: flex; align-items: center; font-size: 14px; font-weight: 700; }
+#ws-process .pr-lens-offset { display: grid; gap: 8px; min-width: 0; padding: 12px; background: var(--pr-surface); border-radius: 14px; }
+#ws-process .pr-lens-offset .pr-field { min-width: 0; max-width: 100%; }
+#ws-process .pr-lens-offset .pr-offset-profile { flex: 1 1 195px; }
+#ws-process .pr-lens-offset select.pr-input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+#ws-process .pr-lens-offset > span, #ws-process .pr-lens-offset .pr-mono { font-size: 13px; color: var(--pr-text-2); }
+#ws-process .pr-lens-offset > .pr-offset-done { color: var(--pr-ok); }
 #ws-process .pr-objectives { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 4px; padding: 3px; border-radius: 12px; background: var(--pr-fill); }
 #ws-process .pr-objective { min-height: 36px; border-radius: 8px; background: transparent; font-variant-numeric: tabular-nums; }
 #ws-process .pr-objective:hover:not(:disabled) { background: var(--pr-card); }

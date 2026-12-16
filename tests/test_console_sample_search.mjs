@@ -325,6 +325,56 @@ test("centering requires the saved XY mapping for the captured objective and exp
   assert.match(p.role("next").textContent, /same feature at each lens/);
 });
 
+test("Lens Offsets explains turret mismatch beside the live controls and keeps manual recording available", async () => {
+  const initial = offsetState(), live = liveFixture();
+  const captured = offsetState({ observation: { ...observation("fresh"), capture_kind: "offset" } });
+  Object.assign(captured.calibration.offset.centering, {
+    ready: false, mismatches: ["turret_profile_id", "turret_profile_revision"]
+  });
+  const p = setup(initial, path => path === "capture" ? captured : initial, { environment: live.environment });
+  await p.ui.show(); p.role("tab-offset").click(); p.calls.length = 0;
+  await p.ui._test.liveClick({ clientX: 150, clientY: 150, target: {} });
+  assert.match(p.role("live-help").textContent, /xy saved.*different turret calibration/);
+  assert.equal(p.role("center").disabled, true);
+  assert.equal(p.role("offset-record").disabled, false);
+  await p.role("center").click();
+  assert.deepEqual(p.calls.map(call => call[0]), ["capture"]);
+  p.lang("zh"); assert.match(p.role("live-help").textContent, /不同的转盘校准/);
+  p.lang("en");
+  p.ui._test.apply(offsetState({ observation: captured.observation }));
+  assert.equal(p.role("center").disabled, false);
+  assert.match(p.role("live-help").textContent, /Feature selected/);
+  p.role("tab-xy").click();
+  assert.doesNotMatch(p.role("live-help").textContent, /Feature selected|turret calibration/);
+  p.ui.hide();
+});
+
+test("only rough centering can use the saved turret exception, with a warning before the move", async () => {
+  const live = liveFixture(2592, 1944), initial = offsetState({ observation: null });
+  const frame = { ...observation("fresh"), width: 2592, height: 1944, capture_kind: "offset" };
+  const captured = offsetState({ observation: frame });
+  const mismatches = ["turret_profile_id", "turret_profile_revision"];
+  captured.calibration.xy.selected_ids["5x"] = "xy1";
+  captured.calibration.xy.compatibility_by_objective["5x"] = { compatible: false, mismatches };
+  Object.assign(captured.calibration.offset.centering, { warning: "saved_turret_changed", mismatches });
+  const p = setup(initial, path => path === "capture" ? captured : initial, { environment: live.environment });
+  await p.ui.show(); p.role("tab-offset").click(); p.calls.length = 0;
+  await p.ui._test.liveClick({ clientX: 125, clientY: 250, target: {} });
+  assert.equal(p.role("center").disabled, false);
+  assert.match(p.role("live-help").textContent, /xy saved.*rough alignment only/);
+  assert.match(p.role("selected-5x").textContent, /Rough centering only/);
+  p.lang("zh"); assert.match(p.role("live-help").textContent, /粗略对齐/);
+  p.lang("en"); p.role("tab-xy").click();
+  assert.doesNotMatch(p.role("selected-5x").textContent, /Rough centering only/);
+  p.role("tab-offset").click();
+  assert.deepEqual(p.calls.map(call => call[0]), ["capture"]);
+  await p.role("center").click();
+  assert.deepEqual(p.calls[1].slice(0, 2), ["offset/center", { observation_id: "fresh", pixel: [648, 972] }]);
+  assert.equal(p.role("center").disabled, true);
+  assert.doesNotMatch(p.role("live-help").textContent, /rough alignment only/);
+  p.ui.hide();
+});
+
 test("one coordinate for each lens completes offsets and ordinary draft incompleteness is not an error", () => {
   const initial=offsetState({observation:null});
   initial.calibration.offset.draft_compatibility={compatible:false,mismatches:["calibration_incomplete"]};

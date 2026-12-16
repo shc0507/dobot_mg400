@@ -156,6 +156,92 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
+const offsetPath = "microscope/lens-offset";
+function offsetState(operation = { status: "idle" }) {
+  const changes = [
+    { source_objective: "5x", destination_objective: "20x", offset_rotations: { x: -0.022, y: 0.002 } },
+    { source_objective: "20x", destination_objective: "5x", offset_rotations: { x: 0.022, y: -0.002 } },
+  ];
+  return { demo: false, selected_id: "saved", operation, busy: operation.status === "running", profiles: [
+    { id: "draft", name: "Draft", complete: false },
+    { id: "other", name: "Other", revision: "r1", complete: true, changes },
+    { id: "saved", name: "Selected", revision: "r2", complete: true, changes },
+  ] };
+}
+
+function pickOffset(root, value, field = "change") {
+  const node = role(root, "offset-" + field);
+  node.value = value;
+  node.listeners.get("change")({ target: node });
+}
+
+test("lens offset previews signed changes and sends one explicit move until completion", async () => {
+  let state = offsetState(), accept;
+  const { root, calls, logic } = await load({ owns: ["stage", "microscope"], requestOverride(name, data) {
+    if (name === offsetPath) return data ? new Promise(resolve => { accept = resolve; }) : state;
+  } });
+  const profile = role(root, "offset-profile"), apply = role(root, "offset-apply");
+  assert.equal(profile.value, "saved");
+  assert.deepEqual(profile.children.map(node => node.textContent), ["Other", "Selected"]);
+  assert.equal(apply.disabled, true);
+  pickOffset(root, "20x→5x");
+  assert.equal(role(root, "offset-delta").textContent, "ΔX +0.02200 · ΔY -0.00200 rot");
+  pickOffset(root, "other", "profile");
+  assert.equal(apply.disabled, true);
+  pickOffset(root, "5x→20x");
+  assert.equal(role(root, "offset-delta").textContent, "ΔX -0.02200 · ΔY +0.00200 rot");
+  const writes = () => calls.filter(call => call[0] !== "request" || call.length > 2);
+  assert.deepEqual(writes(), []);
+  apply.click();
+  apply.click();
+  assert.equal(apply.disabled, true);
+  state = offsetState({ status: "running" });
+  accept(state);
+  await flush();
+  assert.equal(role(root, "objective-2").disabled, true);
+  assert.match(role(root, "offset-state").textContent, /Moving/);
+  state = offsetState({ status: "completed", profile_id: "other", profile_revision: "r1",
+    measured_position_rotations: { x: 1.25, y: 2.5 } });
+  await logic._internal.poll();
+  await flush();
+  assert.match(role(root, "offset-state").textContent, /Measured X 1.25000 · Y 2.50000 rot/);
+  pickOffset(root, "saved", "profile");
+  assert.doesNotMatch(role(root, "offset-state").textContent, /Measured/);
+  assert.equal(role(root, "offset-change").value, "");
+  assert.equal(apply.disabled, true);
+  assert.deepEqual(writes(), [["request", offsetPath, {
+    profile_id: "other", profile_revision: "r1", source_objective: "5x", destination_objective: "20x",
+  }]]);
+});
+
+test("lens correction requires both leases but stage Stop remains available to observers", async () => {
+  for (const owns of [[], ["microscope"], ["stage"]]) {
+    const { root, calls } = await load({ owns, requestOverride: name => name === offsetPath ? offsetState() : undefined });
+    pickOffset(root, "5x→20x");
+    assert.equal(role(root, "offset-apply").disabled, true);
+    role(root, "offset-stop").click();
+    role(root, "offset-control").click();
+    await flush();
+    assert.deepEqual(calls.filter(call => call[0] !== "request"), [
+      ["stop", "stage"], [owns.includes("stage") ? "release" : "take", "stage"],
+    ]);
+  }
+});
+
+test("lens offset reports a failed move and clearing the message does not retry", async () => {
+  const { root, calls } = await load({ owns: ["stage", "microscope"], requestOverride(name, data) {
+    if (name === offsetPath) return offsetState(data ? { status: "failed", message: "Stage feedback lost" } : undefined);
+  } });
+  pickOffset(root, "5x→20x");
+  role(root, "offset-apply").click();
+  await flush();
+  assert.equal(role(root, "offset-error").textContent, "Stage feedback lost");
+  role(root, "offset-error-dismiss").click();
+  assert.equal(role(root, "offset-error").hidden, true);
+  assert.equal(role(root, "offset-apply").disabled, true);
+  assert.equal(calls.filter(call => call[1] === offsetPath && call[2]).length, 1);
+});
+
 function cameraSnapshot() {
   return { instance: "micro-1", camera_session: "camera-1", settings: {
     values: { auto_exposure: true, exposure_us: 20000, gain: 100 },

@@ -209,6 +209,18 @@ def offset_between(profile, source, destination):
     return [sign * sum(edge[i] for edge in edges) for i in (0, 1)]
 
 
+def lens_change(profile, source, destination):
+    """Describe one signed correction in encoder rotations for the operator."""
+    if source == destination:
+        raise ValueError("Choose two different objectives for lens offset correction.")
+    x, y = offset_between(profile, source, destination)
+    return {
+        "source_objective": source,
+        "destination_objective": destination,
+        "offset_rotations": {"x": x, "y": y},
+    }
+
+
 def sequential_progress(profile):
     """Expose sequential offsets while leaving historical profile fits unchanged."""
     result = {}

@@ -611,7 +611,7 @@ class CalibrationProfileStore(RegistrationProfileStore):
                     self._write(self.root / "selection.json", {"profile_ids": previous})
                 raise
 
-    def list(self):
+    def list(self, *, include_changes=False):
         with self.lock:
             result = []
             for path in (self.root / "profiles").glob("*.json"):
@@ -640,4 +640,15 @@ class CalibrationProfileStore(RegistrationProfileStore):
                         else {},
                     }
                 )
+                if include_changes and self.kind == "offset":
+                    result[-1]["changes"] = (
+                        [
+                            offset_positions.lens_change(profile, source, destination)
+                            for source in LENSES
+                            for destination in LENSES
+                            if source != destination
+                        ]
+                        if result[-1]["complete"]
+                        else []
+                    )
             return sorted(result, key=lambda profile: profile["updated_at"], reverse=True)

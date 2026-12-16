@@ -27,6 +27,7 @@ from flask import jsonify, request
 from labkit.errors import ServiceError
 from labkit.lease import validate_client
 
+from ..sample_search import get_sample_search
 from ..turret import register as register_turret
 from . import Workspace
 
@@ -203,6 +204,14 @@ class ProcessStatus:
 def register(blueprint, service):
     status = ProcessStatus(service)
     register_turret(blueprint, service)
+
+    @blueprint.route("/microscope/lens-offset", methods=["GET", "POST"])
+    def lens_offset():
+        page = validate_client(request.headers.get("X-MG400-Client"))
+        manager = get_sample_search(service)
+        if request.method == "POST":
+            return jsonify(manager.start(page, "offset/apply", request.get_json())), 202
+        return jsonify(manager.lens_offset_state(page))
 
     @blueprint.get("/microscope/camera-settings")
     def camera_settings():

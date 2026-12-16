@@ -36,7 +36,7 @@ Toupcam 适配器为 `toupcam_camera.MicroscopeCamera`。
 `--bind`、`--port` 和 `--base-path`（默认 `/`）可改变监听默认值。炉控地址固定。
 
 使用前，停止冲突的相机和电机程序。
-用 `labctl start microscope` 启动显微镜。编码器控制不依赖侧视相机服务。
+用 `labctl start microscope` 启动显微镜。服务用 Toupcam 采集图像，用 AS5600 编码器读取转盘位置。
 用 `labctl logs microscope` 检查故障，用 `labctl stop microscope` 停止服务。
 单元没有 systemd 停止超时，允许清理完成。清理出错后，检查原因再重启。
 日常真机使用前，操作员必须完成 `H-21`。
@@ -60,7 +60,6 @@ uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 | 配置项 | 配置内容 |
 | --- | --- |
 | `MG400_MICROSCOPE_SERIAL` | 控制板的稳定 `/dev/serial/by-id/` 路径。 |
-| `MG400_MICROSCOPE_SIDE_STREAM` | go2rtc 独占的可选普通侧视预览流。编码器控制不使用它。 |
 | `MG400_TOUPCAM_SERIAL` | 可选相机序列号。它与索引只能设置一项。 |
 | `MG400_TOUPCAM_INDEX` | 可选的非负相机索引。两项选择器都为空时，索引为 `0`。 |
 
@@ -109,22 +108,24 @@ POST 请求必须带 `Content-Type: application/json` 和 `X-MG400-Client`。
 
 运动命令包括带 `id` 的 `select_objective`、带 `steps` 的 `objective_nudge`、带 `mode`（`full` 或 `local`）的 `autofocus`，以及带相对 `steps` 的 `focus_move`。
 `autofocus_sequence` 按 5x → 10x → 20x → 50x 运行，失败时停止。它没有参数，移动前必须通过编码器识别到 5x。自动对焦从当前高度开始。`snapshot` 接受可选的 `path`。
-物镜选择、微调和按物镜运行的自动对焦要求完整的 schema-7 编码器配置及有效的转盘零点。手动 `focus_move` 保留相对脉冲边界，不依赖侧视相机或编码器配置。
+选择或微调物镜、按物镜自动对焦时，必须有完整的 schema-7 编码器配置和有效的转盘零点。手动 `focus_move` 保留相对脉冲限位，不要求编码器配置。
 执行下一动作前，读取对应的 `last_command` 结果。`select_objective` 允许任意顺序，并保持当前调焦高度。服务发送已存轴转数的 `OBJ GOTO`，等待实测到位。移动不跨过 50x 与 5x 之间的空缺。
 
 Uno 通过 A4/SDA 和 A5/SCL 读取 AS5600。电机释放时仍读取角度。重启会使累计转数参考失效。`turret_encoder` 报告 `boot_id`、`reference_revision`、`referenced`、当前和目标转数、状态及读数年龄。重启后，手动对准 5x 并设置零点。已存物镜位置不变。
+
+转盘静止时，控制台和自动对焦按已存位置的 ±100 个编码器累计计数识别物镜。如果匹配的物镜超过 1 个，物镜状态显示为未知。再次选择该物镜时，固件仍按四分之一步细分下的 ±5 个计数定位。
 
 固件重试短暂的编码器读取失败。超过配置的等待时间仍没有新反馈时，停止转盘脉冲。磁铁信号无效或参考丢失会明确报错。服务不会重复发送结果未知的运动命令。
 
 `objective_nudge` 保留整步参数 `-10`、`-1`、`1`、`10`。服务按每轴转 200 整步换算编码器目标。`NUDGE_WINDOW` 继续限制累计微调。`objective_offset_steps` 报告相对微调，转动失败或中断后变为未知。选择物镜会恢复已存目标，即使用户用手转离了该位置。
 
-调焦移动和自动调焦使用新的相对脉冲参考。自动对焦从操作员准备的当前高度开始，不使用相机 Y 或初始高度记录。
+调焦移动和自动对焦使用新的相对脉冲参考。自动对焦从操作员准备的当前高度开始，不要求初始高度记录。
 自动对焦使用显微镜图像清晰度。每个物镜有独立的可设置搜索半范围，单位为四分之一步脉冲。5x、10x、20x 默认使用 `5000`，50x 默认使用 `3000`。已保存的设置优先于默认值。搜索范围和累计行程预算都不能证明物理行程范围。
 对焦评分平坦，或最佳评分位于窗口边缘且该边缘不是对焦限位时，自动对焦失败。
 录像期间，自动对焦不改变防抖设置。
 快照在运行根目录内新建 PNG。目标已存在时，服务在派发前以 HTTP 400 拒绝。
-返回的 `captured_at` 保留源时钟。真实和演示主相机帧都使用主机墙上时间。侧视相机帧使用单调接收时间。
-这些值不代表传感器曝光时间。
+真实和模拟显微镜快照的 `captured_at` 都使用主机系统时间。
+这个时间戳不代表传感器曝光时间。
 
 ## 调焦参考与控制交接
 
@@ -164,11 +165,16 @@ Uno 通过 A4/SDA 和 A5/SCL 读取 AS5600。电机释放时仍读取角度。�
 
 1. 在显微镜卡片上选择 **Take control**。其他客户端持有租约时，控制台无法取得控制权，也不接管自动化控制。
 2. 打开 **Operation**。查看所选配置、自动对焦状态和电机电源状态。
-3. 在 **Lens calibration** 中选择已保存的完整配置。该选项位于物镜按钮旁。5x、10x、20x 和 50x 按钮使用其记录的 X。所选配置在服务重启后保留。按钮显示 `GET /api/describe` 中 `select_objective` 的 `id.names` 给出的物镜倍率。没有名称的物镜显示 ID。
+3. 在物镜按钮旁的 **Lens calibration** 中选择已保存的完整配置。5x、10x、20x 和 50x 按钮使用配置中记录的电机轴转数。服务重启后保留所选配置。按钮显示 `GET /api/describe` 中 `select_objective` 的 `id.names` 给出的物镜倍率。没有名称的物镜显示 ID。
 4. 在工作焦点处，展开 **Turret**，用 **−10**、**−1**、**+1** 或 **+10** 按整步转动转盘。按钮旁显示转盘偏移及其上限。
 5. 用 **Autofocus** 对焦当前物镜。它使用已设半范围和服务的 `local` 模式。各物镜都从当前高度开始。要自动完成全部物镜，先放好 5x，再选择 **Focus 5× → 50×**。
 6. 在 **−** 和 **+** 之间填写脉冲数，再用 **−** 或 **+** 在限位内点动。
 7. 展开 **Recording**，用 **Save snapshot** 保存快照。
+
+在 5×、20× 和 50× 之间切换物镜后，可在 **Operation** 的 **Lens offset** 区域将同一特征移回视野中心附近。
+保持显微镜控制权，选择 **Take stage control** 获取位移台控制权。选择完整的[物镜偏移配置](sample-search.md)，在 **Lens change** 中选择切换方向。
+核对 X/Y 偏移量的正负和数值（单位为转）。每次切换物镜后，只点击一次 **Apply offset**。
+每次应用时，控制台将偏移量加到当前编码器读数上，先移动 Y 轴，再移动 X 轴。物镜、焦点和插杆位置保持不变。要中断移动，请点击 **Stop stage**。
 
 未选择完整配置时，物镜、微调、点动和自动对焦按钮不可用。已有完整配置和控制权时，空闲期间可以选择任何物镜，无须先自动对焦。
 转盘偏移未知，或微调会使偏移超出上限时，对应的微调按钮不可用。
@@ -205,23 +211,23 @@ Console 不保存这些设置，也不在服务重启时重新应用。
 
 | 预览路由 | 结果 |
 | --- | --- |
-| `GET /api/camera/microscope/mjpeg`, `GET /api/camera/side/mjpeg` | 从已有相机所有者读取的 MJPEG 视图。按相机帧率发送每个新帧。图像按整数倍缩小到 `1296x972` 以内，再把每边裁到 8 的倍数。`2592x1944` 的画面变为 `1296x968`。 |
+| `GET /api/camera/microscope/mjpeg` | 服务按相机帧率以 MJPEG 格式发送新帧。服务先按整数倍把图像缩小到 `1296x972` 以内，再把宽和高裁到 8 的倍数。`2592x1944` 的画面变为 `1296x968`。 |
 | `GET /api/camera/microscope/full.mjpeg` | 供压缩视频使用的原尺寸 MJPEG，最高 15 fps。配置的帧尺寸为 `2592x1944`。从已有相机所有者读取，不缩放或裁剪。 |
 | `GET /api/camera/microscope/diagnostics` | 只读相机时序和 SDK 设置。不接受查询参数，不获取控制权，也不改变相机设置。 |
-| `GET /api/camera/microscope/frame.jpg`, `GET /api/camera/side/frame.jpg` | 相机原尺寸的单张 JPEG，没有更新的帧时返回 `204`。 |
-| `GET /api/camera/microscope/still.png`, `GET /api/camera/side/still.png` | 最新帧的原尺寸无损 PNG，没有帧时返回 `204`。不接受查询参数。 |
+| `GET /api/camera/microscope/frame.jpg` | 相机原尺寸的单张 JPEG，没有更新的帧时返回 `204`。 |
+| `GET /api/camera/microscope/still.png` | 最新帧的原尺寸无损 PNG，没有帧时返回 `204`。不接受查询参数。 |
 
 诊断信息包括曝光、增益、相机速度、SDK 帧率、采集帧数和处理耗时。不支持的读数保持未知，并附错误说明。排查性能问题时读取此路由；常规仪表盘状态轮询不查询 SDK。预览限制是上限，不保证相机达到该帧率。编码耗时计入帧间隔。
 
-侧视读取线程在物镜切换、图像调焦和校准采集期间工作。其他时间，侧视路由可能返回 `503`。
+用 `labctl microscope frame microscope [--png] [--out PATH]` 保存单帧图像。默认格式为 JPEG。
 预览请求接受可选的非负 `after_id` 游标。
-每张 JPEG 带 `X-Frame-Id` 和 `X-Captured-At` 响应头。主相机时间戳使用主机墙上时间，侧视相机使用单调接收时间。
+每张 JPEG 带 `X-Frame-Id` 和 `X-Captured-At` 响应头。时间戳使用主机系统时间。
 不得跨相机比较时间戳，也不得将其作为传感器曝光时间。
 MJPEG 视图的所有观看者共用每帧的 1 次 JPEG 编码。
 go2rtc 通过 HTTP 读取 `/api/camera/microscope/full.mjpeg`，供两个控制台使用。H.264 码率上限为 3 Mbit/s，使用 NVENC 的 H.265 上限为 2 Mbit/s。缩小的 `/api/camera/microscope/mjpeg` 回退保持不变。视频帧率上限不改变全分辨率采集、自动对焦或录像。参见[摄像头](olares.md#摄像头)。
 最多同时保留 4 个 MJPEG 响应。额外的流返回 `503`，关闭其他预览后再连接。
 该限制为控制请求保留工作线程，但不保证停止响应时间。
-预览读取不会取得或续期控制权。关闭相机所有者前，服务等待已接受的读取完成。
+预览请求不获取控制权，也不续期。服务关闭时先等已接受的读取请求完成，再关闭相机。
 
 ## 录像与炉控序列
 
@@ -299,13 +305,12 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 | 接口 | 用途 |
 | --- | --- |
 | `microscope.autofocus.AutoFocuser` | 连续粗调焦扫描及自适应精调焦扫描。 |
-| `microscope.aruco_locator.Locator` | 根据提供的参考图像测量标记位移。 |
+| `microscope.aruco_locator.Locator` | 测量历史图像中的标记位移。 |
 | `microscope.encoder_control.EncoderTurretMixin` | 使用 AS5600 参考和已存轴转数定位物镜。 |
 | `microscope.aruco_switch.ArucoObjectiveSwitcher` | 历史相机定位算法，v3 服务不使用它。 |
 | `microscope.objective_calibration.ObjectiveCalibrator` | 根据图像位移图谱校准物镜运动。 |
 | `microscope.light_calibration.LightObjectiveCalibrator` | 通过短行程扫描和自动调焦对准已知参考视图。 |
 | `microscope.motors.MotorController` | 管理显式串口连接和命令回复。 |
-| `cameras.uvc.USBCamera` | 从本机 go2rtc 相机所有者读取侧视图像。 |
 | `cameras.usb.enumerate_usb_cameras` | 列出 Linux 相机元数据和稳定设备路径，不打开采集。 |
 
 图像位移、电机指令行程和固件位置是不同的值。
@@ -316,7 +321,7 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 
 | 目录 | 内容 |
 | --- | --- |
-| `/var/lib/mg400/calibration/microscope` | 校准 CSV、参考图像和侧视相机校准采集。 |
+| `/var/lib/mg400/calibration/microscope` | 转盘编码器配置、校准 CSV 文件和参考图像。 |
 | `/var/lib/mg400/runs` | 自动调焦曲线、物镜切换日志和图像分析输出。 |
 
 校准路径使用 `microscope.paths.calibration_path()`，运行路径使用 `microscope.paths.run_path()`。
@@ -325,10 +330,9 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 根目录必须为绝对路径，不得包含父目录跳转。
 解析路径不会创建文件。
 
-把 `objective_views/`、`objective_reference.png` 和 `side_camera_images/` 放在校准根目录内。
-定位器从 `side_camera_images/` 读取 `microscope.aruco_locator.REFERENCES` 列出的文件。
-图像尺寸和预期标记 ID 必须匹配。
-改变相机位置或标记后，重新校准。
+v3 服务使用 `turret_profiles/` 中的编码器配置。拆除侧视相机不影响这些配置。
+离线分析时，旧版定位器从校准根目录的 `side_camera_images/` 读取 `microscope.aruco_locator.REFERENCES` 列出的文件。
+图像尺寸和标记 ID 必须与预期值一致。
 包内不附带历史 CSV 文件或图像。
 
 输出辅助函数以 `0750` 创建目录，以 `0640` 创建文件。
@@ -336,12 +340,6 @@ Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。�
 现有输出目录和文件必须归当前用户所有，并保留私有权限。
 写入函数拒绝父目录跳转、符号链接和带多个硬链接的文件。
 不得用仓库路径或公共共享目录代替配置的根目录。
-
-## 侧视相机流
-
-侧视相机只作为可选的普通预览。V3 物镜定位和自动对焦不打开或依赖该流。拆除相机不会改变编码器校准。保留其他相机流及其 USB 配置。
-
-历史相机定位器和受监督工具仍可读取单独配置的流。它们不属于 v3 控制台校准流程。
 
 ## 电机兼容性
 
@@ -376,7 +374,7 @@ Arduino 重启后，手动对准 5x，在 Operation 中选择 **Set 5x zero**。
 
 ## 受监督的校准
 
-以下工具说明历史相机配置流程，不生成 v3 编码器配置。新控制器使用上面的控制台流程。
+以下工具用显微镜图像执行旧版校准流程，不生成 v3 编码器配置。使用 v3 控制板时，请按上文的引导式转盘校准步骤操作。
 
 这些命令必须由操作员在交互终端运行。输入和输出都必须是 TTY。
 不得从代理、服务契约、编排器、AI Chemistry Console 或无人值守脚本运行。
@@ -389,13 +387,7 @@ Arduino 重启后，手动对准 5x，在 Operation 中选择 **Set 5x zero**。
 这些命令的运动还必须具备上表所列的 `H-06` 实测限位、避让位置和归零开关配置。
 缺少测量值时，工具拒绝启动。不得用演示值代替。
 
-校准运动前，工具取得主相机、所需侧视相机和独占串口。
-每个所需相机都必须先提供有效首帧。
-侧视采集通过 `MG400_CAMERA_DEVICES`、`MG400_CAMERA_MODES` 和 `MG400_MICROSCOPE_SIDE_STREAM` 选择物理设备及模式。
-受监督适配器通过 `CAP_V4L2` 直接打开稳定设备路径，并要求 `uvcvideo` 驱动。
-它在清理前始终保留同一个 MMAP 采集队列。go2rtc 已占用该队列时，工具拒绝启动。
-采集开始后，工具不会修改格式、重新打开设备或重连。
-此规则排除同一设备上的竞争采集，不排除无关的纯控制 ioctl。
+校准运动前，工具必须收到显微镜相机的有效首帧，并独占串口。
 
 ### 零点与运动规则
 

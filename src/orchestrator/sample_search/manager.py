@@ -42,7 +42,7 @@ from .wizard import microscope_identity, objective, same_pose, validate_targets
 MAX_PAGES = 32
 MAX_CAPTURES = 128
 OPERATION_TIMEOUT = 600
-BACKGROUND = {"capture", "autofocus", "objective", "offset/center"}
+BACKGROUND = {"capture", "autofocus", "objective", "offset/center", "offset/apply"}
 KINDS = ("xy", "offset")
 
 
@@ -167,6 +167,57 @@ class SampleSearchManager:
 
     def _compatibility(self, profile, observation, stage, microscope, lens=None):
         return compatibility(profile, observation, stage, microscope, lens)
+
+    def lens_offset_state(self, page):
+        """Furnace reads saved offsets and this page's operation without polling devices."""
+        store = self.stores["offset"]
+        with self.lock, store.lock:
+            operation = self.pages.get(page, {}).get("operation", {})
+            if operation.get("action") != "offset/apply":
+                operation = {"status": "idle", "message": "Ready."}
+            scan = getattr(self, "scan", None)
+            return {
+                "demo": self.demo,
+                "profiles": [
+                    {key: item[key] for key in ("id", "revision", "name", "complete", "changes")}
+                    for item in store.list(include_changes=True)
+                ],
+                "selected_id": store.selection(),
+                "busy": self.active is not None or bool(scan and scan.busy),
+                "operation": copy.deepcopy(operation),
+            }
+
+    def _lens_correction(self, data, stage, microscope):
+        _fields(
+            data,
+            ("profile_id", "profile_revision", "source_objective", "destination_objective"),
+            "Lens offset correction",
+        )
+        profile = self.stores["offset"].load(data["profile_id"])
+        if profile["revision"] != data["profile_revision"]:
+            raise ValueError("The Lens Offsets profile changed. Refresh before applying it.")
+        if not calibration_complete(profile):
+            raise ValueError("Choose a complete Lens Offsets profile.")
+        position = coordinates(stage)
+        # This move uses encoder rotations only. Legacy image fields stay as saved evidence.
+        bindings = {
+            **profile["bindings"],
+            **offset_positions.current_bindings(stage, microscope, position),
+        }
+        if not calibration_compatibility(profile, bindings)["compatible"]:
+            raise ValueError("The Lens Offsets profile does not match the turret calibration.")
+        change = offset_positions.lens_change(
+            profile, data["source_objective"], data["destination_objective"]
+        )
+        target = {axis: position[axis] + change["offset_rotations"][axis] for axis in ("x", "y")}
+        validate_targets(stage, [target])
+        return {
+            **change,
+            "profile_id": profile["id"],
+            "profile_revision": profile["revision"],
+            "start_position_rotations": position,
+            "requested_target_rotations": target,
+        }
 
     def state(self, page):
         stage, microscope = self.adapter.stage(), self.adapter.microscope()
@@ -648,7 +699,7 @@ class SampleSearchManager:
             job = {
                 "page": page,
                 "settling": action == "capture",
-                "selection": selections(self.stores),
+                "selection": selections(self.stores) if action == "capture" else None,
                 "focus_evidence": copy.deepcopy(session["focus_evidence"]),
                 "kind": kind,
                 "cancel": threading.Event(),
@@ -664,8 +715,18 @@ class SampleSearchManager:
                 job["limits"] = offset_center.limits(stage)
             if centering is not None:
                 job.update(
-                    centering=centering,
+                    move=centering,
                     xy_profile=copy.deepcopy(profile),
+                    limits=offset_center.limits(stage),
+                    moving_stage=True,
+                )
+            if action == "offset/apply":
+                if microscope.get("locked") or microscope.get("fault"):
+                    raise ValueError("Wait for the microscope lock or fault to clear.")
+                if stage.get("locked") or stage.get("fault") or stage.get("busy"):
+                    raise ValueError("Wait for the stage to be idle and ready.")
+                job.update(
+                    move=self._lens_correction(data, stage, microscope),
                     limits=offset_center.limits(stage),
                     moving_stage=True,
                 )
@@ -679,7 +740,11 @@ class SampleSearchManager:
                 session["operation"] = {
                     "status": "running",
                     "action": action,
-                    "message": "Centering the selected feature." if centering else action,
+                    "message": "Applying lens offset correction."
+                    if action == "offset/apply"
+                    else "Centering the selected feature."
+                    if centering
+                    else action,
                 }
                 if centering is not None:
                     # The source frame cannot authorize a second move, even after failure.
@@ -687,6 +752,8 @@ class SampleSearchManager:
                     session["focus_evidence"] = None
                     session["calibration"]["offset"]["last_centering"] = None
                 worker.start()
+        if action == "offset/apply":
+            return self.lens_offset_state(page)
         return self.state(page)
 
     def _check(self, job, *, changing_objective=False):
@@ -704,10 +771,15 @@ class SampleSearchManager:
         ):
             raise ValueError("A device identity, stage reference, or Stop revision changed.")
         axes = motors(stage)
-        if job["kind"] == "offset" and offset_center.limits(stage) != job["limits"]:
+        if "limits" in job and offset_center.limits(stage) != job["limits"]:
             raise ValueError("The stage travel limits changed during calibration.")
         if job.get("moving_stage"):
-            if self.stores["xy"].selected(job["objective"]) != job["xy_profile"]:
+            if "xy_profile" not in job:
+                move = job["move"]
+                profile = self.stores["offset"].load(move["profile_id"])
+                if profile["revision"] != move["profile_revision"]:
+                    raise ValueError("The Lens Offsets profile changed during positioning.")
+            elif self.stores["xy"].selected(job["objective"]) != job["xy_profile"]:
                 raise ValueError("The selected XY calibration changed during centering.")
             if microscope.get("busy") or microscope.get("locked") or microscope.get("fault"):
                 raise ValueError("The microscope became busy, locked, or faulted during centering.")
@@ -813,14 +885,14 @@ class SampleSearchManager:
                     finish_record(observation, context, before_capture, self.adapter.microscope())
                 job["position"] = dict(observation["position_rotations"])
                 job["settling"] = False
-            elif action == "offset/center":
+            elif job.get("moving_stage"):
                 check.stage_operation_guard = check
-                result = copy.deepcopy(job["centering"])
+                result = copy.deepcopy(job["move"])
                 session["operation"]["progress"] = {
                     "phase": "centering",
                     "objective": job["objective"],
                     "target_rotations": result["requested_target_rotations"],
-                    "xy_profile_id": job["xy_profile"]["id"],
+                    **({"xy_profile_id": job["xy_profile"]["id"]} if "xy_profile" in job else {}),
                 }
                 self.adapter.move(job["page"], result["requested_target_rotations"], check)
                 check()
@@ -868,6 +940,15 @@ class SampleSearchManager:
                     session["focus_evidence"] = None
                 if observation:
                     self._remember(session, observation, job)
+                if action == "offset/apply":
+                    session["focus_evidence"] = None
+                    session["operation"] = {
+                        "status": "completed",
+                        "action": action,
+                        "message": "Lens offset correction completed.",
+                        **centered_result,
+                    }
+                    return
                 if centered_result is not None:
                     session["calibration"]["offset"]["last_centering"] = copy.deepcopy(
                         centered_result

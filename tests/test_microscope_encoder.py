@@ -5,7 +5,12 @@ from dataclasses import replace
 
 import pytest
 from test_microscope_service import demo_rig as _demo_rig
-from test_microscope_service import dispatch, install_visual_profile, service_post
+from test_microscope_service import (
+    dispatch,
+    install_visual_profile,
+    prepare_focused_source,
+    service_post,
+)
 
 from microscope.encoder_profile import counts_for_rotations, validate_profile
 from microscope.motors import CommandRejected, MotorController
@@ -16,6 +21,58 @@ demo_rig = _demo_rig
 def installed(rig):
     service_post(rig, "heartbeat")
     return install_visual_profile(rig)
+
+
+@pytest.mark.parametrize("delta", [-101, -100, -11, 0, 100, 101])
+def test_idle_lens_recognition_uses_accumulated_counts_across_all_lenses(demo_rig, delta):
+    rig = demo_rig()
+    profile = installed(rig)
+    for ident, position in profile["positions"].items():
+        target = counts_for_rotations(position["rotations"])
+        rig.port.sim.set_encoder_rotations((target + delta) / 4096)
+        status = rig.service._fresh_status()
+        assert status.objective_reference.tolerance_counts == 5
+        state = rig.service.snapshot()
+        assert state["objective_id"] == (int(ident) if abs(delta) <= 100 else None)
+        assert state["objective_offset_steps"] == (0 if delta == 0 else None)
+
+
+def test_settled_20x_can_autofocus_but_explicit_reselection_still_positions(demo_rig):
+    rig = demo_rig()
+    profile = installed(rig)
+    profile["positions"]["2"]["rotations"] = 7640 / 4096
+    rig.service._turret_store.save(profile)
+    rig.port.sim.set_encoder_rotations(7629 / 4096)
+    before = len(rig.port.commands)
+    state = prepare_focused_source(rig)
+    assert state["autofocus_run"]["objective_id"] == 2
+    assert not any(line.startswith("OBJ GOTO") for line in rig.port.commands[before:])
+    state = dispatch(rig, "select_objective", id=2)
+    assert state["last_command"]["result"] == "ok"
+    assert len(state["last_result"]["switches"]) == 1
+    encoder = rig.service._motor.read_status().objective_reference
+    assert abs(encoder.counts - 7640) <= encoder.tolerance_counts == 5
+
+
+def test_recognition_does_not_erase_small_nudges(demo_rig):
+    rig = demo_rig()
+    installed(rig)
+    assert dispatch(rig, "select_objective", id=2)["objective_id"] == 2
+    for offset in (1, 2):
+        assert dispatch(rig, "objective_nudge", steps=1)["objective_offset_steps"] == offset
+        rig.service._fresh_status()
+        assert rig.service.snapshot()["objective_offset_steps"] == offset
+
+
+def test_overlapping_recognition_windows_do_not_guess_an_objective(demo_rig):
+    rig = demo_rig()
+    profile = installed(rig)
+    profile["positions"]["1"]["rotations"] = 160 / 4096
+    rig.service._turret_store.save(profile)
+    rig.port.sim.set_encoder_rotations(80 / 4096)
+    state = dispatch(rig, "autofocus", mode="local")
+    assert state["objective_id"] is None
+    assert "between recorded lenses" in state["last_command"]["message"]
 
 
 @pytest.mark.parametrize("source,target", [(0, 3), (3, 0), (2, 1), (1, 1)])

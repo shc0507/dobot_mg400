@@ -4,6 +4,9 @@ import time
 
 from .encoder_profile import counts_for_rotations
 
+# The shaft can settle after motor release. Only lens identification uses this band.
+OBJECTIVE_RECOGNITION_COUNTS = 100
+
 
 class EncoderTurretMixin:
     @staticmethod
@@ -32,18 +35,14 @@ class EncoderTurretMixin:
         elif getattr(self, "_job", None) is None:
             try:
                 profile = self._turret_store.selected()
-                objective = (
-                    self._encoder_objective(status, profile)
+                objective, offset = (
+                    self._encoder_position(status, profile)
                     if self._turret_compatible(profile)
-                    else None
+                    else (None, None)
                 )
             except ValueError:
-                objective = None
-            self._objective_id = objective
-            if objective is None:
-                self._objective_offset = None
-            elif not getattr(self, "_encoder_nudge", None):
-                self._objective_offset = 0
+                objective, offset = None, None
+            self._objective_id, self._objective_offset = objective, offset
 
     def _encoder_summary(self):
         status = self._status
@@ -87,26 +86,31 @@ class EncoderTurretMixin:
             raise ValueError("Turn to 5x by hand and set the 5x encoder zero")
         return encoder
 
-    def _encoder_objective(self, status, profile):
+    def _encoder_position(self, status, profile):
+        """Return the recognized lens and its known manual adjustment in full steps."""
         encoder = self._require_encoder(status)
         if status.objective.moving:
-            return None
-        candidates = [
-            int(ident)
-            for ident, position in profile["positions"].items()
-            if abs(encoder.counts - counts_for_rotations(position["rotations"]))
-            <= encoder.tolerance_counts
-        ]
-        if len(candidates) == 1:
-            return candidates[0]
+            return None, None
+        matches = []
+        for ident, position in profile["positions"].items():
+            error = abs(encoder.counts - counts_for_rotations(position["rotations"]))
+            if error <= OBJECTIVE_RECOGNITION_COUNTS:
+                matches.append((int(ident), error))
+        if len(matches) > 1:
+            return None, None
+        objective, error = matches[0] if matches else (None, None)
+        # A zero offset lets explicit re-selection skip the native positioning move.
+        if error is not None and error <= encoder.tolerance_counts:
+            return objective, 0
         nudge = getattr(self, "_encoder_nudge", None)
         if (
             nudge
             and nudge[:2] == (self._encoder_context(status), profile["profile_id"])
+            and objective in (None, nudge[2])
             and abs(nudge[3] - encoder.counts) <= encoder.tolerance_counts
         ):
-            return nudge[2]
-        return None
+            return nudge[2], self._objective_offset
+        return objective, None
 
     def _encoder_prepare(self, job):
         status = self._fresh_status(job)
@@ -114,21 +118,10 @@ class EncoderTurretMixin:
         if status.objective.moving or status.focus.moving or status.homing:
             raise ValueError("Stop both microscope axes before starting focus work")
         job.encoder_reference = self._encoder_context(status)
-        objective = self._encoder_objective(status, job.turret_profile)
+        objective, offset = self._encoder_position(status, job.turret_profile)
+        self._objective_id, self._objective_offset = objective, offset
         if objective is None and job.action != "select_objective":
             raise ValueError("The encoder is between recorded lenses; select an objective")
-        self._objective_id = objective
-        if objective is not None:
-            expected = counts_for_rotations(
-                job.turret_profile["positions"][str(objective)]["rotations"]
-            )
-            if (
-                abs(status.objective_reference.counts - expected)
-                <= status.objective_reference.tolerance_counts
-            ):
-                self._objective_offset = 0
-        else:
-            self._objective_offset = None
         return objective
 
     def _encoder_guard(self, job, status):

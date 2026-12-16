@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 from test_console_sample_transfer import PAGE, Adapter
 
-from orchestrator.transfer_retry import COOLDOWN_REFUSAL, NATIVE_MISS
+from orchestrator.transfer_retry import COOLDOWN_REFUSAL, NATIVE_MISS, cooldown_refusal
 from orchestrator.web.sample_transfer import SampleTransfer
+from stage_controller.protocol import ControllerError
 
 
 class RetryAdapter(Adapter):
@@ -97,17 +98,34 @@ def test_default_caller_keeps_single_attempt_and_existing_cleanup():
     assert outcome["position_retry"] is None
 
 
-def test_only_exact_cooldown_refusal_can_retry():
+@pytest.mark.parametrize(
+    "error", [COOLDOWN_REFUSAL, "Wait for bottom's 1 second cooldown to finish."]
+)
+def test_only_stage_cooldown_refusals_can_retry(error):
     adapter = RetryAdapter()
     adapter.admission = lambda: (
-        {"outcome": "refused", "status": 409, "error": COOLDOWN_REFUSAL}
-        if len(adapter.calls) == 1
-        else None
+        {"outcome": "refused", "status": 409, "error": error} if len(adapter.calls) == 1 else None
     )
     _, outcome = start(adapter)
     assert outcome["status"] == "completed" and adapter.stops == 0
     assert outcome["position_retry_history"][0]["outcome"] == "cooldown_refused"
+    assert outcome["position_retry_history"][0]["cause"] == error
     assert len(adapter.calls) == 3
+
+
+def test_stage_service_cooldown_refusals_are_recognized(stage_rig):
+    controller, _, clock = stage_rig
+    controller.calibrate("bottom", 0.25)
+    clock.advance(10)
+    controller.poll()  # Calibration finished; its 1 second completion cooldown runs.
+    refusals = []
+    for motor in ("bottom", "top"):
+        with pytest.raises(ControllerError) as refused:
+            controller.move_to_position(motor, 0.5, 0.25)
+        refusals.append(str(refused.value))
+    assert refusals == ["Wait for bottom's 1 second cooldown to finish.", COOLDOWN_REFUSAL]
+    assert all(cooldown_refusal(text) for text in refusals)
+    assert not cooldown_refusal("Wait for the furnace's 1 second cooldown to finish.")
 
 
 @pytest.mark.parametrize(
@@ -116,6 +134,7 @@ def test_only_exact_cooldown_refusal_can_retry():
         {"outcome": "unknown", "error": "network timeout"},
         {"outcome": "refused", "status": 409, "error": "Stage axis is faulted."},
         {"outcome": "refused", "status": 400, "error": COOLDOWN_REFUSAL},
+        {"outcome": "refused", "status": 409, "error": f"{COOLDOWN_REFUSAL} Then retry."},
         {"outcome": "accepted", "command_id": "missing-identities"},
     ],
 )

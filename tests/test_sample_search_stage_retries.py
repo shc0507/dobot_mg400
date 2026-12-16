@@ -62,7 +62,7 @@ class Console:
         elif behavior == "miss":
             self.adapter.stage_last.update(result="failed", message=NATIVE_MISS)
         elif behavior == "short":
-            # A known successful receipt still needs measured encoder arrival.
+            # A successful native receipt whose axis reads short of the target.
             pass
         elif behavior == "stop":
             self.adapter.epoch += 1
@@ -127,11 +127,10 @@ def live_scan(scan, tmp_path, monkeypatch):
     transfer.close()
 
 
-@pytest.mark.parametrize("first_result", ["miss", "short"])
-def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_scan, first_result):
+def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_scan):
     case = live_scan
     manager, _, adapter, _ = case.scan
-    case.console.behaviors = [first_result, "ok"]
+    case.console.behaviors = ["miss", "ok"]
     epoch = adapter.epoch
     run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
 
@@ -151,6 +150,25 @@ def test_search_recovers_known_miss_without_cancelling_or_selecting_early(live_s
         "stage_move_recovered",
     }
     assert all(row["position_rotations"]["insert"] == 3 for row in run["observations"])
+
+
+def test_search_trusts_native_success_without_resending_a_short_axis(live_scan):
+    case = live_scan
+    manager, _, adapter, _ = case.scan
+    case.console.behaviors = ["short", "ok"]
+    epoch = adapter.epoch
+    run = wait(manager, start(case.scan, pause_after=2, initial_autofocus=False))
+
+    assert run["status"] == "paused", run
+    assert run["reason"] == "operator_pause" and run["views_used"] == 2
+    assert len(adapter.moves) == 2  # Initial native no-op plus the next grid target.
+    assert len(case.console.commands) == 1  # The successful native result is not resent.
+    assert case.transfer.operation_state("page")["status"] == "completed"
+    assert adapter.epoch == epoch and not case.console.stops
+    codes = {entry["code"] for entry in run["log"]}
+    assert not codes & {"stage_move_retry", "stage_move_recovered", "stage_target_mismatch"}
+    target = case.console.commands[0]
+    assert run["observations"][-1]["position_rotations"]["x"] != target["position"]
 
 
 def test_retry_of_top_axis_does_not_repeat_completed_bottom_move(live_scan):

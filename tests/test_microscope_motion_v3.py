@@ -211,6 +211,26 @@ def test_stop_preserves_reference_and_never_resumes(firmware_v3):
     assert reference(lines)["referenced"] == "1"
 
 
+def test_simulator_matches_firmware_turret_reference_refusals(firmware_v3):
+    from microscope.sim import MicroscopeSimulator
+
+    commands = ["OBJ ENABLE", "OBJ MOVE 4", "OBJ GOTO 1", "OBJ ZERO", "OBJ DISABLE", "OBJ ZERO"]
+    commands += ["OBJ ENABLE", "OBJ MOVE 4"]
+    replies = [
+        line for line in run(firmware_v3, commands) if line.startswith(("OK OBJ", "ERR OBJ"))
+    ]
+    simulator = MicroscopeSimulator(firmware_version=3)
+    simulated = [
+        line
+        for command in commands
+        for line in simulator.command(command)
+        if line.startswith(("OK OBJ", "ERR OBJ"))
+    ]
+    assert simulated == replies
+    assert replies.count("ERR OBJ NOT_REFERENCED") == 2
+    assert "ERR OBJ ZERO RELEASE_MOTORS" in replies and replies[-1] == "OK OBJ MOVE 4"
+
+
 def test_reset_changes_boot_identity_and_does_not_reuse_zero(firmware_v3):
     lines = run(
         firmware_v3,

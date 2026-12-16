@@ -1,6 +1,7 @@
 """Opt-in retries for confirmed absolute-position misses through Sample Transfer."""
 
 import copy
+import re
 import time
 
 from orchestrator.transfer_motion import (
@@ -19,6 +20,17 @@ READINESS_TIMEOUT = 10.0
 RETRY_DELAY = 0.15
 NATIVE_MISS = "Motor stopped without reaching the requested position."
 COOLDOWN_REFUSAL = "Wait for the stage cooldown to finish."
+# The encoder stage service names the axis: "Wait for bottom's 1 second cooldown to finish."
+AXIS_COOLDOWN_REFUSAL = re.compile(
+    rf"Wait for ({'|'.join(AXES)})'s \d+(\.\d+)? seconds? cooldown to finish\."
+)
+
+
+def cooldown_refusal(error):
+    """True for the stage service's cooldown refusal text, legacy or per axis."""
+    return isinstance(error, str) and (
+        error == COOLDOWN_REFUSAL or AXIS_COOLDOWN_REFUSAL.fullmatch(error) is not None
+    )
 
 
 class PositionMiss(ValueError):
@@ -213,12 +225,13 @@ def position_with_retries(manager, operation, motor, target, initial_stage):
         actual = None
         recovered_fault = False
         recovery_cause = None
+        cooldown = False
         if (
             result.get("outcome") == "refused"
             and result.get("status") == 409
-            and result.get("error") == COOLDOWN_REFUSAL
+            and cooldown_refusal(result.get("error"))
         ):
-            failure = COOLDOWN_REFUSAL
+            failure, cooldown = result["error"], True
             previous = copy.deepcopy(stage.get("last_command") or {})
         elif result.get("outcome") != "accepted":
             raise ValueError(
@@ -257,7 +270,7 @@ def position_with_retries(manager, operation, motor, target, initial_stage):
                     else "target_not_reached"
                     if failure == NATIVE_MISS
                     else "cooldown_refused"
-                    if failure == COOLDOWN_REFUSAL
+                    if cooldown
                     else "target_not_reached"
                     if failure
                     else "succeeded",

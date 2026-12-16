@@ -77,7 +77,8 @@ Sample Transfer uses encoder coordinates and saved profiles:
 Profile selection causes no motion. Sample Transfer implements neither chip recognition nor robot transfer.
 Position Finder (legacy) uses separate image calibration and sends no motion commands.
 Its measurements do not drive Motion or Sample Transfer.
-The 3D Twin shows device state without commands. Its stage geometry has no calibrated mapping from encoder rotations.
+The 3D Twin shows device state without commands. It maps encoder rotations to stage geometry only for an axis with fresh feedback and completed Auto calibrate.
+Otherwise that axis position is unknown, and the arm move collision check covers the full travel of that axis.
 
 ## Microscope objectives and focus
 

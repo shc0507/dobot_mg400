@@ -369,7 +369,8 @@ def test_port_option_must_be_a_tcp_port(monkeypatch, port):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX service/udev behavior runs on Linux")
-def test_serial_setting_limits_the_port_list(monkeypatch, capsys, stage_usb):
+def test_serial_setting_limits_the_port_list(monkeypatch, capsys, stage_usb, tmp_path):
+    monkeypatch.setenv("MG400_STAGE_CONFIG", str(tmp_path / "stage.toml"))
     monkeypatch.setenv("MG400_STAGE_SERIAL", stage_usb["arduino"])
     client = run_main(monkeypatch, [])["app"].test_client()
     assert ports(client) == [{"device": stage_usb["arduino"], "description": "Arduino Uno"}]
@@ -381,6 +382,7 @@ def test_serial_setting_limits_the_port_list(monkeypatch, capsys, stage_usb):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX service/udev behavior runs on Linux")
 def test_without_serial_setting_every_port_is_listed(monkeypatch, stage_usb, tmp_path):
+    monkeypatch.setenv("MG400_STAGE_CONFIG", str(tmp_path / "stage.toml"))
     client = run_main(monkeypatch, [])["app"].test_client()
     devices = [port["device"] for port in ports(client)]
     assert devices == [str(tmp_path / "ttyACM0"), str(tmp_path / "ttyACM1")]

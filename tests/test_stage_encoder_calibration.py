@@ -294,7 +294,7 @@ def test_invalid_calibration_speed_preserves_bounds_and_never_commands(stage_rig
     "attribute,value",
     [
         ("encoder", "offline"),
-        ("encoder", "untrusted"),
+        ("encoder", "magnet"),
         ("fault", "stall"),
         ("mode", "moving"),
         ("switch_mask", 3),
@@ -311,6 +311,40 @@ def test_rejected_calibration_start_preserves_previous_limits(stage_rig, attribu
     assert transport.commands == []
     assert state.lower_limit_set and state.upper_limit_set
     assert state.lower_limit == -0.25 and state.upper_limit == 0.5
+
+
+@pytest.mark.parametrize(
+    "encoder,fault", [("untrusted", "none"), ("untrusted", "encoder"), ("ok", "encoder")]
+)
+def test_calibrate_directly_recovers_lost_tracking_and_remeasures(stage_rig, encoder, fault):
+    controller, transport, clock = stage_rig
+    state = transport.motors["bottom"]
+    state.position, state.encoder, state.fault = 0.375, encoder, fault
+    state.lower_limit, state.upper_limit, state.calibration = 0, 0.8, "done"
+    state.lower_limit_set = state.upper_limit_set = True
+    controller.poll()
+    before = controller.snapshot()
+    start = controller.calibrate("bottom", 0.25)
+    assert transport.commands == ["motor bottom", "speed 0.25", "calibrate"]
+    assert start["busy"] and start["reference_revision"] > before["reference_revision"]
+    assert axis(controller)["encoder"] == "ok" and axis(controller)["fault"] == "none"
+    assert axis(controller)["encoder_raw"] == before["motors"][0]["encoder_raw"]
+    assert not state.upper_limit_set and not state.lower_limit_set
+    assert not axis(controller)["reference_valid"]
+    clock.advance(10)
+    controller.poll()
+    assert axis(controller)["calibration"] == "done" and axis(controller)["reference_valid"]
+    assert state.lower_limit == 0 and state.upper_limit == 1 and state.position == 0.5
+
+
+@pytest.mark.parametrize("fault", ["direction", "stall", "timeout", "tracking"])
+def test_recovery_calibration_does_not_clear_an_unrelated_fault(stage_rig, fault):
+    controller, transport, _ = stage_rig
+    state = transport.motors["bottom"]
+    state.encoder, state.fault = "untrusted", fault
+    with pytest.raises(ControllerError, match=fault):
+        controller.calibrate("bottom", 0.25)
+    assert transport.commands == [] and state.fault == fault
 
 
 @pytest.mark.parametrize("phase", ["lower", "upper", "center"])

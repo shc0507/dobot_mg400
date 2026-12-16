@@ -143,6 +143,13 @@ def test_limit_commands_require_matching_selected_motor_ack(serial_limits, verb)
     assert port.writes == [b"motor top\n", f"{verb}\n".encode()]
 
 
+def test_explicit_recovery_uses_selected_clear_ack(serial_limits):
+    transport, port = serial_limits([b"OK: insert motor\n", b"OK: insert clear\n"])
+    transport.command("motor insert")
+    transport.command("clear recover")
+    assert port.writes == [b"motor insert\n", b"clear recover\n"]
+
+
 def test_set_limit_uses_sign_and_preserves_the_other_axis_and_bound(stage_rig):
     controller, transport, _ = stage_rig
     transport.motors["bottom"].position = 0.5
@@ -294,21 +301,19 @@ def test_travel_changes_require_actual_readback(stage_rig, monkeypatch, method, 
     assert controller.snapshot()["connected"]
 
 
-def test_lost_tracking_requires_both_bounds_cleared_before_rezeroing_recovery(stage_rig):
+@pytest.mark.parametrize("lower,upper", [(True, True), (True, False), (False, True)])
+def test_lost_tracking_clears_saved_bounds_in_one_recovery(stage_rig, lower, upper):
     controller, transport, _ = stage_rig
     state = transport.motors["bottom"]
     state.position = 0.5
     state.lower_limit, state.upper_limit = -1, 1
-    state.lower_limit_set = state.upper_limit_set = True
+    state.lower_limit_set, state.upper_limit_set = lower, upper
     state.encoder, state.fault = "untrusted", "encoder"
-    with pytest.raises(ControllerError, match="Clear both"):
-        controller.clear_fault("bottom")
-    controller.clear_upper_limit("bottom")
-    with pytest.raises(ControllerError, match="Clear both"):
-        controller.clear_fault("bottom")
-    controller.clear_lower_limit("bottom")
     controller.clear_fault("bottom")
+    assert transport.commands == ["motor bottom", "clear recover"]
     assert axis(controller)["position"] == 0 and axis(controller)["fault"] == "none"
+    assert not state.lower_limit_set and not state.upper_limit_set
+    assert state.mode == "idle" and state.encoder == "ok"
 
 
 @pytest.mark.parametrize("direction,rotations", [("cw", 0.501), ("ccw", 0.251)])

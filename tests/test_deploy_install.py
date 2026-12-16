@@ -13,6 +13,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from cameras.config import camera_configuration, camera_devices
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "deploy/install.py"
 UDEV_TRIGGER = [
@@ -26,6 +28,7 @@ UDEV_TRIGGER = [
 DEVICES = [
     f"/dev/v4l/by-path/pci-0000:80:14.0-usb-0:12.1.{port}:1.0-video-index0" for port in (2, 3, 4)
 ]
+DEFAULT_CAMERAS = camera_configuration({"MG400_CAMERA_DEVICES": ",".join(DEVICES)})
 
 
 @pytest.fixture
@@ -394,7 +397,7 @@ def test_merge_removes_service_tokens_and_empty_removed_settings(module):
     ]
 
 
-def test_cameras_install_go2rtc_and_render_three_loopback_streams(module, host, tmp_path):
+def test_cameras_install_go2rtc_and_skip_retired_stream(module, host, tmp_path):
     host.settings.parent.mkdir(parents=True)
     host.settings.write_text(f"MG400_CAMERA_DEVICES={','.join(DEVICES)}\n")
     binary = tmp_path / "go2rtc_linux_amd64"
@@ -405,10 +408,11 @@ def test_cameras_install_go2rtc_and_render_three_loopback_streams(module, host, 
     config = host.root / "etc/mg400/go2rtc.yaml"
     assert mode(config) == 0o640
     # The offline runner accepts the NVENC probe.
-    assert config.read_text() == module.render_go2rtc(DEVICES, nvenc=True)
+    assert config.read_text() == module.render_go2rtc(DEFAULT_CAMERAS, nvenc=True)
     assert config.read_text().startswith("api:\n  listen: 127.0.0.1:1984\n")
+    assert "camera3" not in config.read_text() and DEVICES[2] not in config.read_text()
     assert (
-        f"  camera3: v4l2:device?video={DEVICES[2]}"
+        f"  camera2: v4l2:device?video={DEVICES[1]}"
         "&input_format=mjpeg&video_size=1280x720&framerate=30\n"
     ) in config.read_text()
     # A later install keeps the installed binary without --go2rtc.
@@ -420,7 +424,7 @@ def test_cameras_install_go2rtc_and_render_three_loopback_streams(module, host, 
     ("devices", "argv", "message"),
     [
         (DEVICES, [], "Pass the go2rtc 1.9.14 binary"),
-        ([*DEVICES, *DEVICES], [], "must list 1 to 5 devices"),
+        ([*DEVICES, *DEVICES], [], "must list 1 to 5 slots"),
         ([*DEVICES[:2], "/dev/video0&exec=x"], [], "Invalid camera device path"),
     ],
     ids=["no-binary", "six-cameras", "unsafe-path"],
@@ -1625,37 +1629,32 @@ def test_every_udev_permission_rule_must_identify_device_and_group(host, optiona
     assert not [cmd for cmd, _ in host.commands if cmd[0] == "udevadm"]
 
 
-def test_camera_capture_sizes_keep_defaults_and_select_microscope_stream(module):
-    assert module.camera_capture_sizes("", DEVICES) == [(1280, 720)] * 3
-    sizes = module.camera_capture_sizes("", DEVICES, "camera2")
-    assert sizes == [(1280, 720), (3840, 2160), (1280, 720)]
-    config = module.render_go2rtc(DEVICES, sizes)
+def test_camera_capture_sizes_preserve_legacy_slot_order(module):
+    assert DEFAULT_CAMERAS.modes == ((1280, 720, 30),) * 2
+    settings = {
+        "MG400_CAMERA_DEVICES": ",".join(DEVICES),
+        "MG400_CAMERA_CAPTURE_SIZES": "800x600,3840x2160,1280x720",
+    }
+    configured = camera_configuration(settings)
+    assert configured.modes == ((800, 600, 30), (3840, 2160, 30))
+    config = module.render_go2rtc(configured)
     assert f"video={DEVICES[1]}&input_format=mjpeg&video_size=3840x2160" in config
-    assert config.count("video_size=1280x720") == 2
-    assert "api:\n  listen: 127.0.0.1:1984\n" in config
-    assert module.camera_capture_sizes("800x600,3840x2160,1280x720", DEVICES) == [
-        (800, 600),
-        (3840, 2160),
-        (1280, 720),
-    ]
+    assert "video_size=1280x720" not in config
 
 
 @pytest.mark.parametrize(
-    "value,stream",
+    "value",
     [
-        ("640x480", ""),
-        ("0x480,640x480,640x480", ""),
-        ("640x480&exec=bad,640x480,640x480", ""),
-        ("99999x99999,640x480,640x480", ""),
-        ("", "camera4"),
-        ("", "http://example.invalid/frame"),
+        "640x480",
+        "0x480,640x480,640x480",
+        "640x480&exec=bad,640x480,640x480",
+        "99999x99999,640x480,640x480",
     ],
 )
-def test_camera_size_settings_fail_before_install_changes(host, capsys, value, stream):
+def test_camera_size_settings_fail_before_install_changes(host, capsys, value):
     host.settings.parent.mkdir(parents=True)
     host.settings.write_text(
-        f"MG400_CAMERA_DEVICES={','.join(DEVICES)}\n"
-        f"MG400_CAMERA_CAPTURE_SIZES={value}\nMG400_MICROSCOPE_SIDE_STREAM={stream}\n"
+        f"MG400_CAMERA_DEVICES={','.join(DEVICES)}\nMG400_CAMERA_CAPTURE_SIZES={value}\n"
     )
     before = host.settings.read_bytes()
     assert host.install() == 1
@@ -1664,18 +1663,23 @@ def test_camera_size_settings_fail_before_install_changes(host, capsys, value, s
     assert not host.data.exists() and not host.units.exists()
 
 
-def test_installer_renders_side_stream_capture_size(host, module, tmp_path):
+def test_installer_preserves_crucible_and_wrist_with_legacy_configuration(host, module, tmp_path):
     host.settings.parent.mkdir(parents=True)
-    host.settings.write_text(
-        f"MG400_CAMERA_DEVICES={','.join(DEVICES)}\nMG400_MICROSCOPE_SIDE_STREAM=camera2\n"
-    )
+    devices = [*DEVICES, "/dev/v4l/by-path/crucible", "/dev/v4l/by-id/wrist"]
+    settings = {
+        "MG400_CAMERA_DEVICES": ",".join(devices),
+        "MG400_CAMERA_MODES": "3840x2160@30,1280x720@30,1280x720@30,1920x1080@30,3840x2160@30",
+        "MG400_MICROSCOPE_SIDE_STREAM": "camera3",
+    }
+    host.settings.write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
     binary = tmp_path / "go2rtc"
     binary.write_bytes(b"offline executable")
     assert host.install("--go2rtc", str(binary)) == 0
     config = (host.root / "etc/mg400/go2rtc.yaml").read_text()
-    sizes = [(1280, 720), (3840, 2160), (1280, 720)]
-    assert config == module.render_go2rtc(DEVICES, sizes, nvenc=True, side="camera2")
-    assert "camera2_h265" not in config
+    assert config == module.render_go2rtc(camera_configuration(settings), nvenc=True)
+    assert "camera3" not in config and DEVICES[2] not in config
+    assert f"camera4: v4l2:device?video={devices[3]}" in config
+    assert f"camera5: v4l2:device?video={devices[4]}" in config
 
 
 def test_previews_fall_back_to_libx264_without_nvenc(host, module, tmp_path):
@@ -1698,14 +1702,14 @@ def test_previews_fall_back_to_libx264_without_nvenc(host, module, tmp_path):
 
     assert host.install("--go2rtc", str(binary), runner=fallback) == 0
     config = (host.root / "etc/mg400/go2rtc.yaml").read_text()
-    assert config == module.render_go2rtc(DEVICES)
+    assert config == module.render_go2rtc(DEFAULT_CAMERAS)
     assert "-c:v libx264" in config and "bitrate=4M" in config
     assert any("h264_nvenc" in command for command in calls)
     assert "encode H.264 with libx264" in host.out.getvalue()
 
 
 def test_nvenc_previews_keep_fast_start_and_use_3_mbit(module):
-    rendered = module.render_go2rtc(DEVICES, nvenc=True)
+    rendered = module.render_go2rtc(DEFAULT_CAMERAS, nvenc=True)
     h264 = next(line for line in rendered.splitlines() if line.startswith("  h264: "))
     assert "-c:v h264_nvenc" in h264 and "-fps_mode passthrough" in h264
     # The encoder keeps the RTP timestamps, not a grid of the guessed input rate.
@@ -1714,14 +1718,19 @@ def test_nvenc_previews_keep_fast_start_and_use_3_mbit(module):
     assert h264.endswith('-bsf:v filter_units=remove_types=6"')
     assert "-forced-idr 1" in h264 and "-force_key_frames expr:gte(t,n_forced)" in h264
     assert "libx264" not in rendered
-    for number in range(1, 4):
+    for number in (1, 2):
         assert f"  camera{number}_h264: ffmpeg:camera{number}#video=h264#bitrate=3M\n" in rendered
-    assert "  microscope_h264: ffmpeg:microscope#video=h264#bitrate=3M\n" in rendered
+    assert f"  microscope_h264: {module.microscope_preview_source(nvenc=True)}\n" in rendered
 
 
 def test_nvenc_adds_h265_previews_without_sei_at_2_mbit(module):
-    modes = [(1280, 720, 30), (640, 480, 30), (1280, 720, 30)]
-    rendered = module.render_go2rtc(DEVICES, modes=modes, nvenc=True)
+    configured = camera_configuration(
+        {
+            "MG400_CAMERA_DEVICES": ",".join(DEVICES),
+            "MG400_CAMERA_MODES": "1280x720@30,640x480@30,1280x720@30",
+        }
+    )
+    rendered = module.render_go2rtc(configured, nvenc=True)
     h265 = next(line for line in rendered.splitlines() if line.startswith("  h265: "))
     assert "-c:v hevc_nvenc" in h265 and "-bf 0" in h265 and "-fps_mode passthrough" in h265
     assert "-enc_time_base:v 1/90000" in h265
@@ -1730,37 +1739,84 @@ def test_nvenc_adds_h265_previews_without_sei_at_2_mbit(module):
     assert h265.endswith('-bsf:v filter_units=remove_types=39|40"')
     assert "  camera1_h265: ffmpeg:camera1#video=h265#bitrate=2M\n" in rendered
     assert "  camera2_h265: ffmpeg:camera2#video=h265#bitrate=2M\n" in rendered
-    assert "  camera3_h265: ffmpeg:camera3#video=h265#bitrate=2M\n" in rendered
-    assert "  microscope_h265: ffmpeg:microscope#video=h265#bitrate=2M\n" in rendered
-    assert "_h265" not in module.render_go2rtc(DEVICES, modes=modes)
-    assert "hevc_nvenc" not in module.render_go2rtc(DEVICES, modes=modes)
+    assert "camera3" not in rendered
+    assert (
+        f"  microscope_h265: {module.microscope_preview_source(nvenc=True, hevc=True)}\n"
+        in rendered
+    )
+    assert "_h265" not in module.render_go2rtc(configured)
+    assert "hevc_nvenc" not in module.render_go2rtc(configured)
+
+
+@pytest.mark.parametrize(
+    "nvenc,hevc,codec,rate",
+    [
+        (False, False, "libx264", "3M"),
+        (True, False, "h264_nvenc", "3M"),
+        (True, True, "hevc_nvenc", "2M"),
+    ],
+)
+def test_microscope_native_encoder_is_isolated_and_rate_bounded(module, nvenc, hevc, codec, rate):
+    source = module.microscope_preview_source(nvenc=nvenc, hevc=hevc)
+    assert source.startswith("ffmpeg:http://127.0.0.1:8770/api/camera/microscope/full.mjpeg#input=")
+    # go2rtc NewProducer defers any URL containing {input}, before ffmpeg sees it.
+    assert "{input}" not in source
+    assert "#input=microscope_mjpeg#" in source
+    assert f"#video={'h265' if hevc else 'h264'}/microscope#" in source
+    assert source.endswith(f"#bitrate={rate}")
+    templates = module.microscope_preview_templates(nvenc=nvenc)
+    assert "-f mpjpeg" in templates and "-i {input}" in templates
+    assert "setpts=(RTCTIME-RTCSTART)/1000" in templates
+    assert "-enc_time_base:v 1/1000" in templates
+    assert f"-c:v {codec}" in templates
+    assert "-level:v 4.1" not in templates and "scale=" not in templates
+    assert "-fps_mode passthrough" in templates
+    rendered = module.render_go2rtc(DEFAULT_CAMERAS, nvenc=nvenc)
+    assert templates in rendered
+    assert "  microscope: http://127.0.0.1:8770/api/camera/microscope/mjpeg\n" in rendered
+    shared = module.H264_NVENC if nvenc else module.H264_X264
+    assert shared in rendered and "-level:v 4.1" in shared
+    for number in (1, 2):
+        assert (
+            f"camera{number}_h264: ffmpeg:camera{number}#video=h264#bitrate={3 if nvenc else 4}M\n"
+            in rendered
+        )
+        if nvenc:
+            assert f"camera{number}_h265: ffmpeg:camera{number}#video=h265#bitrate=2M\n" in rendered
 
 
 def test_nvenc_gives_a_large_camera_an_h265_preview_with_arrival_timestamps(module):
-    modes = [(3840, 2160, 30), (1280, 720, 30), (2560, 1440, 30)]
-    rendered = module.render_go2rtc(DEVICES, modes=modes, nvenc=True, side="camera3")
+    configured = camera_configuration(
+        {
+            "MG400_CAMERA_DEVICES": ",".join(DEVICES),
+            "MG400_CAMERA_MODES": "3840x2160@30,1280x720@30,2560x1440@30",
+        }
+    )
+    rendered = module.render_go2rtc(configured, nvenc=True)
     # RTP cannot carry a 3840 pixel wide JPEG: the encoder reads the MJPEG stream over HTTP.
     assert (
         "  camera1_h265: ffmpeg:http://127.0.0.1:1984/api/stream.mjpeg?src=camera1"
         "#input=mjpeg#video=h265#bitrate=3M\n"
     ) in rendered
     assert "camera1_h264" not in rendered and "camera1: video\n" not in rendered
-    # The microscope side stream runs only during an objective switch.
-    assert "camera3_h265" not in rendered
+    assert "camera3" not in rendered
     mjpeg = next(line for line in rendered.splitlines() if line.startswith("  mjpeg: "))
     assert "-f mpjpeg" in mjpeg and "-i {input}" in mjpeg
     assert "setpts=(RTCTIME-RTCSTART)/1000" in mjpeg and "-enc_time_base:v 1/1000" in mjpeg
-    without_nvenc = module.render_go2rtc(DEVICES, modes=modes)
+    without_nvenc = module.render_go2rtc(configured)
     assert "camera1_h265" not in without_nvenc and "  mjpeg: " not in without_nvenc
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
-def test_camera_configuration_renders_exact_device_count(module, count):
+def test_camera_configuration_renders_active_slots_only(module, count):
     devices = [f"/dev/v4l/by-path/offline-{number}-video-index0" for number in range(count)]
-    assert module.camera_devices(",".join(devices)) == devices
-    rendered = module.render_go2rtc(devices)
-    assert rendered.count("v4l2:device?video=") == count
-    for number, device in enumerate(devices, 1):
+    active = {n: devices[n - 1] for n in (1, 2, 4, 5) if n <= count}
+    assert camera_devices(",".join(devices)) == list(active.values())
+    configured = camera_configuration({"MG400_CAMERA_DEVICES": ",".join(devices)})
+    rendered = module.render_go2rtc(configured)
+    assert rendered.count("v4l2:device?video=") == len(active)
+    assert "camera3" not in rendered
+    for number, device in active.items():
         assert f"camera{number}: v4l2:device?video={device}" in rendered
         assert f"camera{number}: video\n" in rendered
         assert f"  camera{number}_h264: ffmpeg:camera{number}#video=h264#bitrate=4M\n" in rendered
@@ -1779,11 +1835,11 @@ def test_camera_configuration_renders_exact_device_count(module, count):
     assert "-c:v libx264" in h264 and "-fps_mode passthrough" in h264
     assert "-enc_time_base:v 1/90000" in h264
     assert "-x264-params fps=30" in h264 and "-force_key_frames expr:gte(t,n_forced)" in h264
-    assert "preload:\n" + "".join(f"  camera{n}: video\n" for n in range(1, count + 1)) in rendered
+    assert "preload:\n" + "".join(f"  camera{n}: video\n" for n in active) in rendered
     # go2rtc reads the microscope preview only for an H.264 viewer: it is not preloaded.
     assert rendered.endswith(
         "  microscope: http://127.0.0.1:8770/api/camera/microscope/mjpeg\n"
-        "  microscope_h264: ffmpeg:microscope#video=h264#bitrate=3M\n"
+        f"  microscope_h264: {module.microscope_preview_source()}\n"
     )
     assert "microscope: video" not in rendered
 
@@ -1809,8 +1865,11 @@ def test_camera_configuration_renders_exact_device_count(module, count):
     ],
 )
 def test_only_descriptor_approved_mjpeg_modes_render_and_large_streams_stay_idle(module, mode):
-    rendered = module.render_go2rtc(DEVICES[:1], modes=[mode])
     width, height, fps = mode
+    configured = camera_configuration(
+        {"MG400_CAMERA_DEVICES": DEVICES[0], "MG400_CAMERA_MODES": f"{width}x{height}@{fps}"}
+    )
+    rendered = module.render_go2rtc(configured)
     assert f"input_format=mjpeg&video_size={width}x{height}&framerate={fps}" in rendered
     if width <= 1280 and height <= 720:
         assert "preload:\n  camera1: video\n" in rendered
@@ -1856,23 +1915,23 @@ def test_camera_modes_refuse_legacy_size_conflict_before_changes(host):
     assert not host.data.exists() and not host.units.exists()
 
 
-def test_four_camera_modes_preserve_side_and_tray_without_preloading_large_streams(module):
-    devices = [*DEVICES, "/dev/v4l/by-path/offline-tray-video-index0"]
+def test_camera_four_keeps_its_mode_without_preloading_large_mjpeg_streams(module):
+    devices = [*DEVICES, "/dev/v4l/by-path/offline-crucible-video-index0"]
     settings = {
         "MG400_CAMERA_DEVICES": ",".join(devices),
         "MG400_MICROSCOPE_SIDE_STREAM": "camera3",
     }
     default = module.camera_configuration(settings)
-    assert default.modes == ((1280, 720, 30), (1280, 720, 30), (3840, 2160, 30), (1280, 720, 30))
+    assert default.modes == ((1280, 720, 30),) * 3
     settings["MG400_CAMERA_MODES"] = "640x480@30,640x480@30,3840x2160@30,1600x1200@30"
     configured = module.camera_configuration(settings)
     assert configured.preloaded == ("camera1", "camera2")
-    rendered = module.render_go2rtc(devices, modes=configured.modes)
-    assert "camera3: video\n" not in rendered and "camera4: video\n" not in rendered
+    rendered = module.render_go2rtc(configured)
+    assert "camera3" not in rendered and "camera4: video\n" not in rendered
     assert "camera1_h264: ffmpeg:camera1#video=h264#bitrate=2M\n" in rendered
     assert "camera2_h264: ffmpeg:camera2#video=h264#bitrate=2M\n" in rendered
-    assert "camera3_h264" not in rendered and "camera4_h264" not in rendered
-    assert "video_size=3840x2160&framerate=30" in rendered
+    assert "camera4_h264" not in rendered
+    assert "video_size=3840x2160&framerate=30" not in rendered
     assert (
         f"camera4: v4l2:device?video={devices[3]}&input_format=mjpeg&video_size=1600x1200"
         in rendered
@@ -1881,19 +1940,19 @@ def test_four_camera_modes_preserve_side_and_tray_without_preloading_large_strea
 
 def test_fifth_camera_is_the_wrist_camera_by_its_serial(module):
     wrist = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0"
-    devices = [*DEVICES, "/dev/v4l/by-path/offline-tray-video-index0", wrist]
+    devices = [*DEVICES, "/dev/v4l/by-path/offline-crucible-video-index0", wrist]
     configured = module.camera_configuration({"MG400_CAMERA_DEVICES": ",".join(devices)})
     assert configured.streams[-1] == "camera5" and "camera5" in configured.preloaded
     assert configured.still_mode(4) == (4000, 3000, 15)
     assert configured.still_mode(5) == (3840, 2160, 30)
-    rendered = module.render_go2rtc(devices, modes=configured.modes, nvenc=True)
+    rendered = module.render_go2rtc(configured, nvenc=True)
     assert (
         f"  camera5: v4l2:device?video={wrist}&input_format=mjpeg&video_size=1280x720" in rendered
     )
     assert "  camera5_h265: ffmpeg:camera5#video=h265#bitrate=2M\n" in rendered
     assert "  camera5: video\n" in rendered
     with pytest.raises(ValueError, match="Invalid camera device path"):
-        module.camera_devices("/dev/v4l/by-id/usb camera-video-index0")
+        camera_devices("/dev/v4l/by-id/usb camera-video-index0")
 
 
 CRUCIBLE = (
@@ -1906,11 +1965,11 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
     devices = [*DEVICES, CRUCIBLE, wrist]
     configured = module.camera_configuration({"MG400_CAMERA_DEVICES": ",".join(devices)})
     # The crucible camera sends YUYV only. It is not the wrist camera, although it has a by-id name.
-    assert configured.modes[3] == (1920, 1080, 30) and configured.wrist == (wrist,)
+    assert configured.mode(4) == (1920, 1080, 30) and configured.wrist == (wrist,)
     # A stream stop can hang the crucible camera's firmware, so go2rtc holds it open.
     assert "camera4" not in configured.preloaded and "camera4" in configured.held
     assert configured.still_mode(4) == (3840, 2160, 15)
-    rendered = module.render_go2rtc(devices, modes=configured.modes, nvenc=True)
+    rendered = module.render_go2rtc(configured, nvenc=True)
     assert (
         "  camera4: exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
         f" -video_size 1920x1080 -framerate 30 -i {CRUCIBLE}"
@@ -1924,7 +1983,7 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
     assert "  camera4: video\n  camera5: video\nstreams:\n" in rendered
     settings = {"MG400_CAMERA_DEVICES": ",".join(devices)}
     settings["MG400_CAMERA_MODES"] = "1280x720@30,1280x720@30,1280x720@30,1280x720@90,1280x720@30"
-    assert module.camera_configuration(settings).modes[3] == (1280, 720, 90)
+    assert module.camera_configuration(settings).mode(4) == (1280, 720, 90)
     # An AC410 mode that the crucible camera does not offer, and the reverse, are refused.
     settings["MG400_CAMERA_MODES"] = "1280x720@30,1280x720@30,1280x720@30,1600x1200@30,1280x720@30"
     with pytest.raises(ValueError, match="crucible camera YUYV mode"):
@@ -1947,29 +2006,36 @@ def test_fourth_camera_is_the_yuyv_crucible_camera(module):
         f",{DEVICES[0]}",
     ],
 )
-def test_camera_devices_require_distinct_complete_stable_paths(module, value):
+def test_camera_devices_require_distinct_complete_stable_paths(value):
     with pytest.raises(ValueError):
-        module.camera_devices(value)
+        camera_devices(value)
 
 
-def test_go2rtc_holds_the_wrist_camera_open_at_a_large_mode(module):
+def test_go2rtc_keeps_yuyv_crucible_and_mjpeg_wrist_open_at_large_modes(module):
     wrist = "/dev/v4l/by-id/usb-HDMI_3.0_USB_Camera_HDMI_USB_Camera_2023121018-video-index0"
-    devices = [DEVICES[0], DEVICES[1], wrist]
+    devices = [*DEVICES[:2], "", CRUCIBLE, wrist]
     configured = module.camera_configuration(
         {
             "MG400_CAMERA_DEVICES": ",".join(devices),
-            "MG400_CAMERA_MODES": "3840x2160@30,1280x720@30,3840x2160@30",
+            "MG400_CAMERA_MODES": "3840x2160@30,1280x720@30,,1920x1080@30,3840x2160@30",
         }
     )
-    assert configured.preloaded == ("camera2",) and configured.held == ("camera2", "camera3")
-    rendered = module.render_go2rtc(devices, modes=configured.modes, nvenc=True)
-    assert "preload:\n  camera2: video\n  camera3: video\nstreams:\n" in rendered
-    assert f"  camera3: v4l2:device?video={wrist}&input_format=mjpeg&video_size=3840" in rendered
+    assert configured.preloaded == ("camera2",) and configured.wrist == (wrist,)
+    rendered = module.render_go2rtc(configured, nvenc=True)
+    assert "preload:\n  camera2: video\n  camera4: video\n  camera5: video\nstreams:\n" in rendered
+    assert "camera3" not in rendered
+    assert (
+        "  camera4: exec:ffmpeg -hide_banner -loglevel error -f v4l2 -input_format yuyv422"
+        f" -video_size 1920x1080 -framerate 30 -i {CRUCIBLE}"
+        " -c:v mjpeg -q:v 3 -pix_fmt yuvj420p -f mjpeg -#killsignal=15#killtimeout=5\n"
+    ) in rendered
+    assert f"  camera5: v4l2:device?video={wrist}&input_format=mjpeg&video_size=3840" in rendered
     # The wrist preview shows what the arm sees and keeps 6 Mbit/s. Other large previews get
     # 3 Mbit/s, so that all previews fit the VPN link.
     assert "api/stream.mjpeg?src=camera1#input=mjpeg#video=h265#bitrate=3M\n" in rendered
-    assert "api/stream.mjpeg?src=camera3#input=mjpeg#video=h265#bitrate=6M\n" in rendered
-    assert "camera3_h264" not in rendered
+    assert "api/stream.mjpeg?src=camera4#input=mjpeg#video=h265#bitrate=3M\n" in rendered
+    assert "api/stream.mjpeg?src=camera5#input=mjpeg#video=h265#bitrate=6M\n" in rendered
+    assert "camera4_h264" not in rendered and "camera5_h264" not in rendered
 
 
 def test_enabled_thermal_installs_private_roi_directory_group_and_usb_rule(
@@ -2082,7 +2148,7 @@ def test_installed_stage_directory_supports_atomic_reference_teaching(host, monk
     monkeypatch.setattr(os, "geteuid", lambda: writer_uid)
     data = geometry_data(demo_geometry())
     data["motors"]["insert"]["reference"] = dict(
-        stream="camera3", marker=12, pixel=[10, 10], tolerance_px=2
+        stream="camera2", marker=12, pixel=[10, 10], tolerance_px=2
     )
     geometry = parse_geometry(data)
     path = directory / "stage.toml"
@@ -2116,8 +2182,8 @@ def test_microscope_installs_by_default_with_sdk_udev_private_data_and_runtime(
     assert library.read_bytes() == toupcam_library.read_bytes()
     assert mode(library) == 0o755 and host.owner(library) == (0, 0)
     settings = module.parse_settings(host.settings.read_text())
-    for key in ("SERIAL", "SIDE_STREAM"):
-        assert settings["MG400_MICROSCOPE_" + key] == ""
+    assert settings["MG400_MICROSCOPE_SERIAL"] == ""
+    assert "MG400_MICROSCOPE_SIDE_STREAM" not in settings
     # The focus limits, clearance and turret window are fixed in code.
     for key in ("SWITCH_FOCUS", "HOME_SWITCH", "FOCUS_LIMITS", "NUDGE_STEPS"):
         assert "MG400_MICROSCOPE_" + key not in settings
@@ -2199,6 +2265,8 @@ def test_microscope_upgrade_preserves_library_data_and_measured_settings(
     microscope_library_owner(module, monkeypatch, library)
     values = dict(SERIAL="/dev/serial/by-id/usb-microscope", SIDE_STREAM="camera3")
     lines = host.settings.read_text().splitlines()
+    assert "MG400_MICROSCOPE_SIDE_STREAM=" not in lines
+    lines.append("MG400_MICROSCOPE_SIDE_STREAM=camera3")
     for index, line in enumerate(lines):
         for key, value in values.items():
             if line.startswith(f"MG400_MICROSCOPE_{key}="):

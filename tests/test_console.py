@@ -273,6 +273,26 @@ def test_shell_and_apis_need_no_token(rig):
     assert foreign.status_code == 200
 
 
+def test_motion_and_sample_search_load_their_own_helpers_before_each_workspace(rig):
+    html = rig.client.get("/lab/").get_data(as_text=True)
+    for workspace, helpers in {
+        "motion": ("ruler", "stage-map", "arm-view"),
+        "sample-search": (
+            "sample-search-jog",
+            "sample-search-matching",
+            "sample-search-scan",
+            "sample-search-profiles",
+            "sample-search-window",
+        ),
+    }.items():
+        start = html.index(f'src="/lab/console-static/{workspace}.js"')
+        for helper in helpers:
+            path = f"/lab/console-static/{helper}.js"
+            assert html.count(f'src="{path}"') == 1
+            assert html.index(f'src="{path}"') < start
+            assert rig.client.get(path).status_code == 200
+
+
 def test_state_reports_frame_data_without_secrets(rig):
     response = rig.client.get("/lab/api/console/state", headers=headers())
     assert response.status_code == 200
@@ -283,6 +303,7 @@ def test_state_reports_frame_data_without_secrets(rig):
         "motion",
         "cameras",
         "process",
+        "sample-search",
         "sample-transfer",
         "twin",
         "agent-connect",
@@ -652,6 +673,7 @@ def test_workspace_registry_needs_unique_ids_and_both_titles():
         ("motion", 20),
         ("cameras", 30),
         ("process", 40),
+        ("sample-search", 45),
         ("sample-transfer", 50),
         ("twin", 60),
         ("agent-connect", 90),

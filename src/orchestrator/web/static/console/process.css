@@ -27,7 +27,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-layout { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 #ws-process .pr-card { min-width: 0; gap: 12px; padding: 12px 12px 14px; border: 0; border-radius: 20px; background: var(--pr-card); box-shadow: var(--pr-shadow); }
 #ws-process .pr-card > * { margin-left: 4px; margin-right: 4px; }
-#ws-process .pr-card > .pr-preview { margin: 0; }
 #ws-process .pr-scope { flex: 711 1 640px; }
 #ws-process .pr-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--lc-fill); align-self: flex-start; }
 #ws-process .pr-tab { border: 0; border-radius: 9px; background: transparent; color: var(--lc-text-2); min-height: 38px; padding: 8px 18px; font: inherit; font-size: 14px; cursor: pointer; }
@@ -38,7 +37,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-power-enabled { background: var(--lc-action-soft); color: var(--lc-action); }
 #ws-process .pr-power-sleeping { opacity: .75; }
 #ws-process .pr-profile-note { padding: 10px 12px; border-radius: 10px; background: var(--lc-warn-soft); color: var(--lc-warn); font-size: 13px; line-height: 1.5; margin: 0; }
-#ws-process .pr-visual { color: var(--lc-text-2); font-size: 13px; font-variant-numeric: tabular-nums; margin: 0; }
 #ws-process .pr-focus-actions { padding-top: 8px; }
 #ws-process .pr-scope [hidden] { display: none !important; }
 #ws-process .pr-furnace { flex: 649 1 420px; }
@@ -47,6 +45,21 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #ws-process .pr-end { align-items: flex-end; }
 #ws-process .pr-push { flex: 1 1 0; }
+#ws-process .pr-camera-controls { margin-top: -4px; }
+#ws-process .pr-camera-fields { display: grid; grid-template-columns: repeat(2, minmax(130px, 1fr)); gap: 12px; max-width: 560px; }
+#ws-process .pr-camera-fields .pr-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#ws-process .pr-camera-fields .pr-input { width: 100%; box-sizing: border-box; }
+#ws-process .pr-camera-auto { display: inline-flex; align-items: center; gap: 8px; }
+#ws-process .pr-camera-auto input { width: 18px; height: 18px; accent-color: var(--pr-action); }
+#ws-process [data-role="camera-readback"] { overflow-wrap: anywhere; }
+#ws-process .pr-stabilization { display: inline-flex; align-items: center; gap: 10px; }
+#ws-process .pr-stab-state { min-width: 2ch; color: var(--pr-text-2); font-weight: 400; }
+#ws-process .pr-stab-track { position: relative; width: 36px; height: 22px; flex: 0 0 36px; border-radius: 12px; background: var(--pr-count); transition: background-color 120ms ease-out; }
+#ws-process .pr-stab-track::after { content: ""; position: absolute; width: 16px; height: 16px; top: 3px; left: 3px; border-radius: 50%; background: var(--pr-card); transition: transform 120ms ease-out; }
+#ws-process .pr-stabilization[aria-checked="true"] .pr-stab-track { background: var(--pr-action); }
+#ws-process .pr-stabilization[aria-checked="true"] .pr-stab-track::after { transform: translateX(14px); background: var(--pr-on-action); }
+#ws-process .pr-stabilization:not([aria-checked]) .pr-stab-track { background: transparent; box-shadow: inset 0 0 0 1px var(--pr-count); }
+#ws-process .pr-stabilization:not([aria-checked]) .pr-stab-track::after { display: none; }
 #ws-process .pr-block { display: flex; flex-direction: column; gap: 8px; }
 #ws-process .pr-doubt { color: var(--pr-warn); }
 #ws-process .pr-strong { font-weight: 700; }
@@ -55,10 +68,13 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* Notes. */
 #ws-process .pr-note { padding: 12px 14px; border: 0; border-radius: 16px; background: var(--pr-stop-soft); color: var(--pr-text); }
 #ws-process .pr-warn { margin: 0; color: var(--pr-warn); font-size: 13px; }
+#ws-process .pr-message { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#ws-process .pr-message > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+#ws-process .pr-message[hidden] { display: none; }
 #ws-process .pr-workspace > .pr-warn { align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: var(--pr-warn-soft); font-size: 12px; font-weight: 600; }
 
 /* Buttons: soft fills, no borders; blue only for the primary action and for what is on. */
-#ws-process .lc-button, #ws-process .lc-danger, #ws-process .lc-stop, #ws-process .pr-seg-button, #ws-process .pr-step-button {
+#ws-process .lc-button, #ws-process .lc-danger, #ws-process .lc-stop, #ws-process .pr-step-button {
   font: inherit; font-size: 14px; font-weight: 600; border: 0; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease-out, transform 120ms ease-out;
 }
 #ws-process .lc-button { min-height: 40px; padding: 0 14px; border-radius: 12px; background: var(--pr-fill); color: var(--pr-text); }
@@ -77,8 +93,7 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* A stop is never disabled; keep it at full strength in every state. */
 #ws-process [data-role^="stop-"]:disabled, #ws-process [data-role^="close-gas-"]:disabled { opacity: 1; }
 
-/* Preview: 1 view at a time in a dark well. The view tabs, the state badge and the tile buttons sit on the media. */
-#ws-process .pr-preview { position: relative; }
+/* The microscope preview shows the state badge and tile buttons over the image. */
 #ws-process .pr-pane { position: relative; aspect-ratio: 16 / 10; max-height: max(300px, calc(100vh - var(--lc-top, 110px) - 360px)); width: 100%; overflow: hidden; border-radius: 16px; background: var(--pr-well); }
 #ws-process .pr-pane .lcam-tile { position: absolute; inset: 0; border: 0; border-radius: 0; background: transparent; }
 #ws-process .pr-pane .lcam-stage { position: absolute; inset: 0; aspect-ratio: auto; background: var(--pr-well); cursor: default; }
@@ -99,10 +114,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-pane .lcam-buttons { position: absolute; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 6px; }
 #ws-process .pr-pane .lcam-buttons .lc-button { min-height: 32px; padding: 0 12px; border-radius: 10px; background: var(--pr-well-chip); color: var(--pr-text); font-size: 13px; }
 #ws-process .pr-pane .lcam-buttons .lc-button:hover:not(:disabled) { background: var(--lc-well-chip-hover); }
-#ws-process .pr-seg { position: absolute; top: 8px; left: 8px; z-index: 4; display: flex; flex-wrap: wrap; gap: 6px; }
-#ws-process .pr-seg-button { min-height: 32px; padding: 0 12px; border-radius: 10px; background: var(--pr-well-chip); color: var(--pr-text); font-size: 13px; }
-#ws-process .pr-seg-button:hover { background: var(--lc-well-chip-hover); }
-#ws-process .pr-seg-button[aria-pressed="true"], #ws-process .pr-seg-button[aria-pressed="true"]:hover { background: var(--pr-action); color: var(--pr-on-action); }
 /* Without the Cameras workspace a view shows its state word on a centered chip. */
 #ws-process .pr-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--pr-well); }
 #ws-process .pr-view-name { padding: 4px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.12); color: var(--pr-well-text); font-size: 13px; font-weight: 600; }
@@ -111,6 +122,12 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* Objective and focus: 1 labelled band under the preview. */
 #ws-process .pr-band { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 12px 16px; }
 #ws-process .pr-band-label { min-height: 42px; display: flex; align-items: center; font-size: 14px; font-weight: 700; }
+#ws-process .pr-lens-offset { display: grid; gap: 8px; min-width: 0; padding: 12px; background: var(--pr-surface); border-radius: 14px; }
+#ws-process .pr-lens-offset .pr-field { min-width: 0; max-width: 100%; }
+#ws-process .pr-lens-offset .pr-offset-profile { flex: 1 1 195px; }
+#ws-process .pr-lens-offset select.pr-input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+#ws-process .pr-lens-offset > span, #ws-process .pr-lens-offset .pr-mono { font-size: 13px; color: var(--pr-text-2); }
+#ws-process .pr-lens-offset > .pr-offset-done { color: var(--pr-ok); }
 #ws-process .pr-objectives { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 4px; padding: 3px; border-radius: 12px; background: var(--pr-fill); }
 #ws-process .pr-objective { min-height: 36px; border-radius: 8px; background: transparent; font-variant-numeric: tabular-nums; }
 #ws-process .pr-objective:hover:not(:disabled) { background: var(--pr-card); }

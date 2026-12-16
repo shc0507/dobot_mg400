@@ -22,7 +22,7 @@
 | `src/toupcam_camera`, `src/cameras`, `src/microscope` | 共用 Toupcam 支持、UVC 摄像头和显微镜控制 |
 | `src/orchestrator` | 配方、运行记录和 AI Chemistry Console |
 | `apps/control_panel`, `apps/layout-studio`, `recipes`, `config`, `deploy` | 机器人服务、离线布局编辑器、TOML 配方、配置和安装 |
-| `firmware/stage-controller-v3`, `firmware/microscope-motion-v2`, `firmware/pressure-sensor` | 当前位移台、显微镜和压力传感器固件 |
+| `firmware/stage-controller-v3`, `firmware/microscope-motion-v3`, `firmware/pressure-sensor` | 当前位移台、显微镜和压力传感器固件 |
 | `firmware/legacy-firmware` | 旧版位移台和显微镜固件 |
 | `docs`, `docs/adr`, `docs/agents`, `tests` | 人员指南、决定、智能体流程和离线测试 |
 

@@ -7,6 +7,10 @@ sends only YUYV: ffmpeg encodes its frames to MJPEG for go2rtc.
 import re
 from dataclasses import dataclass
 
+# Public numbers also identify the slots in the host's comma-separated lists.
+# The retired third slot can be blank or contain legacy settings. Never renumber
+# Crucible (4) or Wrist (5) when omitting it.
+ACTIVE_CAMERA_NUMBERS = (1, 2, 4, 5)
 MJPEG_MODES = frozenset(
     {
         (1920, 1080, 60),
@@ -91,20 +95,30 @@ def _text(value, name):
     return value.strip()
 
 
-def camera_devices(value):
-    """Return 1–5 distinct stable device paths, or an empty list for cameras off."""
+def _device_slots(value):
     value = _text(value, "MG400_CAMERA_DEVICES")
     if not value:
         return []
     devices = [part.strip() for part in value.split(",")]
     if not 1 <= len(devices) <= 5:
-        raise ValueError("MG400_CAMERA_DEVICES must list 1 to 5 devices or none.")
-    for device in devices:
+        raise ValueError("MG400_CAMERA_DEVICES must list 1 to 5 slots or none.")
+    for number, device in enumerate(devices, 1):
+        if number not in ACTIVE_CAMERA_NUMBERS and not device:
+            continue
         if not DEVICE.fullmatch(device) or device.rsplit("/", 1)[-1] in {".", ".."}:
             raise ValueError(f"Invalid camera device path: {device!r}")
     if len(set(devices)) != len(devices):
         raise ValueError("MG400_CAMERA_DEVICES must not repeat a device.")
     return devices
+
+
+def _active(slots):
+    return [slots[n - 1] for n in ACTIVE_CAMERA_NUMBERS if n <= len(slots)]
+
+
+def camera_devices(value):
+    """Return only active stable device paths in public camera order."""
+    return _active(_device_slots(value))
 
 
 @dataclass(frozen=True)
@@ -117,8 +131,12 @@ class CameraConfig:
         return len(self.devices)
 
     @property
+    def numbers(self):
+        return ACTIVE_CAMERA_NUMBERS[: self.count]
+
+    @property
     def streams(self):
-        return tuple(f"camera{number}" for number in range(1, self.count + 1))
+        return tuple(f"camera{number}" for number in self.numbers)
 
     @property
     def preloaded(self):
@@ -130,7 +148,7 @@ class CameraConfig:
 
     @property
     def wrist(self):
-        """The devices with a by-id name, except the crucible camera: the wrist camera."""
+        """Only the wrist camera needs a USB reset before reopening."""
         return tuple(
             device
             for device in self.devices
@@ -151,61 +169,50 @@ class CameraConfig:
             if stream in self.preloaded or device in self.wrist or yuyv(device)
         )
 
-    def large(self, side=""):
-        """Streams above 1280x720 that a viewer starts. The microscope side stream is not one."""
-        return tuple(
-            stream for stream in self.streams if stream not in self.preloaded and stream != side
-        )
+    def large(self):
+        """Streams above 1280x720."""
+        return tuple(stream for stream in self.streams if stream not in self.preloaded)
+
+    def _index(self, camera):
+        if type(camera) is not int or camera not in self.numbers:
+            raise ValueError("Camera must identify a configured stream.")
+        return self.numbers.index(camera)
 
     def mode(self, camera):
-        if type(camera) is not int or not 1 <= camera <= self.count:
-            raise ValueError("Camera must identify a configured stream.")
-        return self.modes[camera - 1]
+        return self.modes[self._index(camera)]
 
     def still_mode(self, camera):
-        """The mode of a full-resolution still. A camera above 1280x720 keeps its own mode."""
-        mode = self.mode(camera)
-        device = self.devices[camera - 1]
+        """Use 4K for the Arducam and retain the existing mode of large MJPEG cameras."""
+        index = self._index(camera)
+        device = self.devices[index]
         if yuyv(device):
             return YUYV_STILL_MODE
-        if self.streams[camera - 1] not in self.preloaded:
-            return mode
+        if self.streams[index] not in self.preloaded:
+            return self.modes[index]
         return WRIST_STILL_MODE if device in self.wrist else STILL_MODE
 
 
 def camera_configuration(settings):
     """Resolve the authoritative mode list or the compatible legacy size settings."""
-    devices = tuple(camera_devices(settings.get("MG400_CAMERA_DEVICES", "")))
+    slots = _device_slots(settings.get("MG400_CAMERA_DEVICES", ""))
+    devices = tuple(_active(slots))
     modes = _text(settings.get("MG400_CAMERA_MODES", ""), "MG400_CAMERA_MODES")
     sizes = _text(settings.get("MG400_CAMERA_CAPTURE_SIZES", ""), "MG400_CAMERA_CAPTURE_SIZES")
-    side = _text(settings.get("MG400_MICROSCOPE_SIDE_STREAM", ""), "MG400_MICROSCOPE_SIDE_STREAM")
     if modes and sizes:
         raise ValueError("MG400_CAMERA_MODES and MG400_CAMERA_CAPTURE_SIZES cannot both be set.")
     if not devices:
         if modes or sizes:
             raise ValueError("Camera modes and capture sizes require configured camera devices.")
         return CameraConfig((), ())
-    streams = tuple(f"camera{number}" for number in range(1, len(devices) + 1))
-    if side and side not in streams:
-        raise ValueError("MG400_MICROSCOPE_SIDE_STREAM must name a configured camera stream.")
     if not modes and not sizes:
-        return CameraConfig(
-            devices,
-            tuple(
-                YUYV_MODE
-                if yuyv(device)
-                else (3840, 2160, 30)
-                if stream == side
-                else (1280, 720, 30)
-                for stream, device in zip(streams, devices)
-            ),
-        )
+        defaults = tuple(YUYV_MODE if yuyv(device) else (1280, 720, 30) for device in devices)
+        return CameraConfig(devices, defaults)
     parts = [part.strip() for part in (modes or sizes).split(",")]
     name = "MG400_CAMERA_MODES" if modes else "MG400_CAMERA_CAPTURE_SIZES"
-    if len(parts) != len(devices):
-        raise ValueError(f"{name} must give one mode or size per camera device.")
+    if len(parts) != len(slots):
+        raise ValueError(f"{name} must match the device slots. Leave slot 3 blank.")
     parsed = []
-    for part, device in zip(parts, devices):
+    for part, device in zip(_active(parts), devices):
         text = part if modes else part + "@30"
         match = MODE.fullmatch(text)
         mode = tuple(map(int, match.groups())) if match is not None else None

@@ -231,6 +231,52 @@ def test_fault_clear_is_selected_confirmed_and_does_not_move(stage_rig):
     assert result["motors"][1]["available"]
 
 
+@pytest.mark.parametrize("held", [True, False])
+def test_tracking_loss_stops_motion_and_manual_clear_does_not_restart_it(stage_rig, held):
+    controller, transport, clock = stage_rig
+    if held:
+        controller.hold("bottom", "ccw", 0.25, "test-loss-of-tracking", clock())
+    else:
+        controller.move("bottom", "ccw", 0.25, 1)
+    state = transport.motors["bottom"]
+    state.encoder = "untrusted"
+    controller.poll()
+    assert state.mode == "idle" and state.fault == "encoder"
+    assert not transport.moves and not transport.holds
+    with pytest.raises(ControllerError, match="cooldown"):
+        controller.calibrate("bottom", 0.25)
+    transport.commands.clear()
+    controller.clear_fault("bottom")
+    assert transport.commands == ["motor bottom", "clear recover"]
+    clock.advance(3)
+    controller.poll()
+    assert state.position == 0 and state.mode == "idle" and state.fault == "none"
+
+
+@pytest.mark.parametrize("failure", ["legacy_rejection", "magnet", "offline"])
+def test_failed_clear_recovery_does_not_erase_limits_or_retry(stage_rig, monkeypatch, failure):
+    controller, transport, _ = stage_rig
+    state = transport.motors["bottom"]
+    state.encoder, state.fault = "untrusted", "encoder"
+    state.upper_limit_set, state.upper_limit = True, 0.9
+    original = transport.command
+
+    def reject_recovery(command):
+        if command == "clear recover":
+            if failure == "legacy_rejection":
+                transport.commands.append(command)
+                raise CommandRejected("Unsupported recovery command")
+            state.encoder = failure
+        original(command)
+
+    monkeypatch.setattr(transport, "command", reject_recovery)
+    with pytest.raises(CommandRejected):
+        controller.clear_fault("bottom")
+    assert transport.commands == ["motor bottom", "clear recover"]
+    assert state.upper_limit_set and state.upper_limit == 0.9
+    assert state.fault == "encoder" and state.mode == "idle"
+
+
 def test_fault_clear_cannot_interrupt_a_move(stage_rig):
     controller, transport, _ = stage_rig
     controller.move("top", "cw", 0.25, 1)

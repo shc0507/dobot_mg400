@@ -15,7 +15,7 @@
 .aoc-connections { margin-top: 18px; }
 .aoc-boundary { margin: 0 0 16px; color: var(--aoc-muted); font-size: 14px; }
 .aoc-help { color: var(--aoc-muted); font-size: 13px; line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
-.agent-owner-control button { border: 1px solid var(--aoc-line); background: var(--aoc-fill); color: var(--aoc-ink); padding: 10px 14px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; min-height: 40px; }
+.agent-owner-control button:not(.lc-message-dismiss) { border: 1px solid var(--aoc-line); background: var(--aoc-fill); color: var(--aoc-ink); padding: 10px 14px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; min-height: 40px; }
 .agent-owner-control button:hover:not(:disabled) { border-color: var(--aoc-accent); }
 .agent-owner-control button:disabled { opacity: .45; cursor: default; }
 .agent-owner-control button:focus-visible, .agent-owner-control summary:focus-visible { outline: 2px solid var(--aoc-accent); outline-offset: 3px; }
@@ -48,6 +48,8 @@
 .aoc-test-progress { display: grid; gap: 5px; min-height: 72px; padding: 14px 0; }
 .aoc-test-progress .aoc-help { margin: 0; }
 .aoc-error { color: var(--lc-stop, var(--danger, #ac421f)); font-size: 14px; }
+.aoc-message { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; }
+.aoc-message > p, .aoc-message > span { flex: 1 1 220px; }
 .agent-owner-control .aoc-stop, .agent-owner-control .aoc-revoke { color: var(--lc-stop, var(--danger, #ac421f)); }
 .agent-owner-control .agent-stop-panel h3 { margin: 0 0 12px; font-size: 19px; }
 .agent-owner-control .stop-history { margin-top: 18px; }
@@ -66,5 +68,5 @@
   .aoc-client { padding: 14px; }
   .aoc-client-info { flex-basis: 100%; }
   .aoc-actions { gap: 8px; }
-  .agent-owner-control button { padding: 10px 12px; }
+  .agent-owner-control button:not(.lc-message-dismiss) { padding: 10px 12px; }
 }

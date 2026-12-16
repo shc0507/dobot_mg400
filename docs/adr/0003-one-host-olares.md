@@ -30,9 +30,9 @@
 - `MG400_OPTIONAL_SERVICES` 选择可选服务。安装器仅准备选中的服务。多数服务使用 `/opt/mg400/.venv`，视觉使用 `/opt/mg400/.venv-vision`。
 - 模型、校准、示教工位、工具偏移、位移台配置、热成像区域、炉子状态、运行记录和录像均存于 `/var/lib/mg400`。
 - `/var/lib/mg400` 为 `0:1000`，权限 `0750`。其数据目录为 `1000:1000`，权限 `0750`，文件权限为 `0640` 或 `0600`。私有目录 `locks`、`camera`、`stage` 和 `calibration/cameras` 的权限为 `0700`。安装器创建数据目录。
-- USB 清单记录设备名称、VID:PID、稳定路径、集线器及端口和服务。设备身份使用 `/dev/serial/by-id/` 和 `/dev/v4l/by-path/`。
-- 使用 2 个 USB 集线器。原自供电集线器通过 USB 2 根端口 `12` 连接 `camera1`、热像仪和控制器。Toupcam 摄像头、坩埚摄像头（`camera4`）和腕部摄像头（`camera5`）接在其 USB 3 侧。第二个集线器由 USB 总线供电，通过 USB 2 根端口 `6` 连接 `camera2` 和 `camera3`。不得重置任一共用集线器。
-- 各摄像头保持固定集线器端口。AC410 摄像头共用序列号。稳定设备名必须区分端口，也用于替换后的 Angetube `camera1`。
+- USB 清单记录设备名称、VID:PID、稳定路径、集线器及端口和服务。设备身份使用 `/dev/serial/by-id/`、`/dev/v4l/by-path/` 和 `/dev/v4l/by-id/`。
+- 使用 2 个 USB 集线器。原自供电集线器通过 USB 2 根端口 `12` 连接 `camera1`、热像仪和控制器。Toupcam 摄像头、坩埚摄像头（`camera4`）和腕部摄像头（`camera5`）接在其 USB 3 侧。第二个集线器由 USB 总线供电，通过 USB 2 根端口 `6` 连接 `camera2`。不得重置任一共用集线器。
+- 各摄像头保持固定集线器端口。Angetube 位移台摄像头（`camera1`）和 AC410 插入导轨摄像头（`camera2`）使用端口路径。坩埚摄像头和腕部摄像头使用序列号。
 - 渲染已启用服务的 udev 模板，填写 VID/PID 和 `MODE="0660"`。将 `@SERVICE_GROUP@` 替换为 GID 1000 的组名。以 root 和权限 `0644` 安装 `/etc/udev/rules.d/70-mg400-<name>.rules`。重新载入规则并触发 USB 枚举。
 
 ## 影响

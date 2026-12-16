@@ -10,6 +10,7 @@
 
 namespace Encoders {
 namespace {
+enum class Activity : uint8_t { Active, Stopped, IdleSample };
 struct Axis {
   uint8_t channel;
   bool invert;
@@ -22,6 +23,7 @@ struct Axis {
   unsigned long sampledAt;
   float velocity;
   uint8_t magnetStatus;
+  Activity activity;
 };
 Axis axes[] = {
   {EncoderConfig::BottomChannel, EncoderConfig::BottomInvert},
@@ -66,6 +68,8 @@ bool sample(Axis &axis) { // True only for a fresh sample.
   if (ok) ok = readRegisters(0x0B, &status, 1);
   if (ok) {
     axis.magnetStatus = status;
+    // A bad magnet reading breaks continuity even if the angle read also fails.
+    if ((status & 0x38) != 0x20) axis.trusted = false;
     ok = readRegisters(0x0C, angle, 2);
   }
   const unsigned long now = millis();
@@ -73,10 +77,12 @@ bool sample(Axis &axis) { // True only for a fresh sample.
     // One failed transaction neither loses tracking nor stops motion: keep the last good
     // sample. get() reports untrusted when it is older than MaxGapMs; a later good sample
     // keeps trust only when continuity is provable.
-    if (axis.baseline && now - axis.sampledAt <= EncoderConfig::MaxGapMs) return false;
+    const unsigned long elapsed = now - axis.sampledAt;
+    if (axis.baseline && elapsed <= EncoderConfig::MaxGapMs) return false;
     axis.online = false;
     axis.velocity = 0;
-    if (!axis.baseline) axis.trusted = false; // Offline at start-up: clear before use.
+    if (!axis.baseline || axis.activity != Activity::IdleSample || elapsed > EncoderConfig::MaxIdleGapMs)
+      axis.trusted = false;
     return false;
   }
   const uint16_t raw = (static_cast<uint16_t>(angle[0] & 0x0F) << 8) | angle[1];
@@ -88,13 +94,17 @@ bool sample(Axis &axis) { // True only for a fresh sample.
     axis.velocity = 0;
   } else if (axis.baseline) {
     const unsigned long elapsed = now - axis.sampledAt;
-    if (elapsed > EncoderConfig::MaxGapMs) {
+    long delta = static_cast<long>(raw) - axis.raw;
+    if (delta > 2048) delta -= 4096;
+    else if (delta < -2048) delta += 4096;
+    // Only bridge an entirely idle interruption. Still report stale samples while
+    // waiting, and never promote a previously lost reference to trusted here.
+    if (elapsed > EncoderConfig::MaxGapMs &&
+        (axis.activity != Activity::IdleSample || elapsed > EncoderConfig::MaxIdleGapMs ||
+         labs(delta) > static_cast<long>(2 * EncoderConfig::EncoderNoiseCounts))) {
       axis.trusted = false;
       axis.velocity = 0;
     } else {
-      long delta = static_cast<long>(raw) - axis.raw;
-      if (delta > 2048) delta -= 4096;
-      else if (delta < -2048) delta += 4096;
       // Exactly half a turn has ambiguous direction and cannot be unwrapped.
       if (delta == 2048 || delta == -2048) axis.trusted = false;
       if (axis.invert) delta = -delta;
@@ -113,6 +123,7 @@ bool sample(Axis &axis) { // True only for a fresh sample.
   axis.raw = raw;
   axis.sampledAt = now;
   axis.baseline = axis.magnet;
+  if (axis.activity == Activity::Stopped) axis.activity = Activity::IdleSample;
   return true;
 }
 }
@@ -127,6 +138,7 @@ void begin() {
     axis.trusted = true;
     axis.online = false;
     axis.magnet = false;
+    axis.activity = Activity::Stopped;
     axis.counts = 0;
     axis.velocity = 0;
     axis.raw = 0;
@@ -136,6 +148,12 @@ void begin() {
   }
   nextAxis = 0;
   lastSample = millis();
+}
+
+void setActive(uint8_t index, bool active) {
+  Axis &axis = axes[index];
+  if (active) axis.activity = Activity::Active;
+  else if (axis.activity == Activity::Active) axis.activity = Activity::Stopped;
 }
 
 void update() {
@@ -174,16 +192,16 @@ bool resetPosition(uint8_t index) {
   return refresh(index) && zeroFromSample(index, axes[index].counts);
 }
 
-bool recover(uint8_t index, bool allowRebase) {
+Recovery recover(uint8_t index, bool allowRebase) {
   Axis &axis = axes[index];
   // Take a new hardware sample before accepting a clear; never trust cached health.
-  if (!sample(axis) || !axis.magnet) return false;
-  if (!axis.trusted && !allowRebase) return false;
-  if (!axis.trusted) axis.counts = 0;
+  if ((!sample(axis) && !sample(axis)) || !axis.magnet) return Recovery::Failed;
+  if (axis.trusted) return Recovery::Preserved;
+  if (!allowRebase) return Recovery::Failed;
+  axis.counts = 0;
   axis.trusted = true;
-  axis.baseline = true;
   axis.velocity = 0;
-  return true;
+  return Recovery::Rebased;
 }
 
 const __FlashStringHelper *healthName(Health health) {

@@ -256,6 +256,7 @@ def bundle():
         "last_result",
         "cameras",
         "turret_profile",
+        "turret_encoder",
         "visual_focus",
         "autofocus_run",
         "autofocus_settings",

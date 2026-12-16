@@ -11,7 +11,6 @@ import re
 import select
 import signal
 import stat
-import struct
 import sys
 import threading
 import time
@@ -26,9 +25,6 @@ try:
     import termios
 except ImportError:  # The offline Windows Console imports measured settings only.
     termios = None
-
-from cameras.config import MJPEG_MODES, camera_devices
-from cameras.uvc import USBCamera
 
 from .autofocus import AutoFocuser
 from .light_calibration import LightObjectiveCalibrator, save_light_objective_measurements
@@ -297,9 +293,9 @@ class TerminalOperator:
 class SupervisedSession:
     """One nonrenewable operator session around already admitted fake or real owners."""
 
-    def __init__(self, motor, camera, side, reference, operator, *, cancel_event=None):
+    def __init__(self, motor, camera, reference, operator, *, cancel_event=None):
         self._raw_motor = motor
-        self._owners = (camera, side)
+        self._raw_camera = camera
         self.reference, self.operator = reference, operator
         self.cancel_event = cancel_event or threading.Event()
         self._session = motor.session
@@ -311,14 +307,13 @@ class SupervisedSession:
         self._abort_lock = threading.Lock()
         self._quit = threading.Event()
         self._watcher = None
-        self._frame_progress = {}
+        self._frame_progress = None
         self._nudge_window = 0
         self._turret_units = None
         self._setup_worker = None
         self._setup_complete = False
         self.motor = GuardedMotor(self)
         self.camera = GuardedCamera(self, camera)
-        self.side = GuardedCamera(self, side) if side is not None else None
 
     @property
     def failure(self):
@@ -364,14 +359,11 @@ class SupervisedSession:
             with self._cause_lock:
                 if revision == self._reference_revision and epoch != reference[1]:
                     reason = "The confirmed focus reference was invalidated"
-        if reason is None and any(
-            owner is not None and not owner.is_open for owner in self._owners
-        ):
-            reason = "An admitted camera owner disconnected"
-        elif reason is None and any(
-            owner is not None and getattr(owner, "last_error", None) for owner in self._owners
-        ):
-            reason = "An admitted camera stream failed"
+        if reason is None and self._raw_camera is not None:
+            if not self._raw_camera.is_open:
+                reason = "An admitted camera owner disconnected"
+            elif getattr(self._raw_camera, "last_error", None):
+                reason = "An admitted camera stream failed"
         if reason is not None:
             self.abort(reason)
             raise SideCaptureCancelled(reason)
@@ -397,21 +389,18 @@ class SupervisedSession:
         self._watcher.start()
 
     def _check_frame_progress(self):
-        # Camera clocks differ (wall time for Toupcam, monotonic for UVC).
-        # Observe advancing frame IDs with our own monotonic clock instead.
+        if self._raw_camera is None:
+            return
         now = time.monotonic()
-        for owner in self._owners:
-            if owner is None:
-                continue
-            packet = owner.get_frame_packet(wait=False, copy=False)
-            identity = validate_packet(packet)[0]
-            previous, changed = self._frame_progress.get(id(owner), (None, now))
-            if previous is not None and identity < previous:
-                raise RuntimeError("An admitted camera restarted its frame sequence")
-            if identity != previous:
-                self._frame_progress[id(owner)] = (identity, now)
-            elif now - changed >= 2.0:
-                raise TimeoutError("An admitted camera frame stream became stale")
+        packet = self._raw_camera.get_frame_packet(wait=False, copy=False)
+        identity = validate_packet(packet)[0]
+        previous, changed = self._frame_progress or (None, now)
+        if previous is not None and identity < previous:
+            raise RuntimeError("An admitted camera restarted its frame sequence")
+        if identity != previous:
+            self._frame_progress = (identity, now)
+        elif now - changed >= 2.0:
+            raise TimeoutError("An admitted camera frame stream became stale")
 
     def finish_watch(self):
         self._quit.set()
@@ -841,248 +830,9 @@ class GuardedMotor:
             raise
 
 
-_V4L2_CAPABILITY = struct.Struct("=16s32s32sIII3I")
-_VIDIOC_QUERYCAP = 0x80685600
-_V4L2_CAP_VIDEO_CAPTURE = 0x00000001
-_V4L2_CAP_STREAMING = 0x04000000
-_V4L2_CAP_DEVICE_CAPS = 0x80000000
-
-
-class NativeUVCCapture:
-    """One directly owned UVC MMAP stream; construction performs no device I/O.
-
-    Forced OpenCV V4L2 uses REQBUFS/MMAP, STREAMON and DQBUF, without read-I/O
-    fallback. A retained UVC queue excludes other capture owners, including
-    go2rtc. It does not exclude control-only handles. Never reconfigure or
-    reopen after admission: OpenCV format/buffer resets release queue ownership.
-    """
-
-    def __init__(self, device, mode, *, video_factory=None, system=None, ioctl=None, cv=None):
-        if camera_devices(device) != [device]:
-            raise ValueError("The native side camera needs one exact stable by-path device")
-        if (
-            not isinstance(mode, tuple)
-            or len(mode) != 3
-            or any(type(value) is not int for value in mode)
-            or mode not in MJPEG_MODES
-        ):
-            raise ValueError("The native side camera needs one supported MJPEG mode")
-        self.device, self.mode = device, mode
-        self._system = os if system is None else system
-        if ioctl is None:
-            try:
-                from fcntl import ioctl
-            except ImportError as exc:
-                raise RuntimeError("Native UVC capture requires Linux") from exc
-        self._ioctl = ioctl
-        self._cv = cv2 if cv is None else cv
-        self._video_factory = self._cv.VideoCapture if video_factory is None else video_factory
-        self._descriptor = None
-        self._capture = None
-        self._identity = None
-        self._capability = None
-        self._attempted = False
-        self._failed = None
-
-    @staticmethod
-    def _device_identity(info):
-        if not stat.S_ISCHR(info.st_mode):
-            raise RuntimeError("The side-camera path must identify a character device")
-        return info.st_dev, info.st_ino, info.st_rdev
-
-    def _query_capability(self):
-        data = bytearray(_V4L2_CAPABILITY.size)
-        self._ioctl(self._descriptor, _VIDIOC_QUERYCAP, data, True)
-        driver, _card, bus, _version, capabilities, device_caps, *_ = _V4L2_CAPABILITY.unpack(data)
-        driver, bus = driver.split(b"\0", 1)[0], bus.split(b"\0", 1)[0]
-        effective = device_caps if capabilities & _V4L2_CAP_DEVICE_CAPS else capabilities
-        required = _V4L2_CAP_VIDEO_CAPTURE | _V4L2_CAP_STREAMING
-        if driver != b"uvcvideo" or not bus or effective & required != required:
-            raise RuntimeError("The side camera must be a uvcvideo capture/streaming node")
-        return driver, bus, effective
-
-    def _check_identity(self):
-        if (
-            self._device_identity(self._system.fstat(self._descriptor)) != self._identity
-            or self._device_identity(self._system.stat(self.device)) != self._identity
-            or self._query_capability() != self._capability
-        ):
-            raise RuntimeError("The owned side-camera identity changed")
-
-    def open(self):
-        if self._attempted:
-            raise RuntimeError("The native side capture cannot be reopened")
-        self._attempted = True
-        try:
-            self._descriptor = self._system.open(
-                self.device, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC
-            )
-            self._identity = self._device_identity(self._system.fstat(self._descriptor))
-            self._capability = self._query_capability()
-            self._check_identity()
-            self._capture = self._video_factory(
-                f"/proc/self/fd/{self._descriptor}", self._cv.CAP_V4L2
-            )
-            capture = self._capture
-            if not capture.isOpened() or capture.getBackendName() != "V4L2":
-                raise RuntimeError("The side camera did not acquire the required V4L2 backend")
-            width, height, fps = self.mode
-            fourcc = self._cv.VideoWriter_fourcc(*"MJPG")
-            for key, value in (
-                (self._cv.CAP_PROP_FOURCC, fourcc),
-                (self._cv.CAP_PROP_FRAME_WIDTH, width),
-                (self._cv.CAP_PROP_FRAME_HEIGHT, height),
-                (self._cv.CAP_PROP_FPS, fps),
-                (self._cv.CAP_PROP_BUFFERSIZE, 1),
-            ):
-                if not capture.set(key, value):
-                    raise RuntimeError("The side camera refused its configured capture mode")
-            for key, expected in (
-                (self._cv.CAP_PROP_FRAME_WIDTH, width),
-                (self._cv.CAP_PROP_FRAME_HEIGHT, height),
-                (self._cv.CAP_PROP_FOURCC, fourcc),
-                (self._cv.CAP_PROP_FPS, fps),
-            ):
-                value = capture.get(key)
-                if not math.isfinite(value) or not math.isclose(
-                    value, expected, rel_tol=0, abs_tol=0.01
-                ):
-                    raise RuntimeError("The side camera did not retain its configured mode")
-            self._check_identity()
-            return self
-        except BaseException:
-            self.release()
-            raise
-
-    def read(self):
-        if self._capture is None or self._failed is not None:
-            raise RuntimeError("The owned side capture is unavailable") from self._failed
-        try:
-            self._check_identity()
-            success, frame = self._capture.read()
-            self._check_identity()
-            width, height, _ = self.mode
-            if (
-                not success
-                or not isinstance(frame, np.ndarray)
-                or frame.dtype != np.uint8
-                or frame.shape != (height, width, 3)
-            ):
-                raise RuntimeError("The owned side camera did not deliver its configured frame")
-            return True, frame
-        except BaseException as error:
-            self._failed = error
-            raise
-
-    def release(self):
-        # The side owner must drain read() first. Keep references if native
-        # release fails, so failed cleanup cannot silently surrender ownership.
-        if self._capture is not None:
-            self._capture.release()
-            self._capture = None
-        if self._descriptor is not None:
-            self._system.close(self._descriptor)
-            self._descriptor = None
-
-
-class NativeSideCamera(USBCamera):
-    """Reuse frame publication while retaining native ownership until reads drain."""
-
-    def __init__(self, device, mode, stream="camera1", *, capture_factory=None, close_timeout=3.0):
-        if not math.isfinite(close_timeout) or close_timeout <= 0:
-            raise ValueError("The reader drain budget must be positive")
-        self.device, self.mode = device, mode
-        self._native_factory = NativeUVCCapture if capture_factory is None else capture_factory
-        self._native_owner = None
-        self._used = False
-        self._close_timeout = close_timeout
-        super().__init__(
-            stream,
-            resolution=mode[:2],
-            fps=mode[2],
-            capture_factory=self._open_capture,
-        )
-
-    @property
-    def description(self):
-        return f"Direct UVC side camera ({self.device})"
-
-    def _open_capture(self, _stream):
-        owner = self._native_factory(self.device, self.mode)
-        self._native_owner = owner
-        return owner.open()
-
-    def open(self):
-        with self._lifecycle:
-            if self._used:
-                if self.is_open and not self._stop_event.is_set() and self.last_error is None:
-                    return self
-                raise RuntimeError("The native side-camera session cannot be reopened")
-            self._used = True
-            self._stop_event = threading.Event()
-            self._error = None
-            self._latest_frame = None
-            self._captured_at = None
-            gate = threading.Event()
-            stop = self._stop_event
-
-            def reader(capture):
-                gate.wait()
-                if not stop.is_set():
-                    self._acquisition_loop(capture, stop)
-
-            try:
-                capture = self._open_capture(self.stream)
-                self._capture = capture
-                self._thread = threading.Thread(
-                    target=reader,
-                    args=(capture,),
-                    name="microscope-native-side-camera",
-                    daemon=True,
-                )
-                self._thread.start()
-                # A start failure may still leave an OS thread about to start.
-                # Admit native reads only after start returns successfully.
-                gate.set()
-            except BaseException:
-                stop.set()
-                gate.set()
-                self.close()
-                raise
-            return self
-
-    def close(self):
-        with self._lifecycle:
-            self._stop_event.set()
-            with self._frame_condition:
-                self._latest_frame = None
-                self._error = RuntimeError("The native side-camera reader is stopping")
-                self._frame_condition.notify_all()
-            if self._thread is not None:
-                if self._thread is threading.current_thread():
-                    raise RuntimeError("The native side-camera reader cannot close itself")
-                # An interrupted start can leave a thread that cannot yet join.
-                # Its cancelled gate prevents a late bootstrap from reading.
-                if self._thread.ident is not None:
-                    self._thread.join(timeout=self._close_timeout)
-                    if self._thread.is_alive():
-                        raise RuntimeError(
-                            "Native side-camera read is still draining; ownership retained"
-                        )
-                self._thread = None
-            owner = self._native_owner
-            if owner is not None:
-                owner.release()
-            with self._frame_condition:
-                self._capture = None
-                self._native_owner = None
-                self._frame_condition.notify_all()
-
-
 @contextmanager
 def supervised_session(
     *,
-    need_side=False,
     resolution=(2592, 1944),
     environ=None,
     operator=None,
@@ -1094,7 +844,6 @@ def supervised_session(
     Factories are a Python test seam, never CLI options. The real defaults open
     native devices only after configuration and terminal validation.
     """
-    from cameras.config import camera_configuration
     from toupcam_camera import MicroscopeCamera
     from toupcam_camera.capture import selection
 
@@ -1113,30 +862,18 @@ def supervised_session(
     ):
         raise ValueError("Invalid microscope resolution")
     selection(settings=settings)  # Pure selection validation, no SDK load.
-    side_args = None
-    if need_side:
-        config = camera_configuration(settings)
-        stream = settings.get("MG400_MICROSCOPE_SIDE_STREAM", "")
-        if stream not in config.streams:
-            raise ValueError("Select the configured physical side camera stream")
-        index = config.streams.index(stream)
-        side_args = (config.devices[index], config.modes[index], stream)
     operator = TerminalOperator() if operator is None else operator
     operator.require_interactive()
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("Supervised commands must run in the terminal's main thread")
     factories = {} if factories is None else factories
-    if set(factories) - {"motor", "camera", "side"}:
+    if set(factories) - {"motor", "camera"}:
         raise ValueError("Unknown supervised device factory")
     motor_factory = factories.get("motor", MotorController)
     camera_factory = factories.get("camera", MicroscopeCamera)
-    # The native side adapter is resolved only when this command needs it.
-    side_factory = factories.get("side")
-    if need_side and side_factory is None:
-        side_factory = NativeSideCamera
     cancel = threading.Event()
     saved_signals = {}
-    motor = camera = side = session = None
+    motor = camera = session = None
     successful = False
 
     def interrupted(_number, _frame):
@@ -1154,18 +891,11 @@ def supervised_session(
         validate_packet(packet)
         if not camera.is_open or camera.last_error is not None:
             raise RuntimeError("Main camera did not establish exclusive live capture")
-        if need_side:
-            side = side_factory(*side_args)
-            side.open()
-            packet = side.get_frame_packet(wait=True, timeout=2.0, copy=False)
-            validate_packet(packet)
-            if not side.is_open or side.last_error is not None:
-                raise RuntimeError("Side camera did not establish exclusive live capture")
         motor = motor_factory()
         motor.connect(serial)
         if motion and not motor.focus_completion:
             raise RuntimeError("Supervised motion requires MIC-01 firmware status and completion")
-        session = SupervisedSession(motor, camera, side, reference, operator, cancel_event=cancel)
+        session = SupervisedSession(motor, camera, reference, operator, cancel_event=cancel)
         session.start_watch()
         session.check()
         yield session
@@ -1189,8 +919,6 @@ def supervised_session(
                 session.finish_watch()
             elif motor is not None and motor.connected:
                 motor.safe_stop_disable()
-            if side is not None:
-                side.close()
             if camera is not None:
                 camera.close()
             if motor is not None:
@@ -1229,7 +957,7 @@ def setup_session(*, environ=None, operator=None, motor_factory=None):
         motor.connect(serial)
         if not motor.focus_completion:
             raise RuntimeError("Supervised setup requires MIC-01 firmware status and completion")
-        session = SupervisedSession(motor, None, None, None, operator, cancel_event=cancel)
+        session = SupervisedSession(motor, None, None, operator, cancel_event=cancel)
         session.start_watch()
         session.check()
         yield session

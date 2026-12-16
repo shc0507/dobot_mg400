@@ -58,7 +58,7 @@ uv run ruff format --check .
 ```
 
 固件代码修改还须运行原生测试，并为目标开发板编译。只修改固件指南仍属于文档修改。
-按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v2/README.md#编译与手动上传)。
+按目标查阅[位移台固件指南](../firmware/stage-controller-v3/README.md#构建与本地检查)或[显微镜固件指南](../firmware/microscope-motion-v3/README.md#构建和离线检查)。
 其他固件按各自的指南检查。编译检查不授权刷写固件或执行真机运动。
 PC 缺少所需平台或编译器时，在兼容的隔离环境中检查相同版本的源码。
 明确记录未完成的检查。跳过的硬件或平台检查不能算通过。
@@ -152,7 +152,7 @@ wait "$sim_pid"
 | `src/mg400/sim/` | 回环控制器模拟器，共用测试模型 |
 | `src/stage_controller/` | 位移台服务：Flask 接口和串口协议 |
 | `src/labkit/` | 共用的服务契约、租约、事件、访问检查和 HTTP 客户端，见 [ADR 0001](adr/0001-instrument-service-contract.md) |
-| `src/cameras/` | AC410 摄像头模式和 go2rtc 图像读取 |
+| `src/cameras/` | USB 摄像头槽位、MJPEG 和 YUYV 模式以及 go2rtc 图像读取 |
 | `src/vision/` | [视觉服务](vision.md)：定位、QR 读取、托盘和相机校准 |
 | `src/thermal_cam/` | [热像仪服务](thermal.md) |
 | `src/furnace/` | [炉温与气体服务](furnace.md) |
@@ -161,7 +161,7 @@ wait "$sim_pid"
 | `recipes/` | TOML 配方 |
 | `config/trays/`、`config/proxy/`、`config/udev/` | 托盘几何、代理模板和 USB 访问规则模板 |
 | `firmware/stage-controller-v3/` | 当前位移台固件和[接线指南](../firmware/stage-controller-v3/README.md) |
-| `firmware/microscope-motion-v2/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v2/README.md) |
+| `firmware/microscope-motion-v3/` | 当前转盘与调焦固件，见[固件指南](../firmware/microscope-motion-v3/README.md) |
 | `firmware/legacy-firmware/` | [旧版位移台和显微镜控制器](../firmware/legacy-firmware/README.md) |
 | `scripts/` | 摄像头预览、控制模式切换、控制台截图（`console_shots.py`）、测试选择（`select_tests.py`）、文档对检查（`check_doc_pairs.py`）、检测模型评估（`vision_eval.py`）和控制台字体（`console_font.py`） |
 | `examples/` | 单文件教学和 notebook |
@@ -404,12 +404,12 @@ Arduino 广播编码器和开关状态。服务每 0.05 s 读取遥测。公开�
 | `move_guarded` | `motor`、`direction`、`speed`、`rotations`、`stop_epoch` | 检查取消状态后相对移动 |
 | `move_to_position` | `motor`、`position`、`speed` | 标定后的编码器绝对目标 |
 | `move_to_position_guarded` | `motor`、`position`、`speed`、`stop_epoch` | 检查取消状态后移到绝对目标 |
-| `calibrate` | `motor`、`speed` | 寻找下限、上限，再移到中心 |
+| `calibrate` | `motor`、`speed` | 如果已丢失跟踪，先恢复编码器跟踪。寻找下限、上限，再移到中心 |
 | `reset_position` | `motor` | 位置归零并清除全部限位 |
 | `set_limit` | `motor` | 记录正上限或负下限，拒绝零值 |
 | `clear_upper_limit` | `motor` | 清除上限 |
 | `clear_lower_limit` | `motor` | 清除下限 |
-| `clear_fault` | `motor` | 清除反馈故障，不移动 |
+| `clear_fault` | `motor`、可选的 `preserve_reference` | 清除故障，不移动。丢失跟踪后，此操作将位置归零并清除上下限。Sample Search 将 `preserve_reference` 设为 `true`，禁止重置坐标 |
 | `hold` | `motor`、`direction`、`speed`、`hold_id`、`sampled_at` | 开始连续移动 |
 | `keepalive` | `motor`、`hold_id` | 续期对应的按住移动 |
 | `release_hold` | `motor`、`hold_id` | 结束对应的按住移动 |

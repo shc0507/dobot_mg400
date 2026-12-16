@@ -27,7 +27,7 @@ def load_preview():
 def preview(monkeypatch):
     monkeypatch.setenv(
         "MG400_CAMERA_DEVICES",
-        ",".join(f"/dev/v4l/by-path/fake-camera-{camera}" for camera in (1, 2, 3)),
+        ",".join(f"/dev/v4l/by-path/fake-camera-{camera}" for camera in (1, 2, 3, 4)),
     )
     for setting in (
         "MG400_CAMERA_MODES",
@@ -59,7 +59,7 @@ def request(module, route, connection=None):
     return int(status.split()[1]), headers, body
 
 
-@pytest.mark.parametrize("camera", [1, 2, 3])
+@pytest.mark.parametrize("camera", [1, 2, 4])
 def test_snapshot_uses_fixed_upstream_and_complete_uncached_jpeg(preview, camera):
     module, upstream = preview
     status, headers, body = request(module, f"camera{camera}.jpg")
@@ -105,8 +105,8 @@ def test_snapshots_reuse_http_connection_without_truncating_frames(preview):
 @pytest.mark.parametrize(
     "route",
     [
-        "camera4.jpg",
-        "camera4.mjpeg",
+        "camera5.jpg",
+        "camera5.mjpeg",
         "camera1.jpg?src=admin",
         "camera1.mjpeg?src=admin",
         "camera1.mjpeg?fps=0",
@@ -115,7 +115,7 @@ def test_snapshots_reuse_http_connection_without_truncating_frames(preview):
         "camera1.mjpeg?fps=5.5",
         "camera1.mjpeg?fps=5&src=admin",
         "camera1.jpg?fps=5",
-        "camera4.mp4",
+        "camera5.mp4",
         "camera1.mp4?src=admin",
         "camera1.mp4?fps=5",
         "camera1.mp4/extra",
@@ -415,7 +415,7 @@ def test_feed_clears_old_frame_before_retrying_truncated_http_stream(preview, mo
         feed.wait_after(0, timeout=0)
 
 
-@pytest.mark.parametrize("view", ["camera1", "camera2", "camera3", "microscope"])
+@pytest.mark.parametrize("view", ["camera1", "camera2", "camera4", "microscope"])
 def test_mjpeg_route_streams_complete_parts_and_closes_connection(preview, monkeypatch, view):
     module, upstream = preview
     frames = [b"\xff\xd8first\xff\xd9", b"\xff\xd8second\xff\xd9"]
@@ -456,7 +456,7 @@ def test_fps_route_reports_the_frames_each_mjpeg_viewer_gets(preview, monkeypatc
     assert json.loads(body) == {
         "camera1": None,
         "camera2": 5.0,
-        "camera3": None,
+        "camera4": None,
         "microscope": None,
     }
     # Frames older than 2 s do not count, and a view without viewers has no rate.
@@ -535,13 +535,14 @@ def test_preview_routes_and_tiles_follow_only_configured_cameras(preview, monkey
     )
     module = load_preview()
     assert request(module, "")[0] == 404
-    cameras = tuple(f"camera{camera}" for camera in range(1, count + 1))
+    cameras = tuple(f"camera{camera}" for camera in (1, 2, 4, 5) if camera <= count)
     assert tuple(module.FEEDS) == (*cameras, "microscope")
     assert all(feed.thread is None for feed in module.FEEDS.values())
-    assert [feed.on_demand for feed in module.FEEDS.values()] == [False] * count + [True]
-    for camera in range(count + 1, 7):
+    assert [feed.on_demand for feed in module.FEEDS.values()] == [False] * len(cameras) + [True]
+    for camera in {3, *range(count + 1, 7)}:
         for route in (
             f"camera{camera}.jpg",
+            f"camera{camera}.full.jpg",
             f"camera{camera}.mjpeg",
             f"camera{camera}.mp4",
         ):
@@ -557,7 +558,7 @@ def test_fourth_camera_still_route_keeps_fixed_destination(preview, monkeypatch)
     )
     monkeypatch.setenv("MG400_CAMERA_MODES", "640x480@30,3840x2160@30,640x480@30,1600x1200@30")
     module = load_preview()
-    assert [feed.on_demand for feed in module.FEEDS.values()] == [False, True, False, True, True]
+    assert [feed.on_demand for feed in module.FEEDS.values()] == [False, True, True, True]
     for route in ("", "preview.js", "camera4/detections.json"):
         assert request(module, route)[0] == 404
     upstream.assert_not_called()
@@ -567,26 +568,26 @@ def test_fourth_camera_still_route_keeps_fixed_destination(preview, monkeypatch)
 
 
 def test_full_still_of_a_large_camera_keeps_its_own_mode(preview, monkeypatch):
-    monkeypatch.setenv("MG400_CAMERA_MODES", "3840x2160@30,640x480@30,640x480@30")
+    monkeypatch.setenv("MG400_CAMERA_MODES", "3840x2160@30,640x480@30,,640x480@30")
     module = load_preview()
     assert module.still_mode("camera1") == (3840, 2160, 30)
     assert module.still_mode("camera2") == (4000, 3000, 15)
     assert "&video_size=3840x2160&framerate=30" in module.still_overlay("camera1")
 
 
-def test_preview_configuration_uses_shared_legacy_size_and_side_stream_rules(preview, monkeypatch):
+def test_preview_uses_legacy_sizes_and_ignores_retired_setting(preview, monkeypatch):
     monkeypatch.setenv("MG400_MICROSCOPE_SIDE_STREAM", "camera2")
     module = load_preview()
-    assert module.CAMERAS.mode(2) == (3840, 2160, 30)
-    assert list(module.FEEDS) == ["camera1", "camera3", "microscope"]
-    monkeypatch.setenv("MG400_CAMERA_CAPTURE_SIZES", "640x360,1600x1200,320x240")
+    assert module.CAMERAS.mode(2) == (1280, 720, 30)
+    assert list(module.FEEDS) == ["camera1", "camera2", "camera4", "microscope"]
+    monkeypatch.setenv("MG400_CAMERA_CAPTURE_SIZES", "640x360,1600x1200,320x240,640x480")
     module = load_preview()
     assert module.CAMERAS.mode(2) == (1600, 1200, 30)
-    assert list(module.FEEDS) == ["camera1", "camera3", "microscope"]
-    monkeypatch.setenv("MG400_CAMERA_CAPTURE_SIZES", "640x360,640x480,1600x1200")
+    assert module.CAMERAS.mode(4) == (640, 480, 30)
+    monkeypatch.setenv("MG400_CAMERA_CAPTURE_SIZES", "640x360,640x480,,1600x1200")
     module = load_preview()
     assert [feed.on_demand for feed in module.FEEDS.values()] == [False, False, True, True]
-    monkeypatch.setenv("MG400_CAMERA_MODES", "1920x1080@60,640x480@30,640x480@30")
+    monkeypatch.setenv("MG400_CAMERA_MODES", "1920x1080@60,640x480@30,,640x480@30")
     with pytest.raises(ValueError):
         load_preview()
     monkeypatch.delenv("MG400_CAMERA_CAPTURE_SIZES")
@@ -608,31 +609,33 @@ def test_full_still_of_the_wrist_camera_uses_its_largest_mode(preview, monkeypat
     assert '  camera4: ""\n' in overlay
 
 
-def test_full_still_of_the_crucible_camera_uses_its_4k_yuyv_mode(preview, monkeypatch):
-    crucible = (
-        "/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0"
-    )
+def test_crucible_still_uses_arducam_encoding_and_never_resets_it_as_wrist(preview, monkeypatch):
+    crucible = "/dev/v4l/by-id/usb-Arducam_Arducam_B0497_123-video-index0"
     monkeypatch.setenv(
-        "MG400_CAMERA_DEVICES",
-        ",".join([*(f"/dev/v4l/by-path/fake-camera-{camera}" for camera in range(1, 4)), crucible]),
+        "MG400_CAMERA_DEVICES", f"/dev/v4l/by-path/one,/dev/v4l/by-path/two,,{crucible},{WRIST}"
     )
     module = load_preview()
-    assert module.CAMERAS.wrist == ()
+    assert module.CAMERAS.wrist == (WRIST,)
     assert module.still_mode("camera4") == (3840, 2160, 15)
     overlay = module.still_overlay("camera4")
+    assert 'camera4: "exec:ffmpeg ' in overlay
     assert f"-input_format yuyv422 -video_size 3840x2160 -framerate 15 -i {crucible}" in overlay
-    # The still stream also stops with SIGTERM, after a whole frame.
-    assert '-f mjpeg -#killsignal=15#killtimeout=5"\n' in overlay
-    assert '  camera4_h265: ""\n' in overlay and '  camera3: ""\n' in overlay
+    assert '-f mjpeg -#killsignal=15#killtimeout=5"' in overlay
+    assert '  camera4_h265: ""\n' in overlay
+    assert "camera3" not in overlay and 'camera5: ""' in overlay
 
 
-def test_side_stream_above_1280x720_is_not_relayed(preview, monkeypatch):
+@pytest.mark.parametrize("slot", ["", "640x480@30", "3840x2160@30"])
+def test_retired_slot_has_no_preview_still_or_rate(preview, monkeypatch, slot):
     _, upstream = preview
     monkeypatch.setenv("MG400_MICROSCOPE_SIDE_STREAM", "camera3")
-    monkeypatch.setenv("MG400_CAMERA_MODES", "640x480@30,640x480@30,3840x2160@30")
+    monkeypatch.setenv("MG400_CAMERA_MODES", f"640x480@30,640x480@30,{slot},1920x1080@30")
     module = load_preview()
-    for route in ("camera3.jpg", "camera3.mjpeg", "camera3.mp4"):
+    for route in ("camera3.jpg", "camera3.full.jpg", "camera3.mjpeg", "camera3.mp4"):
         assert request(module, route)[0] == 404
+    assert "camera3" not in json.loads(request(module, "fps.json")[2])
+    assert "camera3" not in module.still_overlay("camera4")
+    assert module.still_mode("camera4") == (1920, 1080, 30)
     upstream.assert_not_called()
     assert request(module, "camera2.jpg")[0] == 200
 
@@ -708,7 +711,7 @@ def test_high_mode_reader_hands_off_to_new_viewer_without_duplicate_reader(previ
     upstream.assert_not_called()
 
 
-@pytest.mark.parametrize("view", ["camera1", "camera2", "camera3", "microscope"])
+@pytest.mark.parametrize("view", ["camera1", "camera2", "camera4", "microscope"])
 def test_mp4_route_relays_the_fixed_h264_stream_unchanged(preview, view):
     module, upstream = preview
     body = b"ftyp-moov-moof-mdat" * 5000
@@ -795,7 +798,7 @@ def test_mp4_route_returns_502_while_go2rtc_does_not_answer(preview):
     assert request(module, "camera1.mp4?codec=h265")[0] == 502
 
 
-def test_video_previews_exist_for_all_streams_but_a_large_side_stream(preview, monkeypatch):
+def test_video_previews_cover_all_active_streams(preview, monkeypatch):
     _, upstream = preview
     monkeypatch.setenv(
         "MG400_CAMERA_DEVICES",
@@ -851,7 +854,7 @@ def still(preview, monkeypatch, tmp_path):
     return module, calls, overlays
 
 
-@pytest.mark.parametrize("camera", [1, 2, 3])
+@pytest.mark.parametrize("camera", [1, 2, 4])
 def test_full_still_streams_one_camera_alone_and_restores_the_previews(still, camera):
     module, calls, overlays = still
     status, headers, body = request(module, f"camera{camera}.full.jpg")
@@ -869,7 +872,7 @@ def test_full_still_streams_one_camera_alone_and_restores_the_previews(still, ca
     assert restored is None and not module.STILL_CONFIG.exists()
     lines = overlay.splitlines()
     assert lines[0] == "streams:"
-    for other in (1, 2, 3):
+    for other in (1, 2, 4):
         source = (
             f"v4l2:device?video=/dev/v4l/by-path/fake-camera-{other}&input_format=mjpeg"
             "&video_size=4000x3000&framerate=15"
@@ -930,16 +933,15 @@ def test_full_still_waits_for_the_full_mode(still, monkeypatch):
     assert not module.STILL_CONFIG.exists()
 
 
-def test_every_full_still_waits_for_an_idle_microscope(preview, monkeypatch):
+def test_full_still_needs_no_microscope_query_with_legacy_settings(preview, monkeypatch):
+    _, upstream = preview
     monkeypatch.setenv("MG400_MICROSCOPE_SIDE_STREAM", "camera3")
-    monkeypatch.setenv("MG400_CAMERA_MODES", "640x480@30,640x480@30,640x360@30")
     module = load_preview()
-    state = Mock(side_effect=lambda *args, **kwargs: io.BytesIO(b'{"busy": true}'))
-    monkeypatch.setattr(module.urllib.request, "urlopen", state)
-    assert request(module, "camera3.full.jpg")[0] == 409
-    state.assert_called_once_with("http://127.0.0.1:8770/api/state", timeout=2)
-    assert request(module, "camera1.full.jpg")[0] == 409
-    assert request(module, "camera4.full.jpg")[0] == 404
+    monkeypatch.setattr(module, "grab_still", Mock(return_value=jpeg(4000, 3000)))
+    assert request(module, "camera3.full.jpg")[0] == 404
+    assert request(module, "camera1.full.jpg")[0] == 200
+    module.grab_still.assert_called_once_with("camera1")
+    upstream.assert_not_called()
     assert request(module, "camera1.full.jpg?fps=5")[0] == 404
 
 

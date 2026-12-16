@@ -817,7 +817,8 @@ const cases = {
     assert.equal(page.get('location-heading').textContent, '当前位置');
     assert.equal(page.get('location-report').textContent, '报告位置');
     await page.respondLocation(2, { chip_id: 'wrong', sample: null });
-    assert.equal(page.get('location-status').textContent, '当前位置不可用。');
+    assert.equal(page.get('location-status').children[0].textContent, '当前位置不可用。');
+    assert.equal(page.get('location-status').children[1].textContent, '清除消息');
     await page.hide(); assert.equal(page.get('pp-location').hidden, true);
   },
   async exact_search_and_secret() {
@@ -990,6 +991,52 @@ const cases = {
     assert.match(page.get('passport-status').textContent, /Refused by the service/);
     assert.ok(page.requests.every(item => item.options.method === 'GET'));
   },
+  async clear_request_errors_without_changing_records() {
+    const page = browser(); await page.search();
+    await page.respond(0, { error: 'Records offline' }, 503);
+    await page.respondLocation(0, { error: 'Location offline' }, 503);
+    const count = page.requests.length, locationCount = page.locationRequests.length;
+    for (const id of ['passport-status', 'location-status']) {
+      const message = page.get(id), button = message.children[1];
+      assert.equal(button.textContent, 'Clear message');
+      assert.equal(button.className, 'lc-button lc-message-dismiss');
+      await page.click(button); assert.equal(message.textContent, '');
+    }
+    assert.equal(page.requests.length, count);
+    assert.equal(page.locationRequests.length, locationCount);
+    assert.equal(page.get('location-report').disabled, true);
+    assert.equal(page.get('location-unknown').disabled, true);
+    assert.equal(page.get('more-runs').disabled, false);
+    await page.click('more-runs');
+    await page.respond(1, { error: 'Records offline' }, 503);
+    assert.match(page.get('passport-status').textContent, /Records offline/);
+    await page.click('more-runs');
+    await page.respond(2, pageData('runs', [run()]));
+    await page.click(page.find('Read this run'));
+    const savedError = 'Saved experiment failure';
+    await page.respond(3, pageData('steps', [{ position: 1, skill: 'observe',
+      status: 'failed', error: savedError, params: {}, result: null }], 1));
+    await page.respond(4, { error: 'Measurements offline' }, 503);
+    await page.respond(5, pageData('artifacts', [{ id: artifactId, name: 'image.png' }]));
+    await page.click(page.find('Read artifact'));
+    await page.respond(7, { error: 'Artifact offline' }, 503);
+    const requests = page.requests.length;
+    const buttons = walk(page.get('passport-runs')).filter(element =>
+      element.tagName === 'BUTTON' && element.textContent === 'Clear message');
+    assert.equal(buttons.length, 2);
+    for (const button of buttons) await page.click(button);
+    assert.equal(page.requests.length, requests);
+    assert.match(page.get('passport-runs').textContent, /Saved experiment failure/);
+    assert.doesNotMatch(page.get('passport-runs').textContent,
+      /Measurements offline|Artifact offline/);
+    assert.equal(page.find('Retry reading samples').disabled, false);
+    assert.equal(page.find('Read artifact').disabled, false);
+    await page.click(page.find('Retry reading samples'));
+    await page.respond(8, { error: 'Measurements offline' }, 503);
+    assert.match(page.get('passport-runs').textContent, /Measurements offline/);
+    assert.ok([...page.requests, ...page.locationRequests].every(item =>
+      item.options.method === 'GET'));
+  },
   async language_switch() {
     const page = browser();
     assert.equal(page.get('pp-console').textContent, 'Lab Console');
@@ -1052,6 +1099,7 @@ else { for (const [name, check] of Object.entries(cases)) { await check();
         "non_raster_never_embedded",
         "changed_search_ignores_retired_reply",
         "invalid_pages_and_errors",
+        "clear_request_errors_without_changing_records",
         "rejected_artifact_retains_no_blob",
         "language_switch",
     ],

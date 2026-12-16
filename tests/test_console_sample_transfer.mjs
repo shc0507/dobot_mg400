@@ -62,6 +62,46 @@ function setup(initial = state(), handler, environmentOverrides = {}) {
     response: value => { response = value; }, tick: () => interval?.(),
     lang: value => { language = value; languageListeners.forEach(fn => fn()); } };
 }
+test("Transfer clears local errors without a request and suppresses repeated poll failures until recovery", async () => {
+  let failure = "Stage unavailable";
+  const page = setup(state(), () => { if (failure) throw new Error(failure); return state(); });
+  await page.ui.show(); const calls = page.calls.length;
+  page.role("dismiss").click(); assert.equal(page.calls.length, calls); assert.equal(page.role("error").hidden, true);
+  assert.equal(page.role("move-fully_out").disabled, true); assert.equal(page.role("stop-fully_out").disabled, false);
+  await page.tick(); assert.equal(page.role("error").hidden, true);
+  failure = "Stage disconnected"; await page.tick(); assert.equal(page.role("error").hidden, false);
+  page.role("dismiss").click(); failure = ""; await page.tick();
+  assert.equal(page.role("move-fully_out").disabled, false);
+  await page.role("move-fully_out").click(); assert.equal(page.calls.at(-1)[0], "move");
+  failure = "Stage disconnected"; await page.tick(); assert.equal(page.role("error").hidden, false);
+  page.lang("zh"); assert.equal(page.role("dismiss").textContent, "清除消息");
+  await page.ui.hide();
+});
+test("Transfer clears failed operation details by identity while preserving status and settling controls", async () => {
+  const failed = state({ operation: { id: "move1", status: "failed", message: "Encoder fault", settling: true } });
+  const page = setup(failed); page.role("dismiss-operation").click();
+  assert.equal(page.calls.length, 0); assert.equal(page.role("status").textContent, "Failed");
+  assert.equal(page.role("move-fully_out").disabled, true); assert.equal(page.role("stop-fully_out").disabled, false);
+  page.ui._test.apply(structuredClone(failed)); assert.equal(page.role("dismiss-operation").hidden, true);
+  page.ui._test.apply(state({ operation: { ...failed.operation, id: "move2" } })); assert.equal(page.role("dismiss-operation").hidden, false);
+  page.role("dismiss-operation").click(); page.ui._test.apply(state()); page.ui._test.apply(failed);
+  assert.equal(page.role("dismiss-operation").hidden, false);
+});
+test("clearing an old Transfer poll error after recovery does not hide a new occurrence", async () => {
+  let fail = true;
+  const page = setup(state(), () => { if (fail) throw new Error("Link unavailable"); return state(); });
+  await page.ui.show(); fail = false; await page.tick();
+  page.role("dismiss").click(); fail = true; await page.tick();
+  assert.equal(page.role("error").hidden, false); await page.ui.hide();
+});
+test("Transfer clearing unknown command and Stop errors preserves their outcome warnings", async () => {
+  const page = setup(state(), path => { if (path === "move") throw new Error("Request timed out"); return { ...state(), stop: { outcome: "unconfirmed" } }; });
+  await page.role("move-fully_out").click(); let calls = page.calls.length;
+  page.role("dismiss").click(); assert.equal(page.calls.length, calls); assert.match(page.role("status").textContent, /outcome unknown/);
+  await page.role("stop-fully_out").click(); calls = page.calls.length; page.role("dismiss").click();
+  assert.equal(page.calls.length, calls); assert.match(page.role("stop-outcome").textContent, /unconfirmed/);
+  assert.equal(page.role("stop-outcome").hidden, false); assert.equal(page.role("stop-fully_out").disabled, false);
+});
 
 test("show and passive polls only read encoder state", async () => {
   const page = setup(); await page.ui.show();

@@ -53,7 +53,7 @@ class Sources:
         self.thermal_timestamp = None
 
     def configured(self, view):
-        return view != "camera3"
+        return True
 
     def modes(self):
         return {"camera1": (640, 480, 30), "thermal": (160, 120, None)}
@@ -119,7 +119,7 @@ def status(rig):
 
 def test_routes_need_no_token_and_cameras_load_from_the_proxy(rig):
     assert rig.client.get(BASE + "status").status_code == 200
-    # camera1 to camera5 are not relayed: the browser loads them from the proxy.
+    # The browser loads camera streams directly from the proxy.
     assert rig.client.get(BASE + "stream/camera1").status_code == 404
     assert rig.client.get(BASE + "snapshot/camera1").status_code == 404
     assert rig.client.get(BASE + "stream/camera9").status_code == 404
@@ -130,7 +130,7 @@ def test_routes_need_no_token_and_cameras_load_from_the_proxy(rig):
     assert rows["camera1"]["mode"] == "640×480"
     assert rows["camera1"]["fps"] == 4.9
     assert rows["camera2"]["fps"] is None
-    assert rows["camera3"]["configured"] is False
+    assert set(rows) == {"camera1", "camera2", "camera4", "camera5", "thermal", "microscope"}
     assert rows["microscope"]["url"] == "/camera/microscope.mjpeg"
     assert rows["microscope"]["fps"] == 9.5
     assert rig.client.get(BASE + "stream/microscope").status_code == 404
@@ -155,22 +155,23 @@ def test_cameras_are_configured_by_the_camera_devices(rig):
     assert sources.configured("camera2") is True and sources.configured("camera3") is False
 
 
-def test_fifth_shared_camera_by_id_preserves_existing_views_and_adds_wrist(rig):
+def test_old_camera_settings_skip_the_retired_slot_and_preserve_modes(rig):
     devices = [f"/dev/v4l/by-path/port-{number}-video-index0" for number in range(1, 5)]
     devices.append("/dev/v4l/by-id/usb-Wrist_Camera_1234-video-index0")
     rig.service.settings = {
         **rig.service.settings,
         "MG400_CAMERA_DEVICES": ",".join(devices),
-        "MG400_CAMERA_MODES": ("3840x2160@30,1280x720@30,1280x720@30,1280x720@30,3840x2160@30"),
+        "MG400_CAMERA_MODES": ("3840x2160@30,1280x720@30,1280x720@30,1920x1080@30,3840x2160@30"),
         "MG400_MICROSCOPE_SIDE_STREAM": "camera3",
     }
     source = cameras_module.HttpSources(rig.service)
-    assert all(source.configured(f"camera{number}") for number in range(1, 6))
+    assert all(source.configured(f"camera{number}") for number in (1, 2, 4, 5))
+    assert not source.configured("camera3")
     assert source.modes()["camera1"] == (3840, 2160, 30)
-    assert source.modes()["camera3"] == (1280, 720, 30)
-    assert source.modes()["camera4"] == (1280, 720, 30)
+    assert "camera3" not in source.modes()
+    assert source.modes()["camera4"] == (1920, 1080, 30)
     assert source.modes()["camera5"] == (3840, 2160, 30)
-    assert cameras_module.CAMERAS == ("camera1", "camera2", "camera3", "camera4", "camera5")
+    assert cameras_module.CAMERAS == ("camera1", "camera2", "camera4", "camera5")
 
 
 def test_thermal_frame_is_cached_trimmed_and_reports_its_age(rig):

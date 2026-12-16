@@ -22,6 +22,7 @@
   const i18n = {
     en: {
       "finder.legacyTitle": "Position Finder (legacy)", "finder.enable": "Activate Position Finder",
+      "finder.dismiss": "Clear message",
       "finder.sleeping": "Sleeping", "finder.active": "Active", "finder.changing": "Updating…",
       "finder.sleepHint": "Camera sampling is off. Saved calibration profiles stay available when activated.",
       "finder.activeHint": "Legacy camera tracking · independent of Motion and Sample Transfer",
@@ -72,6 +73,7 @@
     },
     zh: {
       "finder.legacyTitle": "位置查找（旧版）", "finder.enable": "启用位置查找",
+      "finder.dismiss": "清除消息",
       "finder.sleeping": "休眠", "finder.active": "已启用", "finder.changing": "更新中…",
       "finder.sleepHint": "相机采样已关闭。启用后可使用已保存的校准配置。",
       "finder.activeHint": "旧版相机定位 · 与运动和样品转移独立",
@@ -202,18 +204,18 @@
   }
 
   function legacyWorkspace() {
-    let host, api, content, toggle, status, hint, error, engine = null, visible = false, changing = false, requested = false;
+    let host, api, content, toggle, status, hint, error, errorBox, errorMessage = "", engine = null, visible = false, changing = false, requested = false;
     const text = key => api.t("finder." + key);
     function render() {
       toggle.checked = changing ? requested : Boolean(engine); toggle.disabled = changing;
       status.textContent = text(changing ? "changing" : engine ? "active" : "sleeping");
       hint.textContent = text(engine ? "activeHint" : "sleepHint");
-      error.hidden = !error.textContent;
+      error.textContent = errorMessage; errorBox.hidden = !errorMessage;
       content.hidden = !engine;
     }
     async function activate(value) {
       if (changing) return;
-      changing = true; requested = value; error.textContent = "";
+      changing = true; requested = value; errorMessage = "";
       // Stop requests and free image/DOM references immediately, before the server replies.
       if (!value) { engine?.destroy(); engine = null; content.replaceChildren(); }
       render();
@@ -223,18 +225,20 @@
           engine = workspace(); engine.mount(content, { ...api, onLanguage() {} });
           if (visible) engine.show();
         }
-      } catch (failure) { error.textContent = failure.message; }
+      } catch (failure) { errorMessage = failure.message; }
       finally { changing = false; render(); }
     }
     function build() {
       const h = api.el;
       toggle = h("input", { type: "checkbox", role: "switch", "aria-label": text("enable"), onchange: event => activate(event.target.checked) });
       status = h("span", { class: "tw-legacy-status", role: "status" });
-      hint = h("p", { class: "tw-muted" }); error = h("p", { class: "tw-message", role: "alert" });
+      hint = h("p", { class: "tw-muted" }); error = h("span");
+      errorBox = h("div", { class: "tw-message tw-message-row", role: "alert", "data-role": "finder-enable-error" }, error,
+        h("button", { type: "button", class: "lc-button lc-message-dismiss", text: text("dismiss"), onclick: () => { errorMessage = ""; render(); } }));
       content ||= h("div", { class: "tw-legacy-content" });
       host.replaceChildren(h("section", { class: "lc-card tw-legacy-card" },
         h("div", { class: "tw-legacy-header" }, h("div", {}, h("h2", { text: text("legacyTitle") }), hint),
-          h("label", { class: "tw-legacy-toggle" }, status, toggle, h("span", { text: text("enable") })))), error, content);
+          h("label", { class: "tw-legacy-toggle" }, status, toggle, h("span", { text: text("enable") })))), errorBox, content);
       render(); engine?.rebuild();
     }
     return {
@@ -252,6 +256,8 @@
     let running = false, measuring = false, version = 0, timer = null, lastStarted = null, previewTimer = null, previewVersion = 0, previewPending = false, editTimer = null;
     let latest = null, lastSnap = null, cache = {}, display = {}, log = [], times = [], tuning = null, pendingAction = null;
     let dirty = false, formDraft = null, errorMessage = "", captureMessages = {}, rate = 1, outlines = true, showSnapshot = false, captureAuto = true;
+    let dismissedSampleError = "";
+    const failedCaptures = new Set();
     let settings;
     try { settings = preferences(root.localStorage); } catch { settings = preferences(null); }
     const profile = () => state?.calibration?.profile;
@@ -263,7 +269,22 @@
       return Number.isNaN(stamp.getTime()) ? "—" : stamp.toLocaleTimeString(api.lang?.() === "zh" ? "zh-CN" : "en-GB", { hour12: false });
     };
     const setText = (name, value) => { if (nodes[name]) nodes[name].textContent = value; };
-    function message(text = "") { errorMessage = text; if (nodes.message) { nodes.message.textContent = text; nodes.message.hidden = !text; } }
+    function message(text = "", repeated = false) {
+      if (!repeated || text !== dismissedSampleError) dismissedSampleError = "";
+      errorMessage = repeated && text === dismissedSampleError ? "" : text;
+      if (nodes.message) { nodes.message.textContent = errorMessage; nodes.messageBox.hidden = !errorMessage; }
+    }
+    function clearMessage() {
+      dismissedSampleError = errorMessage; errorMessage = "";
+      for (const endpoint of failedCaptures) delete captureMessages[endpoint];
+      failedCaptures.clear(); nodes.message.textContent = ""; nodes.messageBox.hidden = true; render();
+    }
+    function buildMessage() {
+      nodes.message = h("span", { text: errorMessage });
+      nodes.dismiss = button("dismiss", clearMessage, { class: "lc-button lc-message-dismiss", "data-role": "finder-dismiss" });
+      nodes.messageBox = h("div", { class: "tw-message tw-message-row", role: "status", hidden: !errorMessage, "data-role": "finder-error" }, nodes.message, nodes.dismiss);
+      return nodes.messageBox;
+    }
     function button(key, action, props = {}) { return h("button", { type: "button", class: "lc-button tw-button", text: t(key), onclick: action, ...props }); }
     function label(key, input, vars) { return h("label", { class: "tw-field" }, h("span", { text: t(key, vars) }), input); }
     function check(key, checked, action) {
@@ -288,11 +309,11 @@
       if (destroyed) return;
       clearPreview(); nodes = {};
       if (compact) {
-        nodes.message = h("p", { class: "tw-message", role: "status", text: errorMessage, hidden: !errorMessage });
+        buildMessage();
         nodes.warning = h("p", { class: "tw-message", role: "status" });
         nodes.source = h("span", { class: "tw-muted" });
         const tools = buildSampling();
-        host.replaceChildren(buildPosition(tools, nodes.source, nodes.warning, nodes.message));
+        host.replaceChildren(buildPosition(tools, nodes.source, nodes.warning, nodes.messageBox));
         render(); return;
       }
       const cameras = (state?.cameras || []).map(item => ({ value: item.id, label: item.label || item.id }));
@@ -303,7 +324,7 @@
       nodes.refresh = button("refresh", refresh);
       nodes.monitorTab = button("monitor", () => switchSection("monitor"), { role: "tab" });
       nodes.calibrationTab = button("calibration", () => switchSection("calibration"), { role: "tab" });
-      nodes.message = h("p", { class: "tw-message", role: "status", text: errorMessage, hidden: !errorMessage });
+      buildMessage();
       nodes.warning = h("p", { class: "tw-message", role: "status", text: state?.warning || "", hidden: !state?.warning });
       nodes.discard = button("discard", () => {
         if (busy || loading) return;
@@ -313,7 +334,7 @@
       nodes.confirm = h("div", { class: "tw-confirm", hidden: !pendingAction }, h("span", { text: t("replace") }), nodes.discard, nodes.cancel);
       nodes.monitor = h("div", { class: "tw-section" }); nodes.calibration = h("div", { class: "tw-section" });
       host.replaceChildren(h("div", { class: "tw-toolbar" }, h("div", { class: "tw-tabs", role: "tablist", "aria-label": host.getAttribute("aria-label") || "Digital Twin" }, nodes.monitorTab, nodes.calibrationTab),
-        label("camera", nodes.camera), label("profile", nodes.profiles), nodes.refresh), nodes.warning, nodes.message, nodes.confirm, nodes.monitor, nodes.calibration);
+        label("camera", nodes.camera), label("profile", nodes.profiles), nodes.refresh), nodes.warning, nodes.messageBox, nodes.confirm, nodes.monitor, nodes.calibration);
       buildMonitor(); buildCalibration(); render(); startPreview();
     }
 
@@ -413,9 +434,13 @@
         const pair = h("div", { class: "tw-endpoint-pair" }, ENDPOINTS.filter(item => item.axis === axis).map(item => {
           const snap = button("capture", () => capture(item.id), { "aria-label": t("capture") + " " + t(item.id) });
           const clear = button("clear", () => mutate("clear", { endpoint: item.id }), { "aria-label": t("clear") + " " + t(item.id) });
+          const dismiss = button("dismiss", () => {
+            if (errorMessage === captureMessages[item.id]) { errorMessage = ""; nodes.message.textContent = ""; nodes.messageBox.hidden = true; }
+            delete captureMessages[item.id]; failedCaptures.delete(item.id); render();
+          }, { class: "lc-button lc-message-dismiss", "data-role": "finder-dismiss-capture-" + item.id });
           const status = h("p", { class: "tw-muted", role: "status" }), meta = h("p", { class: "tw-muted" }), position = h("span", { class: "tw-endpoint-position" });
-          nodes.endpoints[item.id] = { snap, clear, status, meta, position };
-          return h("div", { class: "tw-endpoint" }, h("h3", { text: t(item.id) }), position, h("div", { class: "tw-row" }, snap, clear), status, meta);
+          nodes.endpoints[item.id] = { snap, clear, dismiss, status, meta, position };
+          return h("div", { class: "tw-endpoint" }, h("h3", { text: t(item.id) }), position, h("div", { class: "tw-row" }, snap, clear), status, dismiss, meta);
         }));
         return card(h("h2", { text: t("axis." + axis) }), h("p", { class: "tw-muted", text: t("reference", { moving: (groups[axis] || []).join(" / "), parent: (groups[parent] || []).join(" / ") }) }), pair, fit);
       });
@@ -429,6 +454,7 @@
     }
     function render() {
       if (destroyed) return;
+      if (nodes.dismiss) nodes.dismiss.hidden = busy || loading || !errorMessage;
       if (compact) {
         nodes.sampling.disabled = loading || !state?.camera || !AXES.some(axis => calibrated(monitorProfile(), axis));
         nodes.sampling.textContent = t(running ? "pause" : "start");
@@ -509,6 +535,7 @@
         node.snap.disabled = busy || loading || Boolean(pendingAction) || !state?.camera; node.clear.disabled = busy || loading || Boolean(pendingAction) || !observation; node.clear.hidden = !observation;
         node.position.textContent = (endpoint.high ? profile()?.travel_mm?.[endpoint.axis] ?? "—" : 0) + " mm";
         node.status.textContent = captureMessages[endpoint.id] || status?.message || t("captureNone");
+        node.dismiss.hidden = !captureMessages[endpoint.id] || busy || loading;
         node.status.setAttribute("data-state", status?.status || "missing");
         node.meta.textContent = observation ? "IDs " + (observation.detections || []).map(item => item.id).join(", ") + " · " + time(observation.captured_at) : "";
       }
@@ -619,7 +646,7 @@
         state = updated;
         if (deleting) dirty = dirty || deletingSelected;
         else {
-          captureMessages = {}; formDraft = null;
+          captureMessages = {}; failedCaptures.clear(); formDraft = null;
           dirty = !["source", "profile/select", "profile/save", "profile/upload"].includes(path);
           if (path !== "profile/edit") { lastSnap = null; showSnapshot = false; }
         }
@@ -693,10 +720,11 @@
         if (result.sample?.image) { await decodeImage(result.sample); if (generation !== version) return; lastSnap = result.sample; showSnapshot = true; }
         const missing = result.tuning?.missing || [];
         captureMessages[endpoint] = [result.accepted === false && hadCapture ? t("captureKept") : "", missing.length ? t("captureMissing", { ids: missing.join(", ") }) : "", result.tuning?.reason || ""].filter(Boolean).join(" ");
+        failedCaptures.delete(endpoint);
         message(); build();
       } catch (error) {
         if (generation !== version) return;
-        captureMessages[endpoint] = error.message + (!captureApplied && profile()?.endpoints?.[endpoint] ? " " + t("captureKept") : ""); message(captureMessages[endpoint]);
+        captureMessages[endpoint] = error.message + (!captureApplied && profile()?.endpoints?.[endpoint] ? " " + t("captureKept") : ""); failedCaptures.add(endpoint); message(captureMessages[endpoint]);
       } finally {
         busy = false; render(); startPreview();
         if (generation !== version && visible) refresh();
@@ -725,6 +753,7 @@
     }
     async function sample(manual = false) {
       if (measuring || busy || loading || !state?.camera || !visible || section !== "monitor" || (manual && running) || (!manual && !running && !tuning?.searching)) return;
+      if (manual) dismissedSampleError = "";
       measuring = true; clearTimeout(timer); timer = null; clearPreview();
       if (compact) display = readings(cache, {}, monitorProfile()).display;
       const generation = version, started = Date.now(); lastStarted = started; render();
@@ -744,7 +773,7 @@
         log = [{ time: result.captured_at, readings: display, tags: result.detections?.length || 0, ms: result.processing_ms || 0 }, ...log].slice(0, 12); message();
       } catch (error) {
         if (generation !== version) return;
-        display = readings(cache, {}, monitorProfile()).display; tuning = null; message(error.message);
+        display = readings(cache, {}, monitorProfile()).display; tuning = null; message(error.message, !manual);
       } finally {
         measuring = false; render(); startPreview();
         schedule();

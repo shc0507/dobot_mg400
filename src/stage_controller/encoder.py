@@ -38,6 +38,7 @@ from .protocol import (
     MotorStatus,
     SerialTransport,
     absolute_position_error,
+    calibration_feedback_ready,
     has_calibrated_range,
     limit_defaults,
     motion_limit_error,
@@ -372,7 +373,7 @@ class MotorController:
         ):
             raise ValueError(f"{name} must be a number from {minimum:g} to {maximum:g}.")
 
-    def _require_motion_ready(self, motor, speed):
+    def _require_motion_ready(self, motor, speed, *, calibrating=False):
         if not self._closed_loop:
             raise ControllerError(
                 "Upload stage-controller-v3 with closed-loop encoder support before moving."
@@ -399,7 +400,9 @@ class MotorController:
             )
         if state.mode != "idle" or state.warning == "direction_pause":
             raise ControllerError(f"{motor.title()} is still moving.")
-        if state.encoder != "ok" or state.fault != "none":
+        if (state.encoder != "ok" or state.fault != "none") and not (
+            calibrating and calibration_feedback_ready(state)
+        ):
             raise ControllerError(
                 f"{motor.title()} encoder: {state.encoder}; fault: {state.fault}. "
                 "Check the encoder and clear its fault before moving."
@@ -510,7 +513,7 @@ class MotorController:
                     raise ControllerError(
                         "Upload stage-controller-v3 with automatic switch calibration support."
                     )
-                self._require_motion_ready(motor, speed)
+                self._require_motion_ready(motor, speed, calibrating=True)
                 if self._motors[motor].switch_mask == 3:
                     raise ControllerError("Resolve the conflicting home-switch signals first.")
                 state = self._motors[motor]
@@ -527,8 +530,13 @@ class MotorController:
                         "warning",
                     )
                 self._active.add(motor)
-                state.calibration, state.mode, state.remaining = "lower", "continuous", 0.0
-                state.speed = speed
+                if state.encoder == "untrusted" or state.fault == "encoder":
+                    # The firmware rechecks the sensor and starts the seek in one command.
+                    # Publish its new reference state, not the pre-command fault.
+                    self._read_status()
+                else:
+                    state.calibration, state.mode, state.remaining = "lower", "continuous", 0.0
+                    state.speed = speed
                 self._event(
                     f"{motor.title()} auto calibration started: "
                     "lower switch, upper switch, midpoint."
@@ -666,9 +674,11 @@ class MotorController:
                 raise LinkError(self._error) from exc
             return self.snapshot()
 
-    def clear_fault(self, motor):
+    def clear_fault(self, motor, *, preserve_reference=False):
         if motor not in MOTOR_IDS:
             raise ValueError("Choose a valid motor.")
+        if type(preserve_reference) is not bool:
+            raise ValueError("preserve_reference must be a boolean.")
         with self._lock:
             self._require_connection()
             try:
@@ -682,21 +692,25 @@ class MotorController:
                     or state.warning == "direction_pause"
                 ):
                     raise ControllerError("Stop the motor before clearing its fault.")
-                if state.encoder in ("offline", "magnet"):
+                if state.encoder not in ("ok", "untrusted"):
                     raise ControllerError("Restore the encoder connection and magnet first.")
-                if state.encoder == "untrusted" and (
-                    state.lower_limit_set or state.upper_limit_set
-                ):
+                recover = state.encoder == "untrusted"
+                if recover and preserve_reference:
                     raise ControllerError(
-                        "Position tracking was lost. Clear both travel limits before clearing "
-                        "the encoder fault, then set the limits again."
+                        "Position tracking was lost. Use Clear fault or Auto calibrate in Motion."
                     )
                 self._transport.command(f"motor {motor}")
-                self._transport.command("clear")
+                self._transport.command("clear recover" if recover else "clear")
                 self._read_status()
                 state = self._motors[motor]
                 if state.fault != "none" or state.encoder != "ok" or state.mode != "idle":
                     raise ControllerError("Encoder is not ready; fault clear was not confirmed.")
+                if recover and not _configured(state):
+                    self._event(
+                        f"{motor.title()} tracking restored. Auto calibrate before using "
+                        "absolute positions.",
+                        "warning",
+                    )
                 self._event(f"{motor.title()} encoder fault cleared; motor remains stopped.")
             except LinkError as exc:
                 self._lose_connection(exc)

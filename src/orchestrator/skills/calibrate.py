@@ -233,8 +233,8 @@ def calibrate(
 
 def _calibrate(ctx, camera, corner_a, corner_b, low_flange_z_mm, high_flange_z_mm, reference_file):
     """Collect a 3 by 4 grid at 2 heights, then fit and publish through vision."""
-    if type(camera) is not int or not 1 <= camera <= 4:
-        raise ValueError("Calibration camera must be from 1 to 4.")
+    if type(camera) is not int or camera not in (1, 2, 4):
+        raise ValueError("Calibration camera must be 1, 2, or 4.")
     if (
         type(low_flange_z_mm) not in (int, float)
         or type(high_flange_z_mm) not in (int, float)

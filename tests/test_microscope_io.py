@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
-from cameras import go2rtc, uvc
+from cameras import go2rtc
 from cameras.usb import enumerate_usb_cameras
 from microscope import autofocus, paths
 from microscope.aruco_locator import Locator, detect, marker_center
@@ -224,8 +224,6 @@ def test_go2rtc_reader_has_no_read_timeout_that_reconnects_during_a_stall(monkey
 def test_camera_stream_rejects_urls_and_injection(stream):
     with pytest.raises(ValueError):
         go2rtc.Go2RTCCapture(stream)
-    with pytest.raises(ValueError):
-        uvc.USBCamera(stream)
 
 
 def test_default_opener_disables_proxies_and_redirects(monkeypatch):
@@ -273,55 +271,6 @@ def test_go2rtc_drops_bad_responses_and_parts_before_decode_and_reconnects(failu
     finally:
         held.set()
         stop_reader(capture, finished)
-
-
-class Frames:
-    def __init__(self, shape=(32, 40, 3)):
-        self.frame = np.zeros(shape, np.uint8)
-        self.closed = False
-
-    def read(self):
-        return not self.closed, self.frame.copy()
-
-    def release(self):
-        self.closed = True
-
-
-def test_side_camera_fresh_ids_copy_and_reopen(monkeypatch):
-    monkeypatch.setattr(cv2, "VideoCapture", lambda *_: pytest.fail("native camera opened"))
-    captures = []
-    camera = uvc.USBCamera(
-        "camera2",
-        resolution=(40, 32),
-        fps=60,
-        capture_factory=lambda _: captures.append(Frames()) or captures[-1],
-    )
-    assert captures == []
-    camera.open()
-    try:
-        first = camera.get_frame_packet()
-        assert first is not None and first[1] <= time.monotonic()
-        first[2][:] = 255
-        assert not camera.get_frame_packet(wait=False)[2].any()
-        second = camera.get_frame_packet(after_id=first[0])
-        assert second[0] > first[0] and second[1] >= first[1]
-        camera.close()
-        assert captures[0].closed
-        camera.open()
-        third = camera.get_frame_packet(after_id=second[0])
-        assert third[0] > second[0]
-    finally:
-        camera.close()
-
-
-def test_side_camera_mismatched_reference_size_is_an_error():
-    camera = uvc.USBCamera("camera2", resolution=(3840, 2160), capture_factory=lambda _: Frames())
-    camera.open()
-    try:
-        with pytest.raises(RuntimeError, match="acquisition stopped"):
-            camera.get_frame_packet()
-    finally:
-        camera.close()
 
 
 def test_linux_camera_identity_uses_hub_path_without_opening_device(tmp_path):
@@ -416,48 +365,6 @@ def test_locator_measures_scaled_frames_in_reference_pixels():
     mismatch = locator.classify({"shape": [480, 640], "markers": [{"id": 3, "center": [0, 0]}]})
     assert mismatch["status"] == "image_size_mismatch"
     assert mismatch["reference_shape"] == [2160, 3840]
-
-
-def test_side_camera_refuses_reopen_until_old_reader_exits(monkeypatch):
-    entered, release = threading.Event(), threading.Event()
-
-    class BlockedFrames(Frames):
-        def read(self):
-            entered.set()
-            assert release.wait(1)
-            return True, self.frame.copy()
-
-    captures = [BlockedFrames(), Frames()]
-    opened = []
-
-    def factory(_stream):
-        opened.append(captures[len(opened)])
-        return opened[-1]
-
-    camera = uvc.USBCamera("camera2", resolution=(40, 32), capture_factory=factory)
-    camera.open()
-    old_thread = camera._thread
-    join = old_thread.join
-    try:
-        assert entered.wait(1)
-        # Exercise the shutdown deadline without spending three seconds in it.
-        monkeypatch.setattr(old_thread, "join", lambda **_: None)
-        with pytest.raises(RuntimeError, match="still stopping"):
-            camera.close()
-        with pytest.raises(RuntimeError, match="still stopping"):
-            camera.open()
-        assert len(opened) == 1
-        release.set()
-        join(1)
-        assert not old_thread.is_alive()
-        assert camera._frame_id == 0 and camera._latest_frame is None
-        camera.open()
-        packet = camera.get_frame_packet()
-        assert packet[0] == 1 and len(opened) == 2
-    finally:
-        release.set()
-        join(1)
-        camera.close()
 
 
 def test_flat_or_unrelated_frames_do_not_register_with_confidence():

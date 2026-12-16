@@ -31,7 +31,12 @@ from vision.stage_twin import (
 from vision.stage_twin.marker_registry import MARKER_GROUPS
 
 PROFILE_ROOT = Path("/var/lib/mg400/calibration/twin")
-CAMERA_LABELS = ("Stage", "Insert rail", "Microscope side", "Tray", "Wrist")
+CAMERA_LABELS = {
+    "camera1": "Stage",
+    "camera2": "Insert rail",
+    "camera4": "Crucible",
+    "camera5": "Wrist",
+}
 _CONSOLE_LOCK = threading.Lock()
 
 
@@ -57,20 +62,19 @@ class CameraFrames:
 
     def __init__(self, settings, *, demo=False):
         self.demo = demo
-        self.configuration = camera_configuration({} if demo else settings)
+        self.settings = {} if demo else dict(settings)
+        self.configuration = camera_configuration(self.settings)
 
     def cameras(self):
-        streams = (
-            ("camera1", "camera2", "camera3", "camera4")
-            if self.demo
-            else self.configuration.streams
-        )
-        return [{"id": name, "label": CAMERA_LABELS[int(name[-1]) - 1]} for name in streams]
+        streams = CAMERA_LABELS if self.demo else self.configuration.streams
+        return [{"id": name, "label": CAMERA_LABELS[name]} for name in streams]
 
     def identity(self, camera):
         if not isinstance(camera, str) or camera not in {item["id"] for item in self.cameras()}:
             raise ValueError("Choose a configured Console camera.")
-        return "demo:" + camera if self.demo else self.configuration.devices[int(camera[-1]) - 1]
+        if self.demo:
+            return "demo:" + camera
+        return self.configuration.devices[self.configuration.streams.index(camera)]
 
     def read(self, camera):
         self.identity(camera)
@@ -97,15 +101,7 @@ class CameraFrames:
     def _source(self, timeout=2):
         from vision.frames import Go2RTCSource
 
-        return Go2RTCSource(
-            timeout=timeout,
-            settings={
-                "MG400_CAMERA_DEVICES": ",".join(self.configuration.devices),
-                "MG400_CAMERA_MODES": ",".join(
-                    f"{w}x{h}@{fps}" for w, h, fps in self.configuration.modes
-                ),
-            },
-        )
+        return Go2RTCSource(timeout=timeout, settings=self.settings)
 
     @staticmethod
     def _jpeg(image):

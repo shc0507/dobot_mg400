@@ -1014,6 +1014,8 @@ class Agent:
         return self._save(url, out, "camera", f"{view}-{int(time.time())}.jpg")
 
     def microscope_frame(self, camera, png=False, out=None):
+        if camera != "microscope":
+            return failure("usage", "Choose the microscope camera.")
         name = "still.png" if png else "frame.jpg"
         url = urllib.parse.urljoin(self.urls["microscope"], f"api/camera/{camera}/{name}")
         suffix = ".png" if png else ".jpg"

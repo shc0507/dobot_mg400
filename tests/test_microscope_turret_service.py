@@ -1,11 +1,10 @@
-"""Manual turret teaching uses only simulated motors and camera frames."""
+"""Manual turret teaching uses only simulated motors and encoder feedback."""
 
 import copy
 import json
 import threading
 from dataclasses import replace
 
-import cv2
 import pytest
 from test_microscope_service import (
     demo_rig as _demo_rig,
@@ -17,7 +16,7 @@ from test_microscope_service import (
     wait_command,
 )
 
-from microscope.turret_calibration import new_profile
+from microscope.encoder_profile import new_profile
 
 demo_rig = _demo_rig
 
@@ -37,13 +36,14 @@ def begin(rig, *, reference=True):
 
 
 def teach_all(rig):
-    for ident in range(4):
+    rig.port.sim.set_encoder_rotations(0)
+    response = turret(rig, "zero")
+    assert response.status_code == 200, response.json
+    for ident in (1, 2, 3):
         with rig.port.lock:
-            rig.port.sim.objective.position = ident * 740
+            rig.port.sim.set_encoder_rotations(ident * 0.925)
         response = turret(rig, "record", {"objective_id": ident})
         assert response.status_code == 200, response.json
-        if ident == 0:
-            assert turret(rig, "record_initial").status_code == 200
     assert turret(rig, "finish").status_code == 200
     response = turret(rig, "save", {"name": "Saved turret"})
     assert response.status_code == 200, response.json
@@ -69,11 +69,11 @@ def test_begin_releases_both_axes_without_moving_focus(demo_rig, known):
         "FOCUS DISABLE",
     ]
     assert rig.port.sim.focus.position == 30
-    assert response.json["draft"]["focus_position"] is None
+    assert "focus_position" not in response.json["draft"]
     assert response.json["session"]["focus_position"] == 30
     assert response.json["session"]["focus_zeroed"] is False
-    assert response.json["alignment"] == "image_x_and_rough_5x_start"
-    assert response.json["dictionary"] == "DICT_4X4_50"
+    assert response.json["alignment"] == "encoder_rotations"
+    assert response.json["draft"]["sensor"] == "AS5600"
     assert "reference" not in response.json
     assert not response.json["compatible_for_switch"]
     assert rig.service.snapshot()["objective_id"] is None
@@ -107,45 +107,54 @@ def test_session_blocks_jobs_and_other_clients(demo_rig):
     assert turret(rig, "upload", {"profile": "{}"}).status_code == 409
 
 
-def test_record_uses_only_lens_marker_and_preserves_capture_on_error(demo_rig):
+def test_record_uses_only_encoder_and_preserves_position_on_error(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig)
-    rig.service._side.open()
-    frame = rig.service._side.get_frame_packet()[2]
-    rig.service._side.close()
-    detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
-    corners, ids, _ = detector.detectMarkers(frame)
-    assert ids.flatten().tolist() == [0]
+    monkeypatch.setattr(
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
+    )
+    assert turret(rig, "zero").status_code == 200
+    rig.port.sim.set_encoder_rotations(0.925)
     before = len(rig.port.commands)
-    first = turret(rig, "record", {"objective_id": 0})
+    first = turret(rig, "record", {"objective_id": 1})
     assert first.status_code == 200, first.json
-    capture = copy.deepcopy(first.json["draft"]["captures"]["0"])
-    assert first.json["draft"]["schema_version"] == 5
-    assert first.json["draft"]["dictionary"] == "DICT_4X4_50"
-    assert set(capture) == {"shape", "objective_corners", "preview_jpeg"}
-    for actual, expected in zip(capture["objective_corners"], corners[0].reshape(4, 2).tolist()):
-        assert actual == pytest.approx(expected, abs=1)
-    failed = turret(rig, "record", {"objective_id": 1})
+    record = copy.deepcopy(first.json["draft"]["positions"]["1"])
+    assert first.json["draft"]["schema_version"] == 7
+    assert record["rotations"] == pytest.approx(0.925, abs=1 / 4096)
+    assert set(record) == {
+        "rotations",
+        "raw_counts",
+        "reference_revision",
+        "boot_id",
+        "recorded_at",
+    }
+    rig.port.sim.encoder_health = "magnet"
+    rig.port.sim.encoder_referenced = False
+    rig.port.sim.encoder_fault = "magnet"
+    failed = turret(rig, "record", {"objective_id": 2})
     assert failed.status_code == 400
-    assert rig.service.turret_calibration_state()["draft"]["captures"] == {"0": capture}
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 200
+    assert rig.service.turret_calibration_state()["draft"]["positions"]["1"] == record
     assert set(rig.port.commands[before:]) == {"STATUS"}
-    assert not rig.service._side.is_open
+    assert rig.service.snapshot()["cameras"] == {"microscope": True}
 
 
-def test_manual_height_change_is_allowed_but_stale_frames_preserve_draft(demo_rig, monkeypatch):
+def test_manual_height_change_is_allowed_but_stale_encoder_preserves_draft(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig)
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 200
+    assert turret(rig, "zero").status_code == 200
+    rig.port.sim.set_encoder_rotations(0.925)
     rig.port.sim.focus.position = 20
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 200
+    assert turret(rig, "record", {"objective_id": 1}).status_code == 200
     before = copy.deepcopy(rig.service._turret_draft)
-    rig.port.sim.focus.position = 0
-    rig.service._side.open()
-    cached = rig.service._side.get_frame_packet()
-    rig.service._side.close()
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", lambda **_: cached)
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 409
+    status = rig.service._motor.read_status()
+    monkeypatch.setattr(
+        rig.service,
+        "_fresh_status",
+        lambda _: replace(
+            status, objective_reference=replace(status.objective_reference, age_ms=251)
+        ),
+    )
+    assert turret(rig, "record", {"objective_id": 1}).status_code == 400
     assert rig.service._turret_draft == before
 
 
@@ -171,22 +180,53 @@ def test_all_exit_paths_end_session_without_enabling_or_moving(demo_rig, exit_ac
     assert not any("MOVE" in item or "ENABLE" in item for item in rig.port.commands[before:])
 
 
-def test_cancel_during_capture_cannot_publish_late_capture(demo_rig, monkeypatch):
+def test_cancel_during_encoder_read_cannot_publish_late_record(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig)
+    assert turret(rig, "zero").status_code == 200
+    before = copy.deepcopy(rig.service._turret_draft)
     entered, release = threading.Event(), threading.Event()
-    original = rig.service._side.get_frame_packet
+    original = rig.service._fresh_status
 
-    def blocked(**kwargs):
-        if kwargs.get("wait") is not False:
-            entered.set()
-            assert release.wait(2)
-        return original(**kwargs)
+    def blocked(job):
+        entered.set()
+        assert release.wait(2)
+        return original(job)
 
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", blocked)
+    monkeypatch.setattr(rig.service, "_fresh_status", blocked)
     results = []
     thread = threading.Thread(
-        target=lambda: results.append(turret(rig, "record", {"objective_id": 0}))
+        target=lambda: results.append(turret(rig, "record", {"objective_id": 1}))
+    )
+    thread.start()
+    assert entered.wait(2)
+    assert turret(rig, "cancel").status_code == 200
+    release.set()
+    thread.join(2)
+    assert not thread.is_alive()
+    assert results[0].status_code in (409, 503)
+    assert rig.service._turret_draft == before
+
+
+def test_cancel_after_encoder_read_cannot_publish_late_record(demo_rig, monkeypatch):
+    rig = demo_rig()
+    begin(rig)
+    assert turret(rig, "zero").status_code == 200
+    rig.port.sim.set_encoder_rotations(0.925)
+    before = copy.deepcopy(rig.service._turret_draft)
+    entered, release = threading.Event(), threading.Event()
+    original = rig.service._require_encoder
+
+    def blocked(status):
+        encoder = original(status)
+        entered.set()
+        assert release.wait(2)
+        return encoder
+
+    monkeypatch.setattr(rig.service, "_require_encoder", blocked)
+    results = []
+    thread = threading.Thread(
+        target=lambda: results.append(turret(rig, "record", {"objective_id": 1}))
     )
     thread.start()
     assert entered.wait(2)
@@ -195,8 +235,7 @@ def test_cancel_during_capture_cannot_publish_late_capture(demo_rig, monkeypatch
     thread.join(2)
     assert not thread.is_alive()
     assert results[0].status_code == 409
-    assert rig.service._turret_draft["captures"] == {}
-    assert not rig.service._side.is_open
+    assert rig.service._turret_draft == before
 
 
 def test_complete_profile_save_select_export_upload_and_delete(demo_rig):
@@ -216,41 +255,41 @@ def test_complete_profile_save_select_export_upload_and_delete(demo_rig):
     assert "Select a complete" in rejected.json["error"]
 
 
-def test_unknown_pulse_reference_recovers_from_complete_image_profile(demo_rig):
+def test_unknown_focus_reference_does_not_block_encoder_calibration(demo_rig):
     rig = demo_rig()
     begin(rig, reference=False)
     profile = teach_all(rig)
-    assert profile["focus_position"] is None
+    assert "focus_position" not in profile
     response = turret(rig, "select", {"id": profile["profile_id"]})
     assert response.status_code == 200
     assert response.json["selected_profile"] == profile["profile_id"]
     assert response.json["compatible_for_switch"]
-    assert response.json["draft"]["focus_position"] is None
+    assert "focus_position" not in response.json["draft"]
     rig.port.sim.objective.position = 0
-    response = service_post(rig, "command", {"action": "rough_focus_5x"})
+    response = service_post(rig, "command", {"action": "focus_move", "steps": 1})
     assert response.status_code == 202
     state = wait_command(rig, response.json["command_id"])
     assert state["last_command"]["result"] == "ok", state
     assert not state["focus_zero_known"] and not rig.port.sim.focus.enabled
 
 
-def test_selected_profile_from_another_camera_refuses_before_motion(demo_rig):
+def test_legacy_camera_profile_refuses_before_motion(demo_rig):
+    from test_microscope_single_capture_profile import focused_profile
+
     rig = demo_rig()
-    begin(rig)
-    profile = teach_all(rig)
-    rig.service._turret_store.save(dict(profile, camera="another-camera"))
-    assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
-    assert not rig.service.turret_calibration_state()["compatible_for_switch"]
+    service_post(rig, "heartbeat")
+    profile = focused_profile()
+    rig.service._turret_store.save(profile)
     before = list(rig.port.commands)
-    response = service_post(rig, "command", {"action": "select_objective", "id": 0})
-    assert response.status_code == 409 and "profile" in response.json["error"]
+    response = turret(rig, "select", {"id": profile["profile_id"]})
+    assert response.status_code == 400 and "encoder" in response.json["error"]
     assert rig.port.commands == before
 
 
 def test_upload_large_profile_does_not_raise_other_route_limits(demo_rig):
     rig = demo_rig()
     service_post(rig, "heartbeat")
-    profile = new_profile("Import", "demo", None)
+    profile = new_profile("Import")
     text = json.dumps(profile, indent=2) + " " * 100_000
     assert turret(rig, "upload", {"profile": text}).status_code == 200
     assert turret(rig, "begin", {"name": "x" * 100_000}).status_code == 413
@@ -258,21 +297,21 @@ def test_upload_large_profile_does_not_raise_other_route_limits(demo_rig):
     assert turret(rig, "record", {"objective_id": True}).status_code == 400
 
 
-def test_resume_keeps_captures_but_new_profile_clears_them(demo_rig):
+def test_resume_keeps_positions_but_new_profile_clears_them(demo_rig):
     rig = demo_rig()
     begin(rig)
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 200
+    assert turret(rig, "zero").status_code == 200
     assert turret(rig, "finish").status_code == 200
-    assert turret(rig, "begin").json["draft"]["captures"]
+    assert turret(rig, "begin").json["draft"]["positions"]
     assert turret(rig, "finish").status_code == 200
-    assert turret(rig, "begin", {"name": "New", "new": True}).json["draft"]["captures"] == {}
+    assert turret(rig, "begin", {"name": "New", "new": True}).json["draft"]["positions"] == {}
 
 
 def test_saved_draft_loads_without_changing_active_selection(demo_rig):
     rig = demo_rig()
     begin(rig)
     active = rig.service.turret_calibration_state()["selected_profile"]
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 200
+    assert turret(rig, "zero").status_code == 200
     assert turret(rig, "finish").status_code == 200
     saved = turret(rig, "save").json["draft"]
     assert turret(rig, "begin", {"name": "Another"}).status_code == 200
@@ -309,63 +348,41 @@ def test_switch_uses_selected_snapshot_and_never_legacy_locator(demo_rig, monkey
     assert observed == [profile]
 
 
-def test_selected_profile_missing_objective_refuses_before_any_move(demo_rig, monkeypatch):
+def test_lost_encoder_reference_refuses_before_any_move(demo_rig):
     rig = demo_rig()
     begin(rig)
     profile = teach_all(rig)
     assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
-    original = rig.service._side.get_frame_packet
-
-    def no_objective(**kwargs):
-        frame_id, captured_at, pixels = original(**kwargs)
-        pixels[:] = 255
-        return frame_id, captured_at, pixels
-
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", no_objective)
-    monkeypatch.setattr(rig.service, "_locator", lambda: pytest.fail("Legacy locator was used"))
+    rig.port.sim.encoder_referenced = False
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=0)
     assert state["last_command"]["result"] == "failed"
-    assert not state["locked"] and not state["focus_zero_known"]
-    assert not any("MOVE" in command for command in rig.port.commands[before:])
+    assert not any("GOTO" in command or "MOVE" in command for command in rig.port.commands[before:])
 
 
 @pytest.mark.parametrize("recorded_focus", [None, 0, 30])
-def test_selected_profile_switches_with_only_lens_markers(demo_rig, monkeypatch, recorded_focus):
+def test_selected_profile_switches_from_encoder_without_focus_motion(
+    demo_rig, monkeypatch, recorded_focus
+):
     rig = demo_rig()
-    if recorded_focus is not None:
-        establish_manual_reference(rig)
-        if recorded_focus:
-            assert (
-                dispatch(rig, "focus_move", steps=recorded_focus)["last_command"]["result"] == "ok"
-            )
-        response = turret(rig, "begin", {"name": "Bench turret"})
-        assert response.status_code == 200, response.json
-    else:
-        begin(rig, reference=False)
+    begin(rig, reference=recorded_focus is not None)
     profile = teach_all(rig)
-    assert profile["focus_position"] is None
     assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
-    if recorded_focus is None:
-        establish_manual_reference(rig)
-    if recorded_focus != 30:
-        assert dispatch(rig, "focus_move", steps=30)["last_command"]["result"] == "ok"
-    monkeypatch.setattr(rig.service, "_locator", lambda: pytest.fail("Legacy locator was used"))
-    assert (
-        service_post(rig, "autofocus-settings", {"fifty_x_half_range_pulses": 300}).status_code
-        == 200
+    rig.port.sim.focus.position = recorded_focus or 0
+    height = rig.port.focus_origin + rig.port.sim.focus.position
+    monkeypatch.setattr(
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
     )
-    assert dispatch(rig, "autofocus", mode="local")["last_command"]["result"] == "ok"
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "ok", state
-    assert state["objective_id"] == 2 and state["focus_position_pulses"] is None
-    assert not state["focus_zero_known"] and not rig.port.sim.focus.enabled
-    assert rig.service._turret_store.selected()["focus_position"] is None
+    assert state["objective_id"] == 2
+    assert rig.port.focus_origin + rig.port.sim.focus.position == height
+    assert not rig.port.sim.focus.enabled
     assert len(state["last_result"]["switches"]) == 1
-    moves = [command for command in rig.port.commands[before:] if "MOVE" in command]
-    assert [move for move in moves if move.startswith("OBJ")] == ["OBJ MOVE -740"]
-    assert sum(abs(int(move.split()[-1])) for move in moves if move.startswith("FOCUS")) <= 1000
+    commands = rig.port.commands[before:]
+    assert any(command.startswith("OBJ GOTO ") for command in commands)
+    assert not any(command.startswith("FOCUS MOVE") for command in commands)
 
 
 def test_unknown_recorded_focus_allows_direct_selection_at_current_height(demo_rig, monkeypatch):
@@ -387,59 +404,25 @@ def test_unknown_recorded_focus_allows_direct_selection_at_current_height(demo_r
     assert state["objective_id"] == 2 and state["last_result"]["autofocus_run"] is False
     assert rig.port.focus_origin + rig.port.sim.focus.position == height
     commands = rig.port.commands[before:]
-    assert any(command.startswith("OBJ MOVE") for command in commands)
+    assert any(command.startswith("OBJ GOTO ") for command in commands)
     assert not any(command.startswith("FOCUS MOVE") for command in commands)
 
 
-def test_profile_switch_checks_fresh_x_at_verified_focus(demo_rig, monkeypatch):
+def test_switch_does_not_read_camera_at_current_focus_height(demo_rig, monkeypatch):
     rig = demo_rig()
     begin(rig, reference=False)
     profile = teach_all(rig)
     assert turret(rig, "select", {"id": profile["profile_id"]}).status_code == 200
-    establish_manual_reference(rig)
-    assert dispatch(rig, "focus_move", steps=30)["last_command"]["result"] == "ok"
-    assert (
-        service_post(rig, "autofocus-settings", {"fifty_x_half_range_pulses": 300}).status_code
-        == 200
+    expected = rig.port.sim.focus.position
+    monkeypatch.setattr(
+        rig.service._camera, "get_frame_packet", lambda **_: pytest.fail("Unexpected camera read")
     )
-    assert dispatch(rig, "autofocus", mode="local")["last_command"]["result"] == "ok"
-    expected = rig.port.focus_origin + rig.port.sim.focus.position
-    factory = rig.service._profile_locator
-    observed = []
-    original = rig.service._side.get_frame_packet
-    stale_packet = None
-    stale_returned = False
-
-    def frames(**kwargs):
-        nonlocal stale_packet, stale_returned
-        if kwargs.get("after_id") is not None and not stale_returned:
-            stale_returned = True
-            return stale_packet
-        packet = original(**kwargs)
-        stale_packet = packet
-        return packet
-
-    def locator(saved):
-        value = factory(saved)
-        locate = value.locate
-
-        def at_clearance(*args, **kwargs):
-            observed.append(rig.port.focus_origin + rig.port.sim.focus.position)
-            assert observed[-1] == expected
-            return locate(*args, **kwargs)
-
-        value.locate = at_clearance
-        return value
-
-    monkeypatch.setattr(rig.service, "_profile_locator", locator)
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", frames)
     before = len(rig.port.commands)
     state = dispatch(rig, "select_objective", id=2)
     assert state["last_command"]["result"] == "ok", state
-    assert state["objective_id"] == 2 and observed
-    assert stale_returned
+    assert rig.port.sim.focus.position == expected
     assert not any(item.startswith("FOCUS MOVE") for item in rig.port.commands[before:])
-    assert any(item.startswith("OBJ MOVE") for item in rig.port.commands[before:])
+    assert any(item.startswith("OBJ GOTO ") for item in rig.port.commands[before:])
 
 
 def test_select_loads_saved_profile_and_delete_clears_matching_draft(demo_rig):
@@ -455,18 +438,17 @@ def test_select_loads_saved_profile_and_delete_clears_matching_draft(demo_rig):
     assert turret(rig, "save").status_code == 400
 
 
-@pytest.mark.parametrize("metadata", [(True, 1.0), (1, float("nan")), (1, True)])
-def test_record_rejects_invalid_frame_metadata_without_changing_draft(
-    demo_rig, monkeypatch, metadata
-):
+@pytest.mark.parametrize("patch", [{"encoder": "offline"}, {"encoder": "magnet"}, {"age_ms": 1000}])
+def test_record_rejects_unhealthy_encoder_without_changing_draft(demo_rig, monkeypatch, patch):
     rig = demo_rig()
     begin(rig)
-    original = rig.service._side.get_frame_packet
-
-    def invalid(**kwargs):
-        packet = original(**kwargs)
-        return packet if kwargs.get("wait") is False else (*metadata, packet[2])
-
-    monkeypatch.setattr(rig.service._side, "get_frame_packet", invalid)
-    assert turret(rig, "record", {"objective_id": 0}).status_code == 503
-    assert rig.service._turret_draft["captures"] == {}
+    assert turret(rig, "zero").status_code == 200
+    before = copy.deepcopy(rig.service._turret_draft)
+    status = rig.service._motor.read_status()
+    monkeypatch.setattr(
+        rig.service,
+        "_fresh_status",
+        lambda _: replace(status, objective_reference=replace(status.objective_reference, **patch)),
+    )
+    assert turret(rig, "record", {"objective_id": 1}).status_code == 400
+    assert rig.service._turret_draft == before

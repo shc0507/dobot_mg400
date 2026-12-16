@@ -35,6 +35,7 @@ from install import (  # noqa: E402
     parse_settings,
     unique_json_object,
 )
+
 from labkit import ports  # noqa: E402
 
 CAMERA_PORT = ports.PORTS["camera"]
@@ -616,21 +617,22 @@ def status(run, out, services):
     return 0
 
 
-def camera_check(host, devices, run, out, services, *, preloaded=None):
+def camera_check(host, configured, run, out, services):
     """Check the cameras from the USB devices up to the capture streams. Return 0 if all work.
 
     A service in the active state only shows that its process runs, so check the devices first.
     """
+    devices = configured.devices
     if not devices:
         print("Cameras are off: MG400_CAMERA_DEVICES is empty.", file=out)
         return 0
     missing = []
-    for number, device in enumerate(devices, 1):
+    for name, device in zip(configured.streams, devices):
         path = host.dev / Path(device).relative_to("/dev")
         if path.exists():
-            print(f"camera{number}  ok       {device} -> /dev/{path.resolve().name}", file=out)
+            print(f"{name}  ok       {device} -> /dev/{path.resolve().name}", file=out)
         else:
-            print(f"camera{number}  missing  {device}", file=out)
+            print(f"{name}  missing  {device}", file=out)
             missing.append(device)
     found = sorted(host.dev.glob("v4l/by-path/*-video-index0"))
     others = [f"/dev/{path.relative_to(host.dev)}" for path in found]
@@ -655,9 +657,8 @@ def camera_check(host, devices, run, out, services, *, preloaded=None):
     if not all(states.get(unit, "").startswith("active ") for unit in services["camera"]):
         print("Start the cameras: labctl start camera", file=out)
         return 1
-    names = [f"camera{number}" for number in range(1, len(devices) + 1)]
-    expected = names if preloaded is None else list(preloaded)
-    for name in names:
+    expected = configured.held
+    for name in configured.streams:
         if name not in expected:
             print(f"streams  {name} starts on demand", file=out)
     if not expected:
@@ -804,7 +805,6 @@ def main(
             services = {name: entry["units"] for name, entry in enabled.items()}
         if args.command in ("camera-check", "camera-url"):
             camera_config = camera_configuration(settings)
-            devices = list(camera_config.devices)
         if args.command in ("mode", "calibrate"):
             pwd.getpwuid(SERVICE_UID)
             grp.getgrgid(SERVICE_GID)
@@ -833,7 +833,7 @@ def main(
     if args.command == "status":
         return status(run, out, services)
     if args.command == "camera-check":
-        return camera_check(host, devices, run, out, services, preloaded=camera_config.held)
+        return camera_check(host, camera_config, run, out, services)
     if args.command in ("start", "stop", "restart"):
         chosen = units(args.names, args.command, services)
         furnace_selected = (
@@ -904,13 +904,10 @@ def main(
             base = f"http://{bind}:{port}/camera/"
         else:
             base = f"http://127.0.0.1:{CAMERA_PORT}/"
-        if not devices:
+        if not camera_config.devices:
             print("Cameras are off: MG400_CAMERA_DEVICES is empty.", file=out)
-        # The preview does not relay a side stream above 1280x720; the microscope owns it.
-        side = settings.get("MG400_MICROSCOPE_SIDE_STREAM", "").strip()
         for stream in camera_config.streams:
-            if stream != side or stream in camera_config.preloaded:
-                print(f"{base}{stream}.mjpeg", file=out)
+            print(f"{base}{stream}.mjpeg", file=out)
     return 0
 
 

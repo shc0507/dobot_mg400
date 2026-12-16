@@ -116,6 +116,37 @@ test("each Safety button acts on 1 press and is never disabled", () => {
   assert.deepEqual(page.calls, [["stop", "heat"], ["stop", "heat"], ["stop", "gas"], ["stop", "gas"]]);
 });
 
+test("event read errors can be dismissed without clearing history or changing control", async () => {
+  const page = mount({ value: { services: [{ id: "robot", phase: "ready" }], control: [] } });
+  await new Promise(resolve => setImmediate(resolve));
+  let errors = { robot: "unreachable" };
+  page.api.consoleRequest = async () => ({ events: [{ service: "robot", level: "error", message: "Saved history", ts_unix: 2 }], errors });
+  const read = async () => { page.registered.hide(); page.registered.show(); await new Promise(resolve => setImmediate(resolve)); };
+  await read();
+  const box = page.root.all().find(node => node.className === "lc-muted lc-message-row");
+  const calls = page.calls.length;
+  assert.equal(box.hidden, false);
+  box.button("Clear message").click();
+  await read();
+  assert.equal(box.hidden, true);
+  assert.equal(page.calls.length, calls);
+  assert.match(page.root.textContent, /Saved history/);
+  assert.equal(page.root.button("Take control").disabled, false);
+  errors = { robot: "another failure" };
+  await read();
+  assert.equal(box.hidden, false);
+  errors = { robot: "unreachable" };
+  await read();
+  assert.equal(box.hidden, false);
+  box.button("Clear message").click();
+  errors = {};
+  await read();
+  errors = { robot: "unreachable" };
+  await read();
+  assert.equal(box.hidden, false);
+  page.registered.hide();
+});
+
 test("the event filters update in place", () => {
   const page = mount({ value: { services: [], control: [] } });
   const select = page.root.all().find(node => node.tagName === "SELECT");

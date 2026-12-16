@@ -69,7 +69,8 @@ function statusBody(overrides = {}) {
       flow: { connected: true, gas_channels: [0, 1, 2].map(i => ({ channel_index: i, gas_name: `Gas ${i + 1}` })) },
     },
     microscope: {
-      connected: true, busy: false, locked: false, objective_id: 2, focus_position_pulses: 1200, focus_zero_known: false, turret_profile: { ready: true, id: "a".repeat(32) }, motor_power: { objective: { enabled: false, sleeping: true }, focus: { enabled: false, sleeping: false } },
+      instance: "micro-1", camera_session: "camera-1",
+      connected: true, busy: false, locked: false, objective_id: 2, focus_position_pulses: 1200, focus_zero_known: false, turret_encoder: { ready: true, referenced: true, healthy: true }, turret_profile: { ready: true, id: "a".repeat(32) }, motor_power: { objective: { enabled: false, sleeping: true }, focus: { enabled: false, sleeping: false } },
       objective_offset_steps: 0, objective_offset_limit_steps: 20,
       autofocus_run: { phase: "complete", objective_id: 2, verified: true, completed: [2], score: 42.5, error: null },
       autofocus_settings: { five_x_half_range_pulses: 5000, ten_x_half_range_pulses: 300, twenty_x_half_range_pulses: 300, fifty_x_half_range_pulses: 300 },
@@ -79,7 +80,7 @@ function statusBody(overrides = {}) {
   };
 }
 
-async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null } = {}) {
+async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null, relayOverride = null } = {}) {
   delete require.cache[path];
   const logic = require(path);
   const calls = [];
@@ -104,7 +105,7 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
     owns: device => owns.includes(device),
     take: async device => { calls.push(["take", device]); },
     release: async device => { calls.push(["release", device]); },
-    relay: async (device, action, params) => { calls.push(["relay", device, action, params]); return { outcome: "accepted" }; },
+    relay: async (device, action, params) => { calls.push(["relay", device, action, params]); return relayOverride ? relayOverride(device, action, params) : { outcome: "accepted" }; },
     stop: async device => { calls.push(["stop", device]); return { device, outcome: "confirmed" }; },
     safetyStop: async action => { calls.push(["safety", action]); return { operation_id: "op-" + action }; },
     describe: async device => (device === "furnace" ? FURNACE_DESCRIBE : SCOPE_DESCRIBE),
@@ -154,6 +155,241 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+const offsetPath = "microscope/lens-offset";
+function offsetState(operation = { status: "idle" }) {
+  const changes = [
+    { source_objective: "5x", destination_objective: "20x", offset_rotations: { x: -0.022, y: 0.002 } },
+    { source_objective: "20x", destination_objective: "5x", offset_rotations: { x: 0.022, y: -0.002 } },
+  ];
+  return { demo: false, selected_id: "saved", operation, busy: operation.status === "running", profiles: [
+    { id: "draft", name: "Draft", complete: false },
+    { id: "other", name: "Other", revision: "r1", complete: true, changes },
+    { id: "saved", name: "Selected", revision: "r2", complete: true, changes },
+  ] };
+}
+
+function pickOffset(root, value, field = "change") {
+  const node = role(root, "offset-" + field);
+  node.value = value;
+  node.listeners.get("change")({ target: node });
+}
+
+test("lens offset previews signed changes and sends one explicit move until completion", async () => {
+  let state = offsetState(), accept;
+  const { root, calls, logic } = await load({ owns: ["stage", "microscope"], requestOverride(name, data) {
+    if (name === offsetPath) return data ? new Promise(resolve => { accept = resolve; }) : state;
+  } });
+  const profile = role(root, "offset-profile"), apply = role(root, "offset-apply");
+  assert.equal(profile.value, "saved");
+  assert.deepEqual(profile.children.map(node => node.textContent), ["Other", "Selected"]);
+  assert.equal(apply.disabled, true);
+  pickOffset(root, "20x→5x");
+  assert.equal(role(root, "offset-delta").textContent, "ΔX +0.02200 · ΔY -0.00200 rot");
+  pickOffset(root, "other", "profile");
+  assert.equal(apply.disabled, true);
+  pickOffset(root, "5x→20x");
+  assert.equal(role(root, "offset-delta").textContent, "ΔX -0.02200 · ΔY +0.00200 rot");
+  const writes = () => calls.filter(call => call[0] !== "request" || call.length > 2);
+  assert.deepEqual(writes(), []);
+  apply.click();
+  apply.click();
+  assert.equal(apply.disabled, true);
+  state = offsetState({ status: "running" });
+  accept(state);
+  await flush();
+  assert.equal(role(root, "objective-2").disabled, true);
+  assert.match(role(root, "offset-state").textContent, /Moving/);
+  state = offsetState({ status: "completed", profile_id: "other", profile_revision: "r1",
+    measured_position_rotations: { x: 1.25, y: 2.5 } });
+  await logic._internal.poll();
+  await flush();
+  assert.match(role(root, "offset-state").textContent, /Measured X 1.25000 · Y 2.50000 rot/);
+  pickOffset(root, "saved", "profile");
+  assert.doesNotMatch(role(root, "offset-state").textContent, /Measured/);
+  assert.equal(role(root, "offset-change").value, "");
+  assert.equal(apply.disabled, true);
+  assert.deepEqual(writes(), [["request", offsetPath, {
+    profile_id: "other", profile_revision: "r1", source_objective: "5x", destination_objective: "20x",
+  }]]);
+});
+
+test("lens correction requires both leases but stage Stop remains available to observers", async () => {
+  for (const owns of [[], ["microscope"], ["stage"]]) {
+    const { root, calls } = await load({ owns, requestOverride: name => name === offsetPath ? offsetState() : undefined });
+    pickOffset(root, "5x→20x");
+    assert.equal(role(root, "offset-apply").disabled, true);
+    role(root, "offset-stop").click();
+    role(root, "offset-control").click();
+    await flush();
+    assert.deepEqual(calls.filter(call => call[0] !== "request"), [
+      ["stop", "stage"], [owns.includes("stage") ? "release" : "take", "stage"],
+    ]);
+  }
+});
+
+test("lens offset reports a failed move and clearing the message does not retry", async () => {
+  const { root, calls } = await load({ owns: ["stage", "microscope"], requestOverride(name, data) {
+    if (name === offsetPath) return offsetState(data ? { status: "failed", message: "Stage feedback lost" } : undefined);
+  } });
+  pickOffset(root, "5x→20x");
+  role(root, "offset-apply").click();
+  await flush();
+  assert.equal(role(root, "offset-error").textContent, "Stage feedback lost");
+  role(root, "offset-error-dismiss").click();
+  assert.equal(role(root, "offset-error").hidden, true);
+  assert.equal(role(root, "offset-apply").disabled, true);
+  assert.equal(calls.filter(call => call[1] === offsetPath && call[2]).length, 1);
+});
+
+function cameraSnapshot() {
+  return { instance: "micro-1", camera_session: "camera-1", settings: {
+    values: { auto_exposure: true, exposure_us: 20000, gain: 100 },
+    ranges: { exposure_us: { min: 100, max: 1000000, default: 20000 }, gain: { min: 100, max: 800, default: 100 } },
+    supported: { auto_exposure: true, exposure_us: true, gain: true, white_balance: true }, errors: {},
+  } };
+}
+
+async function openCamera(root) {
+  const details = role(root, "group-camera-settings");
+  details.open = true; details.listeners.get("toggle")(); await flush();
+}
+
+function manualCamera(root) {
+  const input = role(root, "camera-auto"); input.checked = false;
+  input.listeners.get("change")({ target: input });
+}
+
+test("camera settings read only on open or Refresh and draft controls do not write", async () => {
+  const snapshot = cameraSnapshot();
+  const { root, calls, logic } = await load({ requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined });
+  assert.equal(calls.some(call => call[1] === "microscope/camera-settings"), false);
+  await openCamera(root);
+  assert.equal(role(root, "camera-exposure").disabled, true);
+  assert.equal(role(root, "camera-gain").disabled, true);
+  manualCamera(root);
+  assert.equal(role(root, "camera-exposure").disabled, false);
+  role(root, "camera-exposure").type("1.001");
+  role(root, "camera-gain").type("200");
+  await logic._internal.poll(); await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  assert.equal(calls.filter(call => call[0] === "relay").length, 0);
+  snapshot.settings.values.exposure_us = 40000;
+  role(root, "camera-refresh").click(); await flush();
+  assert.equal(role(root, "camera-exposure").value, "1.001");
+  assert.equal(role(root, "camera-gain").value, "200");
+  assert.equal(role(root, "camera-auto").checked, false);
+  assert.match(role(root, "camera-readback").textContent, /Exposure: 40 ms/);
+});
+
+test("Apply converts milliseconds and uses matched native completion before readback", async () => {
+  const snapshot = cameraSnapshot(), state = statusBody();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "camera-command", instance: "micro-1", client: "console-client" }),
+  });
+  await openCamera(root); manualCamera(root);
+  role(root, "camera-exposure").type("1.001"); role(root, "camera-gain").type("200");
+  role(root, "camera-apply").click(); await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "set_camera_settings", { auto_exposure: false, exposure_us: 1001, gain: 200 }]]);
+  assert.equal(role(root, "camera-apply").disabled, true);
+  assert.match(role(root, "camera-result").textContent, /Waiting/);
+  state.microscope.last_command = { id: "other", action: "set_camera_settings", client: "console-client", result: "ok" };
+  await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  state.microscope.last_command.id = "camera-command";
+  state.microscope.last_command.client = "another-client";
+  await logic._internal.poll();
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 1);
+  state.microscope.last_command.client = "console-client";
+  snapshot.settings.values = { auto_exposure: false, exposure_us: 1001, gain: 200 };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-result").textContent, /settings applied/);
+  assert.equal(role(root, "camera-dirty").textContent, "");
+  assert.equal(calls.filter(call => call[1] === "microscope/camera-settings").length, 2);
+});
+
+test("camera ranges and integer units reject invalid manual drafts; auto mode omits manual values", async () => {
+  const { root, calls } = await load({ requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined });
+  await openCamera(root); manualCamera(root);
+  for (const value of ["", "0.099", "1000.001", "1.0005", "Infinity"]) {
+    role(root, "camera-exposure").type(value);
+    assert.equal(role(root, "camera-apply").disabled, true, value);
+  }
+  role(root, "camera-exposure").type("20");
+  for (const value of ["99", "801", "100.5"]) {
+    role(root, "camera-gain").type(value);
+    assert.equal(role(root, "camera-apply").disabled, true, value);
+  }
+  role(root, "camera-auto").checked = true;
+  role(root, "camera-auto").listeners.get("change")({ target: role(root, "camera-auto") });
+  role(root, "camera-apply").click(); await flush();
+  assert.deepEqual(calls.find(call => call[0] === "relay"), ["relay", "microscope", "set_camera_settings", { auto_exposure: true }]);
+});
+
+test("camera unsupported controls and read failures disable writes and clear stale readback", async () => {
+  const snapshot = cameraSnapshot(); let fail = false;
+  snapshot.settings.supported.gain = false; snapshot.settings.ranges.gain = null;
+  snapshot.settings.errors.gain = "Gain is unavailable.";
+  const { root } = await load({ requestOverride: name => {
+    if (name !== "microscope/camera-settings") return undefined;
+    if (fail) throw Error("Camera disconnected");
+    return snapshot;
+  } });
+  await openCamera(root); manualCamera(root);
+  assert.equal(role(root, "camera-gain").disabled, true);
+  assert.equal(role(root, "camera-exposure").disabled, false);
+  assert.match(role(root, "camera-error").textContent, /Gain is unavailable/);
+  fail = true; role(root, "camera-refresh").click(); await flush();
+  assert.equal(role(root, "camera-readback").textContent, "");
+  assert.equal(role(root, "camera-white").disabled, true);
+  assert.equal(role(root, "camera-apply").disabled, true);
+  assert.match(role(root, "camera-error").textContent, /Camera disconnected/);
+});
+
+test("camera observer readback needs no lease; restart blocks stale settings; white balance is one request", async () => {
+  const observer = await load({ owns: [], requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined });
+  await openCamera(observer.root);
+  assert.equal(role(observer.root, "camera-auto").disabled, true);
+  assert.equal(role(observer.root, "camera-refresh").disabled, false);
+  const state = statusBody();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? cameraSnapshot() : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "white", instance: "micro-1", client: "client" }),
+  });
+  await openCamera(root);
+  role(root, "camera-white").click(); role(root, "camera-white").click(); await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "auto_white_balance", {}]]);
+  state.microscope.last_command = { id: "white", action: "auto_white_balance", client: "client", result: "ok" };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-result").textContent, /White balance requested/);
+  state.microscope.camera_session = "restarted";
+  await logic._internal.poll();
+  assert.equal(role(root, "camera-white").disabled, true);
+  assert.match(role(root, "camera-hint").textContent, /session changed/);
+});
+
+test("camera command failure preserves draft and reports partial readback; unknown receipts do not retry", async () => {
+  const state = statusBody(), snapshot = cameraSnapshot();
+  const { root, calls, logic } = await load({ status: state,
+    requestOverride: name => name === "microscope/camera-settings" ? structuredClone(snapshot) : undefined,
+    relayOverride: () => ({ outcome: "accepted", command_id: "fail", instance: "micro-1" }),
+  });
+  await openCamera(root); manualCamera(root); role(root, "camera-exposure").type("10");
+  role(root, "camera-apply").click(); await flush();
+  snapshot.settings.values.auto_exposure = false;
+  state.microscope.last_command = { id: "fail", action: "set_camera_settings", result: "failed", message: "Exposure write failed" };
+  await logic._internal.poll();
+  assert.match(role(root, "camera-error").textContent, /Exposure write failed/);
+  assert.equal(role(root, "camera-exposure").value, "10");
+  assert.match(role(root, "camera-readback").textContent, /Auto exposure: Off/);
+  role(root, "camera-apply").click(); await flush();
+  state.microscope.instance = "new-instance";
+  await logic._internal.poll();
+  assert.equal(logic.view.cameraUnknown, true);
+  assert.equal(calls.filter(call => call[0] === "relay").length, 2);
+  assert.equal(role(root, "camera-apply").disabled, true);
+});
 
 test("chart scales the last 60 minutes and grows its top above 600 °C", () => {
   const { chartModel } = require(path).logic;
@@ -428,6 +664,72 @@ test("microscope objective, jog, autofocus and recording go through the relay", 
   ]);
 });
 
+test("stabilization is a visible switch beside the preview and follows reported state", async () => {
+  const status = statusBody();
+  const { root, calls, logic } = await load({ status });
+  const toggle = role(root, "stabilization");
+  assert(walk(role(root, "scope-operate")).includes(toggle));
+  assert(!walk(root).filter(node => node.tagName === "DETAILS").some(node => walk(node).includes(toggle)));
+  assert.equal(toggle.getAttribute("role"), "switch");
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  assert.equal(role(root, "stabilization-state").textContent, "Off");
+  assert.equal(toggle.getAttribute("aria-label"), "Image stabilization");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay").at(-1), ["relay", "microscope", "set_stabilization", { enabled: true }]);
+  assert.equal(toggle.getAttribute("aria-checked"), "false", "an accepted request is not confirmed camera state");
+  status.microscope.stabilization = true;
+  await logic._internal.poll();
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
+  assert.equal(role(root, "stabilization-state").textContent, "On");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay").at(-1), ["relay", "microscope", "set_stabilization", { enabled: false }]);
+});
+
+test("unknown stabilization has no claimed switch value and sends no command", async () => {
+  const status = statusBody();
+  delete status.microscope.stabilization;
+  const { root, calls } = await load({ status });
+  const toggle = role(root, "stabilization");
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute("role"), "button");
+  assert.equal(toggle.getAttribute("aria-checked"), null);
+  assert.equal(role(root, "stabilization-state").textContent, "Unavailable");
+  toggle.click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), []);
+});
+
+test("stabilization keeps ownership and idle guards", async () => {
+  for (const setup of [{ owns: [] }, { connected: false }, { busy: true }, { locked: true }]) {
+    const status = statusBody();
+    Object.assign(status.microscope, setup);
+    const { root, calls } = await load({ status, ...(setup.owns ? { owns: setup.owns } : {}) });
+    assert.equal(role(root, "stabilization").disabled, true);
+    role(root, "stabilization").click();
+    await flush();
+    assert.deepEqual(calls.filter(call => call[0] === "relay"), []);
+    assert.equal(role(root, "stop-microscope").disabled, false);
+  }
+});
+
+test("pending stabilization change cannot be sent twice or change the reported value", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { root, calls } = await load({ relayOverride: () => pending });
+  const toggle = role(root, "stabilization");
+  toggle.click();
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute("aria-busy"), "true");
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  toggle.click();
+  assert.equal(calls.filter(call => call[0] === "relay").length, 1);
+  finish({ outcome: "accepted" });
+  await flush();
+  assert.equal(toggle.getAttribute("aria-busy"), "false");
+});
+
 test("direct lens selection allows any order without verified autofocus", async () => {
   const status = statusBody();
   status.microscope.objective_id = 0;
@@ -506,7 +808,7 @@ test("the 4 turret nudges relay objective_nudge and stay inside the window", asy
   ]);
 });
 
-test("nudges wait for a counted turret offset and a height profile", async () => {
+test("nudges wait for a counted turret offset and an X calibration profile", async () => {
   const unknown = statusBody();
   unknown.microscope.objective_offset_steps = null;
   let { root } = await load({ status: unknown });
@@ -540,12 +842,12 @@ test("profile-guided motion does not need a user focus zero", async () => {
   assert.equal(role(root, "zero"), undefined);
   assert.equal(role(root, "focus-clearance"), undefined);
   assert.equal(role(root, "focus-saved-height"), undefined);
-  role(root, "rough-focus-5x").click();
-  await flush();
+  assert.equal(role(root, "rough-focus-5x"), undefined);
+  assert.equal(role(root, "visual-focus"), undefined);
+  assert.equal(role(root, "scope-tab-operate").textContent, "Operation");
   role(root, "autofocus-sequence").click();
   await flush();
   assert.deepEqual(calls.filter(call => call[0] === "relay"), [
-    ["relay", "microscope", "rough_focus_5x", {}],
     ["relay", "microscope", "autofocus_sequence", {}],
   ]);
 });
@@ -556,7 +858,7 @@ test("profile absence blocks motion but preserves Stop and calibration access", 
   const { root, calls } = await load({ status });
   assert.equal(role(root, "objective-0").disabled, true);
   assert.equal(role(root, "af-local").disabled, true);
-  assert.match(role(root, "profile-note").textContent, /record its 5× starting point/);
+  assert.match(role(root, "profile-note").textContent, /complete encoder turret profile/);
   role(root, "scope-tab-calibration").click();
   assert.equal(role(root, "scope-operate").hidden, true);
   assert.equal(role(root, "scope-calibration").hidden, false);
@@ -569,14 +871,14 @@ test("profile absence blocks motion but preserves Stop and calibration access", 
   assert.match(role(root, "motor-power").textContent, /Turret.*Asleep.*Focus.*Released/);
 });
 
-test("rough position and sequence need control but do not rely on a cached lens ID", async () => {
+test("autofocus sequence needs control but does not rely on a cached lens ID", async () => {
   const { root } = await load({ owns: ["furnace"] });
-  assert.equal(role(root, "rough-focus-5x").disabled, true);
+  assert.equal(role(root, "rough-focus-5x"), undefined);
   assert.equal(role(root, "autofocus-sequence").disabled, true);
   const status = statusBody();
   status.microscope.objective_id = null;
   const controlled = await load({ status });
-  assert.equal(role(controlled.root, "rough-focus-5x").disabled, false);
+  assert.equal(role(controlled.root, "rough-focus-5x"), undefined);
   assert.equal(role(controlled.root, "autofocus-sequence").disabled, false);
 });
 
@@ -584,7 +886,9 @@ test("human focus travel setting accepts presets and custom pulses without equip
   const { root, calls, notices } = await load();
   assert.equal(role(root, "focus-travel").value, "1000");
   assert.ok(role(root, "focus-travel-preset").children.some(option => option.getAttribute("value") === "20000"));
-  assert.match(root.textContent, /manual jogs and rough 5× positioning/);
+  assert.match(root.textContent, /Manual travel limit/);
+  assert.match(root.textContent, /movement allowed for manual jogs/);
+  assert.doesNotMatch(root.textContent, /rough|5× starting point/);
   assert.doesNotMatch(root.textContent, /window side|10000 · away/);
   role(root, "focus-travel-preset").listeners.get("change")({ target: { value: "500" } });
   assert.equal(role(root, "focus-travel").value, "500");
@@ -760,11 +1064,121 @@ test("a failed microscope command shows its reason until the next command", asyn
   assert.equal(role(healthy.root, "scope-note").hidden, true);
 });
 
-test("camera tiles come from LabCameras when it exists", async () => {
-  const views = [];
-  const cameras = { tile: (view, options) => { assert.equal(typeof options.api.t, "function"); views.push(view); return new Element("figure"); } };
-  await load({ cameras });
-  assert.deepEqual(views, ["microscope", "camera3"]);
+test("Clear message hides a failed command across polls without changing device state or sending commands", async () => {
+  const status = statusBody();
+  status.microscope.last_command = { id: "failed-1", action: "select_objective", result: "failed", message: "Marker not found" };
+  const { root, calls, logic, setLang } = await load({ status });
+  const before = structuredClone(status), count = calls.length;
+  assert.equal(role(root, "scope-note-dismiss").textContent, "Clear message");
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(role(root, "objective-1").disabled, false);
+  await logic._internal.poll();
+  setLang("zh");
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(role(root, "scope-note-dismiss").textContent, "清除消息");
+  status.microscope.last_command.id = "failed-2";
+  await logic._internal.poll();
+  assert.equal(role(root, "scope-note").hidden, false);
+  role(root, "scope-note-dismiss").click();
+  role(root, "objective-1").click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[0] === "relay"), [["relay", "microscope", "select_objective", { id: 1 }]]);
+});
+
+test("autofocus and recording errors stay cleared across polls but show new failures", async () => {
+  const status = statusBody();
+  status.microscope.last_command = { id: "af-1", action: "autofocus", result: "failed", message: "No sharp image" };
+  status.microscope.autofocus_run = { phase: "failed", objective_id: 0, error: "No sharp image" };
+  status.microscope.recording = { id: "rec-1", status: "failed", frame_count: 10, error: "Camera stream ended" };
+  const { root, logic, calls } = await load({ status });
+  const count = calls.length, before = structuredClone(status);
+  for (const name of ["af-error", "rec-error"]) role(root, name + "-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  status.microscope.recording.frame_count = 11;
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) assert.equal(role(root, name).hidden, true);
+  assert.match(role(root, "af-step-0").textContent, /Failed/);
+  assert.equal(role(root, "af-local").disabled, false);
+  assert.equal(role(root, "record").disabled, false);
+  status.microscope.last_command.id = "af-2";
+  status.microscope.recording.id = "rec-2";
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) {
+    assert.equal(role(root, name).hidden, false);
+    role(root, name + "-dismiss").click();
+  }
+  status.microscope.autofocus_run.error = status.microscope.recording.error = null;
+  await logic._internal.poll();
+  status.microscope.autofocus_run.error = "No sharp image";
+  status.microscope.recording.error = "Camera stream ended";
+  await logic._internal.poll();
+  for (const name of ["af-error", "rec-error"]) assert.equal(role(root, name).hidden, false);
+});
+
+test("clearing fault details keeps locks, fault indicators, recovery and Stop available", async () => {
+  const status = statusBody();
+  status.furnace.locked = status.microscope.locked = true;
+  status.furnace.fault = { code: "recovery", message: "Saved fault requires acknowledgement" };
+  status.microscope.fault = { code: "motor", message: "Motor is unavailable" };
+  const { root, calls, logic } = await load({ status });
+  const count = calls.length, before = structuredClone(status);
+  role(root, "furnace-note-dismiss").click();
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.deepEqual(status, before);
+  await logic._internal.poll();
+  assert.equal(role(root, "furnace-note").textContent, "Fault");
+  assert.equal(role(root, "scope-note").textContent, "Fault. Only Stop is allowed.");
+  assert.equal(role(root, "acknowledge").hidden, false);
+  assert.equal(role(root, "acknowledge").disabled, false);
+  assert.equal(role(root, "apply").disabled, true);
+  assert.equal(role(root, "objective-1").disabled, true);
+  assert.equal(role(root, "stop-furnace").disabled, false);
+  assert.equal(role(root, "stop-microscope").disabled, false);
+  status.furnace.fault.message = "A different furnace fault";
+  await logic._internal.poll();
+  assert.match(role(root, "furnace-note").textContent, /different furnace fault/);
+});
+
+test("clearing a message does not release busy or ownership guards, and missing status is not recovery", async () => {
+  const status = statusBody();
+  status.microscope.busy = true;
+  status.microscope.last_command = { id: "failed-1", action: "autofocus", result: "failed", message: "No sharp image" };
+  let missing = false;
+  const { root, logic, calls } = await load({ status, owns: [], requestOverride: name => name === "status" && missing ? null : undefined });
+  const count = calls.length;
+  role(root, "scope-note-dismiss").click();
+  assert.equal(calls.length, count);
+  assert.equal(role(root, "objective-1").disabled, true);
+  assert.equal(role(root, "stop-microscope").disabled, false);
+  missing = true; await logic._internal.poll();
+  missing = false; await logic._internal.poll();
+  assert.equal(role(root, "scope-note").hidden, true);
+  assert.equal(status.microscope.busy, true);
+});
+
+test("Furnace uses one large microscope stream and suspends it for encoder calibration", async () => {
+  const views = [], tile = new Element("figure");
+  let stops = 0;
+  tile.labCameras = { stop: () => { stops++; } };
+  const cameras = { tile: (view, options) => { views.push([view, options.large]); return tile; } };
+  const { root, setLang } = await load({ cameras });
+  const panes = walk(root).filter(node => node.className === "pr-pane");
+  assert.deepEqual(panes.map(node => node.getAttribute("data-view")), ["microscope"]);
+  assert.equal(role(root, "view-camera3"), undefined);
+  role(root, "scope-tab-calibration").click();
+  assert.equal(stops, 1);
+  role(root, "scope-tab-operate").click();
+  setLang("zh");
+  assert.deepEqual(views, [["microscope", true]]);
+  assert.ok(walk(role(root, "scope-operate")).includes(tile));
+});
+
+test("the microscope preview shows an offline placeholder without LabCameras", async () => {
   const { root } = await load();
   assert.ok(walk(root).some(node => node.className === "pr-view pr-offline"));
 });
@@ -783,13 +1197,13 @@ test("the stabilization toggle relays set_stabilization once", async () => {
   assert.deepEqual(calls.filter(call => call[0] === "relay" && call[2] === "set_stabilization"), [["relay", "microscope", "set_stabilization", { enabled: true }]]);
 });
 
-test("the preview shows 1 view, and the switch inside it changes the view", async () => {
-  const { root } = await load();
-  const panes = walk(root).filter(node => node.className === "pr-pane");
-  assert.deepEqual(panes.map(node => [node.getAttribute("data-view"), node.hidden]), [["microscope", false], ["camera3", true]]);
-  assert.equal(role(root, "view-microscope").getAttribute("aria-pressed"), "true");
-  role(root, "view-camera3").click();
-  assert.deepEqual(panes.map(node => node.hidden), [true, false]);
-  assert.equal(role(root, "view-camera3").getAttribute("aria-pressed"), "true");
-  assert.equal(role(root, "view-microscope").getAttribute("aria-pressed"), "false");
+test("encoder reference blocks lens selection and autofocus but not raw focus jog", async () => {
+  const status = statusBody();
+  status.microscope.turret_encoder = { ready: false, referenced: false, healthy: true };
+  const { root, calls } = await load({ status });
+  for (const name of ["objective-0", "objective-3", "af-local", "autofocus-sequence", "nudge-up-1"]) assert.equal(role(root, name).disabled, true);
+  assert.equal(role(root, "jog-up").disabled, false);
+  assert.match(role(root, "profile-note").textContent, /Align 5× by hand/);
+  role(root, "jog-up").click(); await flush();
+  assert.ok(calls.some(call => call[0] === "relay" && call[2] === "focus_move"));
 });

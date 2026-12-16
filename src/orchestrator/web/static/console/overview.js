@@ -49,7 +49,7 @@
   };
 
   // n: the nodes that update() changes. keys: the last content of the parts that rebuild their rows.
-  const view = { api: null, root: null, filter: "all", events: { events: [], errors: {} }, busy: new Set(), timer: null, n: null };
+  const view = { api: null, root: null, filter: "all", events: { events: [], errors: {} }, busy: new Set(), timer: null, n: null, errorKey: "", dismissedError: "" };
 
   function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 
@@ -132,12 +132,15 @@
     n.select = el("select", { id: "ov-event-service", "aria-label": t("events.service"), onchange: event => { view.filter = event.target.value || "all"; update(); } },
       el("option", { value: "", text: t("events.service") }),
       ...[...DEVICES, "runs"].map(id => el("option", { value: id, text: deviceName(id) })));
-    n.eventsError = el("p", { class: "lc-muted", hidden: true });
+    n.eventsError = el("span", { class: "lc-message-text" });
+    n.eventsErrorBox = el("div", { class: "lc-muted lc-message-row", role: "status", hidden: true }, n.eventsError,
+      el("button", { type: "button", class: "lc-button lc-message-dismiss", text: t("message.clear"),
+        onclick: () => { view.dismissedError = view.errorKey; update(); } }));
     n.events = el("div", { class: "lc-events" });
     const events = el("section", { class: "lc-card", "aria-labelledby": "ov-events" },
       el("div", { class: "lc-card-head" }, el("h2", { id: "ov-events", text: t("events.title") }),
         el("div", { class: "lc-filters" }, el("div", { class: "ov-seg" }, ...n.filters.map(([, node]) => node)), n.select)),
-      n.eventsError, n.events);
+      n.eventsErrorBox, n.events);
 
     // STOP ALL MOTION is in the header on every page.
     const safetyCard = section("ov-safety", t("safety.title"),
@@ -183,7 +186,10 @@
     const service = [...DEVICES, "runs"].includes(view.filter) ? view.filter : "";
     if (n.select.value !== service) n.select.value = service;
     const errors = Object.keys(view.events.errors || {});
-    n.eventsError.hidden = !errors.length;
+    const errorKey = errors.length ? JSON.stringify(errors.sort().map(key => [key, view.events.errors[key]])) : "";
+    if (errorKey !== view.errorKey) view.dismissedError = "";
+    view.errorKey = errorKey;
+    n.eventsErrorBox.hidden = !errors.length || view.dismissedError === view.errorKey;
     setText(n.eventsError, errors.length ? t("events.unavailable", { services: errors.map(deviceName).join(", ") }) : "");
     const rows = logic.filterEvents(view.events.events, view.filter).slice(0, 200);
     const eventsKey = JSON.stringify([view.filter, rows]);

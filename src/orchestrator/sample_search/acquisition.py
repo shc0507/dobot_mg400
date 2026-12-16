@@ -222,12 +222,20 @@ class LiveAcquisition:
 
         if retry_limit:
             parameters = inspect.signature(transfer.start_coordinates).parameters
-            if not {"position_retries", "retry_guard", "feedback_guard"}.issubset(parameters):
+            if not {
+                "position_retries",
+                "retry_guard",
+                "feedback_guard",
+                "native_completion",
+            }.issubset(parameters):
                 raise ValueError("Update Sample Transfer to support bounded position retries.")
+            # Trust a successful native result for X/Y arrival. Only a native position miss
+            # or a cooldown refusal can use the retry budget, never a settled-reading check.
             options = {
                 "position_retries": retry_limit,
                 "retry_guard": retry_guard,
                 "feedback_guard": feedback_guard,
+                "native_completion": True,
             }
             if callable(getattr(check, "stage_fault_recovery", None)):
                 if "fault_recovery" not in parameters:

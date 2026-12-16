@@ -24,7 +24,7 @@ Use these terms in project documentation and interfaces. / 项目文档和界面
 | boot identity | 启动标识 | A scoped Console identity in `boot_id`. Read-stream and command-control identities are separate. Commands use status `command_boot_id`. | `boot_id` 中带作用域的 Console 标识。读取流与命令控制使用独立标识。命令使用状态中的 `command_boot_id`。 |
 | control epoch | 控制权版本 | The exact `control_epoch` string for current Console ownership. Ownership changes replace it. It is independent of device identity and calibration. | 当前 Console 控制权对应的 `control_epoch` 字符串原值。控制权变化会更换它。它与设备标识和校准独立。 |
 | digital twin | 数字孪生 | The machine-readable account of reported lab state, including units, timestamps, faults, and availability. It does not prove physical outcomes. | 供程序读取的实验室状态记录，包含单位、时间戳、故障和可用状态。它不能证明物理结果。 |
-| Twin workspace | 实时台面工作区 | The Console's read-only 3D bench view. Its stage geometry lacks a calibrated mapping from encoder rotations. | Console 的只读三维台面视图。其位移台几何模型尚无编码器转数的校准映射。 |
+| Twin workspace | 实时台面工作区 | The Console's read-only 3D bench view. It maps encoder rotations to stage geometry only for an axis with fresh feedback and completed Auto calibrate. Other axis positions are unknown. | Console 的只读三维台面视图。只有反馈新鲜且已完成自动标定的轴，才按编码器转数映射到位移台几何模型。其他轴的位置未知。 |
 | sample evidence | 样品证据 | A claim marked observed, reported, inferred, or unknown. Saved history alone does not establish current location or holder. | 标为观测、报告、推断或未知的结论。仅凭历史记录不能确定当前位置或持有方。 |
 | **Samples and records** | **样品与记录** | | |
 | chip | 芯片 | The sample moved, heated, and imaged by the lab. Wafer is a project synonym. Use chip in documentation. | 实验室搬运、加热和成像的样品。wafer 是项目中的同义词。文档统一使用 chip。 |

@@ -59,6 +59,8 @@ Use `clear` to clear a fault and keep a trusted position. If tracking was lost, 
 
 Use `calibrate` directly to recover tracking and start the switch search. The controller can clear an encoder fault during this operation. An unavailable encoder, a magnet fault or an unrelated motor fault prevents the search.
 
+Update this firmware and the stage service together. Recovery from lost tracking needs `clear recover` support on both sides. If only 1 side has it, both **Clear fault** and **Auto calibrate** fail on that axis, and the axis keeps its fault. To recover, reconnect the stage. The reconnect resets the Arduino, and each axis starts with a trusted count of 0. Then select **Auto calibrate** for the axis.
+
 Capability lines identify supported behavior. The Console requires the encoder, coordinate, calibration and positioning capabilities before enabling the corresponding controls. Do not send the new motion commands to legacy pulse firmware.
 
 Unsolicited `TEL` and `LIM` lines report each axis at about 10 Hz. `TEL` includes motion, encoder health and remaining travel. Counted `LIM` supplies an atomic position, bounds, switch state, calibration phase and warning state. Counts convert to rotations by division by 4096. Do not combine old bounds with a newer position across a reset.

@@ -70,6 +70,8 @@ def supervised_rig():
 
     def make(*answers, home=False, reference=None):
         port = _DemoSerial(home_switch=home)
+        # Version 3 firmware moves the turret only after a person sets the turret zero.
+        assert port.sim.command("OBJ ZERO") == ["OK OBJ ZERO"]
         motor = MotorController(serial_factory=lambda **_: port)
         motor.connect("/dev/serial/by-id/offline-scripted", reset_seconds=0)
         operator = ScriptedOperator(*answers)

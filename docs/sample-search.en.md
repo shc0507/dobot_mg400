@@ -41,6 +41,7 @@ Use **Automatic search** to start each search and review its progress and result
 Raw frame evidence, the live microscope view, and microscope controls remain in **XY Calibration** and **Lens Offsets**.
 **5× Search Window** also keeps its live view, X/Y controls, and microscope controls for recording the rectangle.
 **Test matching** keeps its separate image capture.
+Sample Search has no coordinate preview.
 Live stage readings describe the current position. The saved image keeps its captured position separately.
 In **XY Calibration** or **Lens Offsets**, clicking the live view requests a fresh raw capture.
 If the displayed and captured image geometry matches, the click proposes a tentative feature selection. Otherwise, select the feature on the captured image.
@@ -86,7 +87,8 @@ Check the window against the current stage reference and physical setup before r
 
 The Console calculates the other 2 corners by combining the recorded minimum and maximum X/Y values. It sends no movement or autofocus command when recording a corner.
 Keep Insert and the stage reference unchanged between corner recordings. Recording requires fresh, healthy, stationary encoder readings.
-A profile with missing corners can be saved as a draft. A search requires 2 valid corners with nonzero width and height.
+Each corner keeps its measured Insert position, service identities, and stage reference as evidence.
+A profile with missing corners can be saved as a draft. A search requires 2 valid corners with nonzero width and height, inside the current native stage limits.
 Load a saved profile to replace either corner or rename it. **Save changes** updates that profile; **Save copy** keeps the original.
 Upload and export use JSON. Delete removes the selected saved profile. Changing a profile does not rewrite existing search reports.
 Window profiles remain under `/var/lib/mg400/calibration/sample-search/windows`.
@@ -119,6 +121,7 @@ Clearing or replacing a search preserves both image libraries and all calibratio
 
 The scan covers the saved rectangle in alternating rows with fixed spacing between captures.
 It does not detect window edges or use scores to omit parts of the rectangle.
+The fixed-window workflow has no dynamic edge, frontier, route-graph, or turnback logic.
 The operator defines a rectangle that is appropriate for the sample and the current hardware setup.
 This operation moves physical equipment. Check clearance and native X/Y travel limits before starting; keep Insert fixed.
 
@@ -126,7 +129,7 @@ This operation moves physical equipment. Check clearance and native X/Y travel l
 2. Under **Calibration profiles**, select a saved **5× search window** and a ready **5× XY profile**.
    A defined mapping with a high-residual warning remains usable.
 3. Prepare the physical 5x objective, focus, and illumination. Take stage and microscope control.
-   Search trusts the operator's preparation. It does not run autofocus or require reported 5x identity before starting.
+   Search trusts the operator's preparation. It does not run autofocus, capture a startup focus image, or require reported 5x identity before starting.
 4. Open **Automatic search → 5×**. Adjust **Movement per capture**. Check the estimated capture count. Click **Preview grid** to inspect the plan.
 5. Click **Start search**. The stage moves directly to the first capture point at the rectangle's minimum X and Y.
    It then sweeps alternate rows in opposite directions. Do not jog or change profiles during the scan.
@@ -147,8 +150,9 @@ It keeps only timing totals in memory. After restart, only current completed ful
 During the scan, it estimates the time remaining.
 
 The selected full XY matrix converts pixel spacing to encoder rotations, including camera rotation and cross-axis effects.
-The plan includes both rectangle boundaries. It divides each axis evenly, reducing spacing as needed to fit those boundaries.
-Encoder rounding can also make small spacing differences. Matching scores never change the grid or its spacing.
+The 5x plan includes both rectangle boundaries. It divides each stage axis evenly, reducing spacing as needed to fit those boundaries.
+The 20x and 50x plans follow the axes of the parent image and keep its rotation and shear. They use a small inward margin for encoder rounding. Their spacing can be slightly smaller to fit the footprint.
+Encoder rounding can also make small spacing differences. Matching scores and the reporting threshold never change the grid or its spacing.
 Before starting, the Console checks the planned count against the limit of 10000 points.
 Increase spacing within its allowed range or reduce the window if the plan is too large.
 This is a planning limit, not a storage guarantee. Each search retains at most 2 GiB of images and a 16 MiB report. A storage limit ends the search as incomplete and preserves its last valid report.
@@ -160,15 +164,18 @@ Each moves Bottom (Y) before Top (X), without splitting travel into scan-spacing
 Native command completion and cooldown still apply to each axis.
 After the full request, the Console waits for fresh stationary readings. It accepts the native stage handler's successful completion without an additional X/Y target comparison.
 Regular travel between grid captures remains split when needed to respect the calibrated scan-spacing bound.
+A full-window sweep captures and matches only planned fields. It does not require edge or route evidence from images taken during travel.
 
 Before starting, **Preview grid** shows the planned capture count, rows, and columns without moving equipment.
 Progress shows completed and remaining grid positions and the total planned count.
 The Console saves the grid, spacing, completed views, scores, and next target for continuation.
+
 The Console moves Bottom (Y) before Top (X). It does not move Insert or change the objective.
 Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures and compares a raw image.
 The first capture occurs at the first grid point. Search sends no autofocus or objective-selection commands.
 Views and Resume retain the operator-prepared focus height with `height_retained` evidence.
 Retaining height does not verify focus. Inspect sharpness if the sample surface height varies.
+The report keeps the reported objective and focus state as evidence, separate from the search objective that the operator prepared.
 
 Every processed view records its requested target, measured X/Y/Insert, image, score or unavailable score, and matching result.
 An image without a geometric match remains a processed view. It does not cause edge turnback or block the remaining sweep.
@@ -181,8 +188,9 @@ The full XY conversion includes camera rotation and cross-axis effects. No final
 The winning card shows the saved image before centering. Its yellow circle marks the selected target, not the outlined window's geometric center.
 The card lists the capture position, requested center, move status, and measured position after movement separately.
 The report preserves the winning image's full footprint in stage rotations before this final move. By default, that footprint defines the 20x search area.
-It does not shift with the final centering move or expand to the original whole rectangle. A completed sweep does not prove that it covered the whole physical chip.
-Search records requested targets and measured capture coordinates separately. It does not issue `stage_target_mismatch`, pause with `no_encoder_progress`, or send additional corrections after the native handler reports success. Planned absolute segments advance by their requested endpoints, so a small encoder variation cannot cause an endless correction loop. Native errors, faults, limits, and sensor-readiness checks remain. Completion is recorded as `native_completed`, not verified exact arrival.
+It does not shift with the final centering move. It does not expand to its bounding box or to the original whole rectangle. A completed sweep does not prove that it covered the whole physical chip.
+The Console keeps partial results. A partial result does not prove that the target is absent or that the search covered the whole chip.
+Search records requested targets and measured capture coordinates separately. It does not issue `stage_target_mismatch`, pause with `no_encoder_progress`, send additional corrections, or reject the final best-view return after the native handler reports success. Planned absolute segments advance by their requested endpoints, so a small encoder variation cannot cause an endless correction loop. Native errors, faults, limits, and sensor-readiness checks remain. Completion is recorded as `native_completed`, not verified exact arrival.
 
 Automatic Sample Search assumes that nobody moves X/Y outside its commands during a run.
 Differences from the last saved X/Y pose do not block capture, search continuation, or Resume.
@@ -198,7 +206,7 @@ The score threshold does not block this move.
 
 After the move succeeds, that image becomes the selected target.
 A 5x choice supplies the window for new 20x searches. A 20x choice supplies the window for new 50x searches.
-The original scores and automatic winner remain in the report.
+The original scores and automatic winner remain in the report. The report saves the choice separately as `target_choice`.
 The selected image's window remains its original capture footprint, before centering.
 Existing child reports keep their evidence. A different 5x choice requires a matching 20x result before a new 50x search.
 
@@ -212,19 +220,24 @@ The Console keeps only the current search for each objective. It has no search h
 Before you clear a search or start another at the same objective, save any results you need.
 Click **Download report JSON** for the report. Use **Open saved image** to save each image separately.
 
-Stop an active search first. If a cancelled capture is still writing, wait for it to finish.
+Stop an active search first. If a cancelled or interrupted capture is still writing, wait until its native snapshot writer is idle.
 Click **Clear search** to delete the displayed search. Starting another search at the same objective replaces it.
-Both actions delete that search's images, report, progress, and temporary capture files. You cannot resume the deleted search or open its links.
+Both actions delete that search's images, report, progress, and temporary capture files. You cannot resume the deleted search or open its links, even after a restart.
+Deletion requires a valid search ID, file paths inside that search's folder, and no active search worker.
 
 Searches at other objectives, image profiles, Test Images, calibration profiles and captures, settings, and aggregate fault counters remain.
-Neither action removes loose files from the shared calibration folder or old archives. Direct links to archived files may work until a separate cleanup.
+Neither action removes loose files from the shared calibration folder or old archives. An upgrade does not delete old archives.
+Direct links to archived files may work until a separate cleanup.
 
 After a Console restart, no run resumes automatically. Compatible Operation searches resume with their saved grid and spacing after context checks.
-For legacy searches that used calibration Test Images, dynamic search, or adaptive spacing, start a new search with an Operation image profile.
+For legacy searches that used calibration Test Images, dynamic search, or adaptive spacing (`adaptive_fixed_window_v1`), start a new search with an Operation image profile.
+Resume does not convert these searches.
 For compatibility, the API returns an empty `history` list.
+The state API exposes `refinements_by_objective` for 20x and 50x. For existing clients, the legacy `refinement` field remains the 20x entry.
 The API uses `fixed_window_v1` with `step_px`. If a new plan or search omits `step_px`, the Console uses 33% of the shorter raw image side.
 The API rejects the removed `scan_pace` setting.
 New runs record `reference_scope=search_images`. Legacy boolean `initial_autofocus` values are ignored and never start autofocus.
+New defaults and requests omit this setting.
 
 ## Run the follow-up 20x search
 
@@ -255,20 +268,24 @@ A missing review match leaves alignment unverified. Neither review result trigge
 Check the review image and measured result. The Console does not send repeated alignment corrections.
 
 If the initial image has no usable geometric match, the operation ends with a no-match result and sends no stage movement.
-Select **Full window search** and start it separately to scan the parent window.
+It does not start a full-window or nearby search automatically. Select **Full window search** and start it separately to scan the parent window.
 A no-match 20x result does not enable 50x.
-Native motion errors and unavailable sensor feedback still use the existing recovery rules. They do not trigger a replacement scan.
+Native motion errors and unavailable sensor feedback still use the existing recovery and stopping rules. They do not trigger a replacement scan.
+The Console does not report these failures as no match.
 
 The threshold remains reporting information for both methods. A below-threshold geometric match can still produce a centering move.
 The report distinguishes current-view matching from a completed grid scan. It retains the chosen method, initial image, and any review evidence.
 Completing current-view matching does not claim full-window coverage.
-Each run pins `search_method=full_window` or `search_method=match_current_view`. Older runs use `full_window`.
+Each run pins `search_method=full_window` or `search_method=match_current_view`. 5x runs and older runs use `full_window`.
+**Match current view** is available only at 20x and 50x.
 Pause and Resume preserve the selected method and recorded progress.
 Resume cannot continue legacy automatic-fallback scans.
 
 The 20x scan uses the saved stage-coordinate footprint directly. Starting either method does not require or automatically apply a lens-offset profile.
 Neither method moves the lens or focus motor.
-The operator prepares the physical setup. Native stage limits and existing command handling remain active.
+The operator prepares the physical objective, focus, and illumination. Search trusts this preparation.
+It does not run startup autofocus, capture a startup focus image, or require the reported objective to match before starting.
+Native stage limits and existing command handling remain active.
 The confidence threshold remains informational. Only 1 search runs at a time. Switching tabs does not start or stop movement.
 The 20x report keeps the 5x search identifier and a copy of the selected footprint. Clearing or replacing 20x leaves the 5x result intact.
 Clearing or replacing 5x preserves the current 20x result. You cannot use the deleted 5x result to start another 20x search.
@@ -302,9 +319,12 @@ Repeated clicks request the same absolute target. They do not add offsets to the
 This button moves Y, then X. It does not move Insert, select a lens, autofocus, capture, or start a search.
 Only this button requires the selected offset profile.
 The move does not shift the saved search windows. The 50x window still comes from its matching 20x result.
-Control, native bounds, faults, fresh feedback, and active setup checks remain.
+Control, native bounds, faults, fresh healthy stationary feedback, and active setup checks remain.
 The saved parent result must retain stage identity, reference, and Insert continuity with the current setup.
 A partial parent can supply this move, but it does not enable the next objective's search.
+The result records the requested and measured positions separately, without an extra X/Y target comparison.
+Readiness and results identify the parent objective with `source_objective`.
+The `scan/center-parent` route takes the immediate parent run ID. The `scan/center-5x` route remains compatible and uses an explicit 5x source.
 
 ## Run the follow-up 50x search
 
@@ -333,13 +353,36 @@ Start each objective separately. Finishing 20x does not start 50x, change the le
 ### Read motion warnings and fault statistics
 
 Transient missing or outdated readings, unsettled motion, cooldown, and status-read failures trigger read-only checks for up to 10 s.
-The same deadline includes capture settlement. An accepted movement keeps its original command receipt; missing feedback never authorizes a duplicate unknown command.
-For a confirmed position miss or explicit cooldown refusal, the existing handler can retry the same absolute axis target up to 10 times after the initial attempt, for 11 attempts total. Completed axes are not repeated.
+The same deadline includes capture settlement. Before the next axis command or capture, all axes must report positioning readiness after any native stage cooldown.
+The same deadline and its diagnostics include that cooldown. The Console reports unavailable readiness separately from a target outside the travel bounds.
+During a wait, the Console shows the cause and the remaining time. On timeout, the search stops with an error.
+
+An accepted movement keeps its original command receipt. Missing feedback never authorizes a duplicate unknown command.
+While that command awaits completion, recovery still retries reads only. It uses a fixed 10 s completion-feedback deadline and reports `stage_feedback_timeout` on expiry.
+The Console retains the first and latest rejected snapshots, axis causes, report ages, and command identity.
+
+After a confirmed position miss at the end of a native move, the existing handler can retry the same absolute axis target.
+It can also retry after an explicit cooldown refusal. It allows up to 10 retries after the initial attempt, for 11 attempts total. Completed axes and relative jogs are not repeated.
+Before each retry, the Console requires matching command receipts, fresh healthy stationary readings, completed cooldown, unchanged context, and calibrated travel bounds.
+The log keeps each attempt and the original failure. When the retries run out, the search reports that failure, not a generic cancellation.
+
 Recoverable faults use the existing stage service `clear_fault` handler after fresh trusted feedback and stopped axes are established.
-Recovery checks the exact command receipt and its expected Stop revision change. Any additional Stop remains blocking.
+The Console records the fault before recovery.
+Recovery checks the exact command receipt and only its expected single Stop revision increment before it updates the search context. Any additional Stop remains blocking.
 After recovery, all axes must report healthy stationary readings and positioning readiness before work continues.
-Unknown outcomes, untrusted encoder feedback, failed clearing, changed identities or references, changed profiles or limits, active Insert movement, loss of control, and Stop still interrupt the scan.
+A retry of the same absolute axis target then uses the same budget of 10 retries, for 11 attempts total.
 This recovery changes neither firmware fault detection nor manual Motion behavior.
+
+These conditions still interrupt the scan:
+
+- Stop, loss of control, or an unknown command outcome
+- a stage refusal other than a cooldown refusal
+- an unrecoverable fault, encoder disconnection, a magnet fault, or untrusted encoder feedback
+- failed or unconfirmed fault clearing
+- changed identities, references, profiles, or limits
+- active Insert movement
+
+Stop, unrecoverable faults, unknown outcomes, explicit encoder hardware or reference faults, and changes to control, identity, profile, limits, or Insert interrupt the scan immediately.
 
 Expand **Diagnostics** below **Full automation**. The panel starts collapsed.
 The **Warnings and errors** log retains timestamps, severity, causes, retry counts, and measured position differences.
@@ -457,7 +500,7 @@ The current score version is `geometric-quality-v1`. Older reports without these
 Geometry checks still reject undefined or degenerate transforms. Lowering the threshold cannot make those transforms usable.
 
 **Automatic search → 5×** has a separate reporting threshold. Copy your tested value into that field before starting.
-The browser stores separate preferences for Test matching and automatic search. Each search pins its threshold with the reference and window profile.
+The browser stores separate preferences for Test matching and automatic search. Each search pins its threshold and score version with the reference and window profile.
 Below-threshold scores remain in the ranking. The threshold does not block the fixed-window sweep or return to the best-scoring captured view.
 Changing the field does not alter saved reports or an active search. Start a new search to use a different threshold.
 
@@ -504,7 +547,7 @@ The result shows RMS error and maximum error in pixels.
 Reprojection error is the distance between each recorded pixel and the pixel predicted by the fitted mapping.
 The same points determine the mapping and its error. This is not an independent validation measurement.
 Maximum error above 2 px shows a warning. A defined, invertible mapping that passes geometry checks remains saveable and selectable.
-Insufficient points or invalid geometry leave an unready draft, which can be saved for later correction.
+Insufficient points, invalid geometry, or an undefined or nonfinite conversion leave an unready draft, which can be saved for later correction.
 You can add more points if necessary. The minimum remains 4 suitable points.
 Repeat only for the other objectives that need calibration. Ordinary objective selection still permits any supported lens order.
 
@@ -555,20 +598,23 @@ Record 1 position at each lens. A second trial is not required.
 
 The 20x offset equals its recorded position minus the 5x position.
 The 50x offset equals its recorded position minus the 20x position.
+A profile with all 3 recorded positions is ready.
 
 **Center feature** is optional. Select the lens's ready XY profile, then click the feature in the live view.
 Check or adjust the mark in the captured image. Click **Center feature** to request 1 absolute X/Y move using that profile's full mapping.
-The Console moves Y, then X. This gives a rough centered position and does not record calibration coordinates.
-Use a fresh capture for each centering request. The Console does not check the final image or repeat the correction.
+The Console moves Y, then X, through the existing stage handler. This gives a rough centered position and does not record calibration coordinates.
+Use a fresh capture for each centering request. The Console uses each capture for only 1 centering request. It does not check the final image or repeat the correction.
+The Console keeps the source image, mark, requested target, selected profile, and measured result as evidence.
 The crosshair shows the image center. There is no 10 px center requirement. The human decides when alignment is satisfactory.
 
 If only the turret profile or its revision differs from the saved XY calibration, **Center feature** shows a warning. You can use that conversion for rough centering. Check the crosshair and adjust by hand before you record.
-The Console still blocks centering if the turret profile changes after capture. All other checks stay in effect. Rough centering does not change saved profiles.
+The Console still blocks centering if the turret profile or its revision changes after capture. All other checks stay in effect. Rough centering does not change saved profiles.
 
 **Record position** reads fresh, healthy, stationary encoder coordinates. It sends no movement, autofocus, or capture command.
 Recording does not require an image, an XY profile, or a previous centering move.
 Recording a lens again replaces only that lens's coordinates. The Console recalculates affected offsets without deleting the other lens positions.
 Incomplete drafts remain saveable.
+Lens Offsets keeps the existing checks for bounds, faults, control, Stop, and the active identity, reference, Insert, and applicable profiles.
 Review tabs do not change the physical objective. Select the lens through **Microscope controls**. Focus success does not establish lens clearance.
 Starting an automatic search does not require or automatically apply this offset profile.
 The separate **Return to 5× target** and **Return to 20× target** buttons use the selected profile after an explicit click.
@@ -594,8 +640,10 @@ Click **Save changes** to save the updated draft.
 **Cancel** discards that lens's unapplied edits.
 Apply recalculates offsets from the recorded positions.
 Editing 5x coordinates changes only the 20x offset. Editing 20x changes both offsets. Editing 50x changes only the 50x offset.
-Numeric editing sends no movement and needs no image, XY calibration, or device control.
-The Console marks changed coordinates as **Operator-edited** and preserves the original readings, Insert position, and setup evidence.
+Numeric editing sends no device commands and needs no image, XY calibration, or device control.
+It is unavailable while another Sample Search operation or an automatic search is active.
+The Console marks changed coordinates as **Operator-edited** with `source=operator_edit`. It preserves the original readings, Insert position, bindings, and setup evidence.
+Repeated edits keep this provenance.
 These edits are not new encoder measurements.
 If a lens has no recorded coordinates, use **Record position** first.
 Historical profiles with ambiguous coordinates also require a new record for that lens. The Console does not invent absolute coordinates from offset averages.
@@ -609,8 +657,11 @@ Switching search tabs keeps these selections.
 Selection does not load or overwrite editing drafts. Clear a selection when that profile is not required.
 The Calibration tab checks the raw image geometry and turret profile of the last capture for each objective.
 Automatic search can reuse a saved XY profile even if the turret profile ID or revision has changed since calibration.
-The Console keeps the original calibration records. It still checks the raw image dimensions and the XY conversion for the selected objective.
+The Console ignores `turret_profile_id` and `turret_profile_revision` only when it compares the saved XY profile with the current setup.
+This automatic-search exception does not change the manual calibration or Lens Offsets checks.
+The Console keeps the original calibration records and bindings. It still checks the raw image dimensions and the XY conversion for the selected objective.
 Saved-profile comparison ignores differences in `insert_rotations`, `camera_session`, `microscope_instance`, `stage_instance`, and `stage_reference_revision` against current state or raw observations.
+This exception applies only to saved-profile compatibility.
 Missing or invalid stage identities and reference revisions remain unready.
 A capture at another objective does not replace that objective's evidence.
 If no capture exists for an objective, its XY selector requests a fresh frame for that objective. **Record position** needs no image.
@@ -621,6 +672,7 @@ Import an old combined registration profile as a new XY copy for the chosen obje
 The original remains unchanged. Imported delta measurements do not become fabricated absolute point records.
 Affine profiles use schema 2 and remain editable, including earlier profiles.
 Historical paired profiles use schema 3. They retain their recorded method, coefficients, and point identities without automatic migration.
+Their geometry and binding checks still apply.
 They remain readable and selectable when ready. Their point data is read-only and cannot be refitted.
 To replace a paired profile, click **New 4-point calibration** and record a new set of observations.
 New lens-offset profiles use schema 5 and store 1 position per lens with sequential offsets.
@@ -634,12 +686,13 @@ Delete only the intended saved profile. Deleting an old combined profile removes
 
 Saved XY and lens-offset profiles remain reusable after a camera, microscope-service, or stage-service restart, and after stage recalibration.
 The human operator must check the physical setup before reuse. Profiles retain their original identities, reference revisions, coefficients, and point records as evidence.
-Saved Insert positions remain evidence and do not restrict profile reuse. Keep Insert fixed while collecting calibration points and during an active search. Insert movement during an active search still blocks further work.
-If the active turret profile or its revision changes during a search or while paused, start a new search.
-Image-based operations still check raw image geometry.
+Saved Insert positions remain evidence and do not restrict profile reuse. Keep Insert fixed while collecting calibration points and during an active search. Insert movement during an operation, including an active search, still blocks further work.
+Each capture and Resume must match the turret profile and revision that were active when the run started.
+If either changes during a search or while paused, start a new search.
+Image-based operations still check raw image geometry and the bindings to the selected turret profile.
 Capture a new raw image after a restart or stage reference change before marking an XY point or using **Center feature**.
 **Record position** uses current device state without an image. Do not combine positions collected across a restart or stage reference change.
-A restart or stage reference change during an active search still stops further work. New calibration points must retain matching stage identities and references.
+A restart or stage reference change during an operation, including an active search, still stops further work. New calibration points must retain matching stage identities and references.
 Exposure and gain remain observation evidence, not geometry bindings.
 Brightness changes can still affect feature selection. Check the image before marking a point.
 If a binding changes, inspect compatibility before reuse. Do not combine incompatible observations.

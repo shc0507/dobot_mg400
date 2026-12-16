@@ -104,6 +104,14 @@ class MicroscopeSimulator:
         self.zeroed = self.limited = False
         self.minimum = self.maximum = 0
 
+    def _objective_encoder_refusal(self):
+        """The v3 firmware moves the turret only with a trusted encoder reference."""
+        if not self.encoder_referenced or self.encoder_fault != "none":
+            return "ERR OBJ NOT_REFERENCED"
+        if self.encoder_health != "ok":
+            return "ERR OBJ ENCODER"
+        return None
+
     def _sync_encoder(self):
         if self.firmware_version == 3:
             self.encoder_counts += (
@@ -281,7 +289,7 @@ class MicroscopeSimulator:
                     or self.objective.moving
                     or self.focus.moving
                 ):
-                    return ["ERR OBJ ZERO RELEASE"]
+                    return ["ERR OBJ ZERO RELEASE_MOTORS"]
                 if self.encoder_health in ("offline", "magnet"):
                     return ["ERR OBJ ENCODER"]
                 self.encoder_raw_offset += self.encoder_counts
@@ -303,12 +311,8 @@ class MicroscopeSimulator:
                 return ["ERR OBJ DISABLED"]
             if self.objective.moving or self.objective.done_pending:
                 return ["ERR OBJ BUSY"]
-            if (
-                not self.encoder_referenced
-                or self.encoder_health != "ok"
-                or self.encoder_fault != "none"
-            ):
-                return ["ERR OBJ ENCODER"]
+            if refusal := self._objective_encoder_refusal():
+                return [refusal]
             self.encoder_target = target
             delta = target - self.encoder_counts
             pulses = round(delta * 200 * self.microstep / 4096)
@@ -358,6 +362,10 @@ class MicroscopeSimulator:
                 return [f"ERR {name} DISABLED"]
             if motor.moving or motor.done_pending:
                 return [f"ERR {name} BUSY"]
+            if motor is self.objective and self.firmware_version == 3:
+                self._sync_encoder()
+                if refusal := self._objective_encoder_refusal():
+                    return [refusal]
             target = motor.position + value
             if not MIN_POSITION <= target <= MAX_POSITION:
                 return ["ERR MOVE POSITION_RANGE"]

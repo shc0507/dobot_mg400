@@ -2,7 +2,7 @@
 
 # 显微镜运动控制器 v1（旧版）
 
-此目录保留旧版控制器。当前固件见 [microscope-motion-v2](../../microscope-motion-v2/README.md)。
+此目录保留旧版控制器。当前固件见 [microscope-motion-v3](../../microscope-motion-v3/README.md)。
 
 此固件在 Arduino Uno R3 上控制 2 个 A4988 驱动器。串口波特率为 115200，ASCII 命令以换行符结束。
 

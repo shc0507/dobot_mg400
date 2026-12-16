@@ -2,7 +2,7 @@
 
 # Microscope motion controller v1 (legacy)
 
-This folder preserves an older controller. The active firmware is [microscope-motion-v2](../../microscope-motion-v2/README.en.md).
+This folder preserves an older controller. The active firmware is [microscope-motion-v3](../../microscope-motion-v3/README.en.md).
 
 This sketch controls 2 A4988 drivers on an Arduino Uno R3. The serial link uses 115200 baud and newline-terminated ASCII commands.
 

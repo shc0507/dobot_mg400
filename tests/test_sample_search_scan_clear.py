@@ -2,6 +2,7 @@
 
 import copy
 import json
+import shutil
 import threading
 
 import pytest
@@ -22,10 +23,11 @@ def files(root):
 
 def test_clear_deletes_only_selected_run_and_owned_scratch_without_devices(scan, monkeypatch):
     manager, owner, adapter, _ = scan
-    older = wait(manager, start(scan))
     run = wait(manager, start(scan, confidence_threshold=65.5))
     directory = manager.records.directory(run["id"])
     assert (directory / "report.json").exists() and list(directory.glob("*.png"))
+    image = run["latest_observation"]["artifact"]
+    assert manager.records.thumbnail(run["id"], image)
     for relative in ("captures/failed.png", "captures/failed.json", "matches/pending/result.json"):
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -34,7 +36,7 @@ def test_clear_deletes_only_selected_run_and_owned_scratch_without_devices(scan,
     manager.fault_statistics.record(incident)
     manager.fault_statistics.finish(incident, "recovered")
     statistics = manager.fault_statistics.snapshot()
-    # Keep calibration profiles, reference images, manual raw frames, older runs,
+    # Keep calibration profiles, reference images, manual raw frames,
     # and fault counters. Only this run and the panel selection must change.
     root = owner.store.root.parent
     retained = {
@@ -55,9 +57,12 @@ def test_clear_deletes_only_selected_run_and_owned_scratch_without_devices(scan,
     assert not directory.exists() and manager.state("page")["run"] is None
     with pytest.raises(ValueError):
         manager.records.load(run["id"])
+    for name in ("report.json", "reference.png", image):
+        with pytest.raises(ValueError):
+            manager.artifact(run["id"], name)
     with pytest.raises(ValueError):
-        manager.artifact(run["id"], "reference.png")
-    assert [row["id"] for row in manager.history()] == [older["id"]]
+        manager.records.thumbnail(run["id"], image)
+    assert result["history"] == manager.history() == []
     assert manager.fault_statistics.snapshot() == statistics
     assert {
         name: value for name, value in files(root).items() if not name.endswith("scans/panel.json")
@@ -82,13 +87,26 @@ def test_clear_inactive_search_removes_evidence_and_resume_state(scan, status, p
 def test_restart_does_not_restore_cleared_latest_or_an_older_search(scan):
     manager, owner, _, reference = scan
     older = wait(manager, start(scan))
+    # Simulate an archive created by an earlier release, outside the panel selection.
+    archive = manager.records.load(older["id"])
+    archive["id"] = "a" * 32
+    archived = manager.records.directory(archive["id"])
+    shutil.copytree(manager.records.directory(older["id"]), archived)
+    manager.records.save(archive)
+    retained = files(archived)
     newer = wait(manager, start(scan))
     manager.clear("page", newer["id"])
     restarted = ScanManager(owner, manager.records.root, manager.references, matcher=no_match)
     try:
-        assert restarted.state("page")["run"] is None
-        assert {row["id"] for row in restarted.history()} == {older["id"]}
-        assert not restarted.records.directory(newer["id"]).exists()
+        state = restarted.state("page")
+        assert state["run"] is None and state["runs_by_objective"]["5x"] is None
+        assert state["history"] == restarted.history() == []
+        assert state["seconds_per_capture_by_objective"] == {}
+        assert files(archived) == retained
+        for run in (older, newer):
+            assert not restarted.records.directory(run["id"]).exists()
+            with pytest.raises(ValueError):
+                restarted.artifact(run["id"], run["latest_observation"]["artifact"])
         assert restarted.references.load(reference["id"])["revision"] == reference["revision"]
         assert json.loads(restarted.records.panel_path.read_text()) == {
             "current": None,
@@ -96,6 +114,33 @@ def test_restart_does_not_restore_cleared_latest_or_an_older_search(scan):
         }
     finally:
         restarted.close()
+
+
+@pytest.mark.parametrize("failure", ["stale_profile", "reference_copy", "checkpoint"])
+def test_unsuccessful_start_preserves_result_and_discards_unstarted_files(
+    scan, monkeypatch, failure
+):
+    manager, _, adapter, _ = scan
+    old = wait(manager, start(scan))
+    retained = files(manager.records.root)
+    moves = len(adapter.moves)
+
+    def fail(*args, **kwargs):
+        raise OSError("Storage unavailable")
+
+    if failure == "stale_profile":
+        with pytest.raises(ValueError, match="reference set changed"):
+            start(scan, reference_revision="stale")
+    else:
+        if failure == "reference_copy":
+            monkeypatch.setattr(shutil, "copyfile", fail)
+        else:
+            monkeypatch.setattr(manager.records, "save", fail)
+        with pytest.raises(OSError, match="Storage unavailable"):
+            start(scan)
+    assert manager.current["id"] == old["id"] and not manager.busy
+    assert files(manager.records.root) == retained
+    assert len(adapter.moves) == moves and not adapter.commands
 
 
 @pytest.mark.parametrize("phase", ["running", "pausing", "stopping"])
@@ -169,6 +214,26 @@ def test_pending_capture_requires_idle_known_service_before_clear(scan, monkeypa
     monkeypatch.setattr(adapter, "microscope", lambda: {"busy": False, "instance": "microscope-a"})
     manager.clear("page", run["id"])
     assert manager.current is None and not manager.records.directory(run["id"]).exists()
+
+
+@pytest.mark.parametrize("busy", [True, None])
+def test_replace_waits_for_pending_native_capture_to_finish(scan, monkeypatch, busy):
+    manager, _, adapter, _ = scan
+    old = wait(manager, start(scan))
+    manager.current.update(status="interrupted", pending={"kind": "capturing"})
+    manager.records.save(manager.current)
+    before = files(manager.records.root)
+    moves = len(adapter.moves)
+    read = adapter.microscope
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "microscope", lambda: {**read(), "busy": busy})
+        with pytest.raises(ValueError, match="microscope"):
+            start(scan)
+    assert files(manager.records.root) == before
+    assert len(adapter.moves) == moves and manager.current["id"] == old["id"]
+    new = wait(manager, start(scan))
+    assert new["status"] == "completed" and new["id"] != old["id"]
+    assert not manager.records.directory(old["id"]).exists()
 
 
 def test_stopped_console_worker_cannot_clear_while_native_capture_still_writes(scan, monkeypatch):
@@ -282,7 +347,7 @@ def test_clear_then_start_uses_new_settings_without_old_search_progress(scan):
     assert len(new["tiles"]) == new["grid"]["total"] == new["views_used"]
     assert new["candidates"] == [] and new["result"]["status"] == "no_scored_view"
     assert not manager.records.directory(old["id"]).exists()
-    assert [row["id"] for row in manager.history()] == [new["id"]]
+    assert manager.history() == []
     assert json.loads(manager.records.panel_path.read_text()) == {
         "current": new["id"],
         "objectives": {"5x": new["id"]},

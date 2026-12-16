@@ -278,11 +278,14 @@ def test_clear_20x_does_not_restore_an_older_child(refinement):
     assert first["status"] == "completed", first["message"]
     second = wait(manager, start_20x(refinement, parent))
     assert second["status"] == "completed", second["message"]
+    assert not manager.records.directory(first["id"]).exists()
+    assert manager.artifact(second["id"], "report.json").exists()
     state = manager.clear("page", second["id"])
     assert state["runs_by_objective"]["20x"] is None
     assert state["runs_by_objective"]["5x"]["id"] == parent["id"]
     assert state["refinement"]["ready"]
-    assert manager.records.load(first["id"])["id"] == first["id"]
+    assert not manager.records.directory(second["id"]).exists()
+    assert state["history"] == []
 
 
 def test_centering_trusts_native_completion_without_correcting_measured_xy(refinement):
@@ -332,14 +335,11 @@ def test_active_child_blocks_clearing_either_objective(refinement):
     assert stopped["status"] == "cancelled"
 
 
-def test_retention_preserves_the_parent_when_creating_a_child(refinement, monkeypatch):
-    from orchestrator.sample_search import scan_records
-
+def test_replacing_20x_removes_only_the_previous_20x_result(refinement):
     manager, _, _, _ = refinement
     parent = completed_5x(refinement)
     original_parent = manager.records.load(parent["id"])
     image = manager.records.directory(parent["id"]) / "reference.png"
-    monkeypatch.setattr(scan_records, "MAX_RUNS", 2)
     unrelated = {
         **copy.deepcopy(parent),
         "id": uuid4().hex,
@@ -357,5 +357,7 @@ def test_retention_preserves_the_parent_when_creating_a_child(refinement, monkey
     manager.records.create(child, image)
     assert manager.records.load(parent["id"]) == original_parent
     assert manager.records.load(child["id"])["parent_run_id"] == parent["id"]
+    assert not manager.records.directory(unrelated["id"]).exists()
+    assert image.is_file()
     with pytest.raises(ValueError):
         manager.records.load(unrelated["id"])

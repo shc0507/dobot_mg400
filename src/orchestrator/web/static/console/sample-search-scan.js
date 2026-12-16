@@ -5,14 +5,16 @@
   root.SampleSearchScan = exported;
 })(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
-  const DEFAULTS = { step_px: 200, max_seconds: 1800, confidence_threshold: 60 };
+  const MOVEMENT_KEY = "ai-chemistry.sample-search.movement-v1-";
+  const MIN_PERCENT = 15, DEFAULT_PERCENT = 33, MAX_PERCENT = 50, DEFAULT_SIDE = 1944;
+  const DEFAULTS = { step_px: Math.round(DEFAULT_SIDE * DEFAULT_PERCENT / 100), max_seconds: 1800, confidence_threshold: 60 };
   const OBJECTIVES = ["5x", "20x", "50x"], PARENTS = { "20x": "5x", "50x": "20x" };
   const CONFIDENCE_KEY = "ai-chemistry.sample-search.scan-confidence-v1";
   const METHOD_KEY = "ai-chemistry.sample-search.method-v1";
   const METHODS = ["full_window", "match_current_view"];
   const i18n = {
     en: {
-      faultStatistics: "Stage fault statistics", faultStatisticsHelp: "Automatic searches only, across saved runs. Reset clears these counters. It does not clear device faults, delete search logs, or move equipment.", resetFaultStatistics: "Reset fault statistics", faultTotal: "Faults recorded",
+      faultStatistics: "Stage fault statistics", faultStatisticsHelp: "Reset clears these counters. It does not clear device faults, delete search logs, or move equipment.", resetFaultStatistics: "Reset fault statistics", faultTotal: "Faults recorded",
       faultRecovered: "Recovered", faultFailed: "Recovery failed", faultTop: "X / Top", faultBottom: "Y / Bottom",
       faultInsert: "Insert", faultLast: "Last fault", faultTypes: "Fault types", faultResetAt: "Counters reset",
       faultRecovering: "Recovering stage fault", faultAttempt: "Attempt", fault_recovery: "Recovering stage fault", recovered: "Recovered",
@@ -38,8 +40,12 @@
       candidateEvidence: "Matching evidence", thresholdInvalid: "Enter an acceptance threshold from 0 to 100.", title: "Automatic 5× search", guide: "Select a saved search window, reference image, and 5× XY calibration. Keep Insert fixed.",
       scope: "Sweep the saved window, then center the marked target from the highest-scoring view. Set 5× and focus before starting. Keep Insert fixed.", reference: "Search image profile", emptyReferences: "No saved 5× search image", selectReference: "Choose a search image profile",
       refresh: "Refresh profiles", profile: "5× XY profile", noProfile: "Choose a ready 5× profile", start: "Start search",
-      pause: "Pause", resume: "Resume", stop: "Stop search", settings: "Search settings",
-      scanSpacing: "Scan spacing (pixels)", currentGap: "Saved search spacing", spacingPending: "Preview the grid before starting. Spacing stays fixed throughout the scan.", historicalGap: "Saved adaptive gap", fixedGap: "Fixed spacing", spacingLimit: "Maximum for this calibration: {value} pixels.", adaptiveRetired: "Adaptive scanning was removed. Start a new constant-spacing search.",
+      pause: "Pause", resume: "Resume", stop: "Stop search", settings: "Advanced settings",
+      movement: "Movement per capture", movementHelp: "Percentage of the shorter image side. Larger steps mean fewer captures.",
+      veryThorough: "Very thorough", thorough: "Thorough", balanced: "Balanced", fast: "Fast", veryFast: "Very fast", customGap: "Custom",
+      approxOverlap: "Approx. overlap", plannedCaptures: "Planned captures", estimateTime: "Estimated time", estimateRemaining: "Est. remaining",
+      timingHint: "Based on completed full scans at this objective.", timingPending: "After first scan", scanSpacing: "Scan spacing (pixels)",
+      currentGap: "Saved search spacing", historicalGap: "Saved adaptive gap", spacingLimit: "Maximum for this calibration: {value} pixels.", adaptiveRetired: "Adaptive scanning was removed. Start a new constant-spacing search.",
       rows: "rows", rowsDone: "Rows complete", viewRange: "Possible view count", maxMinutes: "Time budget (min)", clearSearch: "Clear search", clearSearchHelp: "Delete this search, including its images, report, and progress. Saved image and calibration profiles remain.",
       pauseHelp: "Pause retains progress after the current action. Stop requests stage and microscope stops. Read each result. The stage can continue while decelerating.",
       focus: "Image focus", focusVerified: "Autofocus verified", focusAssumed: "Operator assumed · first view", focusRetained: "Initial height retained · focus not rechecked",
@@ -55,14 +61,14 @@
       candidates: "Candidates", pending: "Pending views", coverage: "Search map", mapEmpty: "Select a window and preview the grid, or start a search.",
       mapHelp: "Dots show committed positions. Image footprints show measured captures. The outline marks the saved window.", usable: "Usable image", unusable: "Image unusable", candidate: "Candidate",
       current: "Current view", image: "Latest search image", imageEmpty: "No search image yet.", imageFailed: "The saved search image is unavailable.",
-      imageHelp: "Saved raw image. Yellow marks show matching evidence, not the current live view.", evidence: "Search evidence", report: "Download report JSON", history: "Saved searches",
-      noHistory: "No saved searches.", clear: "Clear message", result: "Result", resultHelp: "The destination is the measured camera position of the best scored view. This run does not center the target or switch objectives.",
+      imageHelp: "Saved raw image. Yellow marks show matching evidence, not the current live view.", evidence: "Search evidence", report: "Download report JSON",
+      clear: "Clear message", result: "Result", resultHelp: "The destination is the measured camera position of the best scored view. This run does not center the target or switch objectives.",
       position: "X / Y (rot)", error: "Center error (px)", reason: "Reason", mitigation: "Next action",
       stopResults: "Stop results", stage: "Stage", microscope: "Microscope", noResult: "No candidate has been verified.",
       requestedStep: "Last requested step", initialPositioning: "Positioning at the first grid point · Y then X", bestViewReturn: "Returning to the best image · Y then X", pixelMove: "Image ΔX / ΔY (raw px)", targetPosition: "Target X / Y (rot)", waiting_for_readings: "Waiting for ready readings",
       recovering_stage_fault: "Recovering stage fault", detected: "Detected", recoveryCheck: "Readiness check", recoveryRemaining: "remaining",
       recoveryCause: "Cause", recoveryHelp: "Reading sensor status only. Physical commands are not repeated.", searched: "Completed grid positions", readyViews: "Remaining",
-      countsHelp: "The saved grid fixes the capture positions. Scores do not change the spacing or window.", historicalCountsHelp: "Historical adaptive search. Its recorded count bounds remain unchanged. New searches use constant spacing.", time_budget: "Time budget reached", log: "Warnings and errors", logHelp: "Saved with the search. Position warnings do not stop the search; check its current status above.",
+      countsHelp: "The saved grid fixes the capture positions. Scores do not change the spacing or window.", historicalCountsHelp: "Historical adaptive search. Its recorded count bounds remain unchanged. New searches use constant spacing.", time_budget: "Time budget reached", log: "Warnings and errors", logHelp: "Position warnings can appear while the search continues.",
       logEmpty: "No warnings or errors recorded.", logDropped: "Earlier entries omitted: {count}.", warning: "Warning", logError: "Error",
       info: "Information", logLegacy: "This older report has no event log. Its final message is shown.", axisUnits: "rotations", target: "Target",
       actual: "Measured", difference: "Difference (measured − target)", logTolerance: "Tolerance", invalidSettings: "Use an integer spacing from 1 to 2000 pixels and a time budget from 0.5 to 240 minutes.",
@@ -73,7 +79,7 @@
       previewHelp: "Preview the grid and exact capture count without moving equipment.", previewReady: "Scan plan", winningView: "Winning captured view", winningFootprint: "Saved image footprint for later 20× alignment", savedFootprint: "Saved image footprint (rotations)",
     },
     zh: {
-      faultStatistics: "位移台故障统计", faultStatisticsHelp: "仅统计自动搜索，跨搜索记录累计。重置只清除计数，不清除设备故障、不删除搜索日志，也不移动设备。", resetFaultStatistics: "重置故障统计", faultTotal: "故障次数",
+      faultStatistics: "位移台故障统计", faultStatisticsHelp: "重置仅清除计数，不清除设备故障、不删除搜索日志，也不移动设备。", resetFaultStatistics: "重置故障统计", faultTotal: "故障次数",
       faultRecovered: "已恢复", faultFailed: "恢复失败", faultTop: "X / 上层", faultBottom: "Y / 下层",
       faultInsert: "Insert", faultLast: "最近故障", faultTypes: "故障类型", faultResetAt: "计数重置时间",
       faultRecovering: "正在恢复位移台故障", faultAttempt: "尝试", fault_recovery: "正在恢复位移台故障", recovered: "已恢复",
@@ -100,7 +106,11 @@
       title: "自动 5× 搜索", guide: "选择已存搜索窗口、参考图像和 5× XY 校准。保持 Insert 不动。", scope: "扫描已存窗口，再将最高分视图中标记的目标居中。开始前请手动选择 5× 并对焦。保持 Insert 不动。", reference: "5× 参考图像",
       emptyReferences: "没有已存 5× 参考图像", selectReference: "选择已存参考图像", refresh: "刷新配置", profile: "5× XY 校准",
       noProfile: "选择就绪的 5× 校准", start: "开始搜索", pause: "暂停", resume: "继续",
-      stop: "停止搜索", settings: "搜索配置", scanSpacing: "扫描间距（像素）", currentGap: "已存搜索间距", spacingPending: "开始前请预览网格。扫描期间间距不变。", historicalGap: "已存自适应间距", fixedGap: "固定间距", spacingLimit: "此校准允许的最大间距：{value} 像素。", adaptiveRetired: "自适应扫描已移除。请新建固定间距搜索。",
+      stop: "停止搜索", settings: "高级设置", movement: "每次采集的移动距离", movementHelp: "按图像短边的百分比计算。移动距离越大，采集次数越少。",
+      veryThorough: "最密", thorough: "较密", balanced: "均衡", fast: "较快", veryFast: "最快", customGap: "自定义",
+      approxOverlap: "预计重叠率", plannedCaptures: "计划采集次数", estimateTime: "预计用时", estimateRemaining: "预计剩余时间",
+      timingHint: "根据同一物镜下已完成的全窗口扫描估算。", timingPending: "首次扫描后可用", scanSpacing: "扫描间距（像素）",
+      currentGap: "已存搜索间距", historicalGap: "已存自适应间距", spacingLimit: "此校准允许的最大间距：{value} 像素。", adaptiveRetired: "自适应扫描已移除。请新建固定间距搜索。",
       rows: "行", rowsDone: "已完成行数", viewRange: "视图数量范围", maxMinutes: "时间预算（min）",
       pauseHelp: "暂停在当前动作结束后保留进度。停止会请求位移台和显微镜停止，请分别检查结果。减速时位移台仍会移动。",
       focus: "图像焦点", focusVerified: "自动对焦已验证", focusAssumed: "人工假定 · 起始视图", focusRetained: "保持初始高度 · 焦点未复测",
@@ -116,8 +126,8 @@
       candidates: "候选", pending: "待采集视图", coverage: "搜索地图", mapEmpty: "选择窗口并预览网格，或开始搜索。",
       mapHelp: "圆点表示已确定的位置，图像范围表示实测采图，外框表示已存窗口。", usable: "可用图像", unusable: "图像不可用", candidate: "候选",
       current: "当前视图", image: "最新搜索图像", imageEmpty: "尚无搜索图像。", imageFailed: "已存搜索图像不可用。",
-      imageHelp: "此处显示已存原始图像。黄色标记表示匹配证据，不是当前实时画面。", evidence: "搜索证据", report: "下载报告 JSON", history: "已存搜索",
-      noHistory: "没有已存搜索。", clear: "清除消息", result: "结果", resultHelp: "目的地是最高分视图的实测采图位置。本次运行不居中目标，也不切换物镜。",
+      imageHelp: "此处显示已存原始图像。黄色标记表示匹配证据，不是当前实时画面。", evidence: "搜索证据", report: "下载报告 JSON",
+      clear: "清除消息", result: "结果", resultHelp: "目的地是最高分视图的实测采图位置。本次运行不居中目标，也不切换物镜。",
       position: "X / Y（rot）", error: "居中误差（px）", reason: "原因", mitigation: "下一步",
       stopResults: "停止结果", stage: "位移台", microscope: "显微镜", noResult: "尚未验证候选。",
       requestedStep: "上次请求步距", initialPositioning: "移至首个网格点 · 先 Y 后 X", bestViewReturn: "返回最佳图像位置 · 先 Y 后 X", pixelMove: "图像 ΔX / ΔY（原始像素）", targetPosition: "目标 X / Y（rot）", waiting_for_readings: "等待读数就绪",
@@ -137,6 +147,8 @@
   Object.assign(i18n.en, { automatic5: "Automatic 5× search", automatic20: "Automatic 20× search", automatic50: "Automatic 50× search", parentRequired: "Complete a {parent} search with a scored winning image to enable {objective} search.", parentWindow: "{objective} scans the winning {parent} image area, using the {objective} image and XY calibration. Set the lens and focus before starting.", parentProfile: "Load the image profile used for the completed {parent} search and save its {objective} image.", centeredHelp: "The marked target center is the requested destination. Native stage completion is recorded separately from measured coordinates; there is no final image verification.", target_centered: "Target center positioning complete", target_center_unpositioned: "Target center not positioned", centering_target: "Positioning marked target center", targetCenterMove: "Center marked target · Y then X", requestedCenter: "Requested target-center X / Y (rot)", completedParent: "Completed {parent} search", parentDeleted: "The source {parent} run is no longer available." });
   Object.assign(i18n.zh, { automatic5: "自动 5× 搜索", automatic20: "自动 20× 搜索", automatic50: "自动 50× 搜索", parentRequired: "完成 {parent} 搜索并获得有分数的最佳图像后，才能开始 {objective} 搜索。", parentWindow: "{objective} 使用其图像和 XY 校准扫描最佳 {parent} 图像的范围。开始前请手动选择物镜并对焦。", parentProfile: "请加载已完成 {parent} 搜索使用的图像配置，并保存其 {objective} 图像。", centeredHelp: "请求的目的地为标记的目标中心。原生位移台完成结果与实测坐标分别记录，不作最终图像验证。", target_centered: "目标中心定位完成", target_center_unpositioned: "目标中心尚未定位", centering_target: "正在定位标记的目标中心", targetCenterMove: "居中标记目标 · 先 Y 后 X", requestedCenter: "请求的目标中心 X / Y（转）", completedParent: "已完成的 {parent} 搜索", parentDeleted: "来源 {parent} 搜索记录已不可用。" });
   Object.assign(i18n.en, {
+    calibrationProfiles: "Calibration profiles", automatic: "Automatic search", fullAutomation: "Full automation",
+    unavailableYet: "Not available yet", diagnostics: "Diagnostics",
     centerCandidate: "Center this target", centerCandidateHelp: "Set {current} first. Centers this yellow circle and selects this view for the next search.", centerCandidateFinalHelp: "Set {current} first. Centers this yellow circle and selects this target.",
     centerParent: "Return to {parent} target", centerParentHelp: "Set {objective} first. Applies the lens-offset difference from {parent} to {objective}. No lens change or autofocus.",
     offsetProfile: "Lens offset profile", chooseOffsetProfile: "Choose a saved lens offset profile", centerParentRequired: "Complete a {parent} search with a target first.",
@@ -157,6 +169,8 @@
     reviewOffset: "Remaining target offset X / Y (px)", reviewUnknown: "The review image has no usable match. Inspect the image before starting another operation.",
   });
   Object.assign(i18n.zh, {
+    calibrationProfiles: "校准配置", automatic: "自动搜索", fullAutomation: "全自动搜索",
+    unavailableYet: "暂未开放", diagnostics: "诊断信息",
     centerCandidate: "居中此目标", centerCandidateHelp: "请先设置 {current}。此操作居中黄色圆点，并选择该视图供后续搜索使用。", centerCandidateFinalHelp: "请先设置 {current}。此操作居中黄色圆点，并选择该目标。",
     centerParent: "返回 {parent} 目标", centerParentHelp: "请先设置 {objective}。应用 {parent} 到 {objective} 的物镜偏移差，不切换物镜或自动对焦。",
     offsetProfile: "物镜偏移配置", chooseOffsetProfile: "选择已存物镜偏移配置", centerParentRequired: "请先完成 {parent} 搜索并获得目标。",
@@ -201,12 +215,25 @@
     const project = p => [left + (p.x - x0) * scale, top + (y1 - p.y) * scale];
     return { fields: fields.map(tile => ({ tile, points: tile.footprint.map(project) })), candidates: candidates.filter(c => finite(c.position_rotations?.x) && finite(c.position_rotations?.y)).map(c => ({ candidate: c, point: project(c.position_rotations) })), planned: planned.map((p, index) => ({ point: project(p), completed: index < (grid?.completed || 0) })), window: window.map(project), bounds: { x0, x1, y0, y1 } };
   }
-  function create({ api, environment = root, canStart = () => true, onChange = () => {}, onSelectProfile = () => {}, onSelectOffsetProfile = () => {}, externalProfiles = false }) {
-    let host, nodes = {}, state = null, parent = null, sets = [], selected = "", available = false, pending = false, polling = false, visible = false, timer = null, generation = 0, refsGeneration = 0, error = "", dismissed = "", failedImage = "", signature = "", historySignature = "";
-    let savedConfidence = null;
-    try { const value = environment.localStorage?.getItem(CONFIDENCE_KEY); if (value !== null && value !== undefined && value !== "" && finite(Number(value)) && Number(value) >= 0 && Number(value) <= 100) savedConfidence = value; } catch (_) { /* Browser storage is optional. */ }
-    let values = { step_px: "200", minutes: "30", confidence_threshold: savedConfidence ?? "60" }, touched = false, defaultsApplied = false, stopEvidence = null;
+  function create({ api, environment = root, canStart = () => true, canSelectProfile = () => true, onRefreshProfiles = () => {}, onChange = () => {}, onSelectProfile = () => {}, onSelectOffsetProfile = () => {}, externalProfiles = false }) {
+    let host, nodes = {}, state = null, parent = null, sets = [], selected = "", available = false, pending = false, polling = false, visible = false, timer = null, generation = 0, refsGeneration = 0, error = "", dismissed = "", failedImage = "", signature = "";
+    function initialValues(lens, defaults = DEFAULTS) {
+      const result = { percent: DEFAULT_PERCENT, step_px: String(DEFAULTS.step_px), minutes: String((defaults.max_seconds ?? DEFAULTS.max_seconds) / 60), confidence_threshold: String(defaults.confidence_threshold ?? DEFAULTS.confidence_threshold) };
+      try {
+        const confidence = environment.localStorage?.getItem(CONFIDENCE_KEY + (lens === "5x" ? "" : "-" + lens));
+        if (confidence != null && confidence !== "" && Number(confidence) >= 0 && Number(confidence) <= 100) result.confidence_threshold = confidence;
+        const saved = JSON.parse(environment.localStorage?.getItem(MOVEMENT_KEY + lens) || "null");
+        if (Number.isInteger(saved?.percent) && saved.percent >= MIN_PERCENT && saved.percent <= MAX_PERCENT) result.percent = saved.percent;
+        else if (Number.isInteger(saved?.step_px) && saved.step_px >= 1 && saved.step_px <= 2000) {
+          result.percent = null;
+          result.step_px = String(saved.step_px);
+        }
+      } catch (_) { /* Missing or invalid browser preferences leave the defaults in place. */ }
+      return result;
+    }
+    let values = initialValues("5x"), touched = false, defaultsApplied = false, stopEvidence = null;
     let windows = [], selectedWindow = "", windowsGeneration = 0, gridPreview = null, gridPending = false;
+    let estimate = null;
     let logSignature = "", rankingSignature = "", observationsSignature = "";
     let objective = "5x", rawState = null;
     const preferences = {};
@@ -215,15 +242,15 @@
       try { const stored = environment.localStorage?.getItem(METHOD_KEY + "-" + lens); if (METHODS.includes(stored)) methods[lens] = stored; } catch (_) { /* Browser storage is optional. */ }
     }
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
-    const t = key => {
+    const t = (key, lens = objective) => {
       let value = i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key;
-      if (objective !== "5x" && ["title", "reference", "profile", "noProfile", "chooseReference", "emptyReferences", "found"].includes(key)) value = value.replace(/5×/g, objective.replace("x", "×"));
+      if (lens !== "5x" && ["title", "reference", "profile", "noProfile", "chooseReference", "emptyReferences", "found"].includes(key)) value = value.replace(/5×/g, lens.replace("x", "×"));
       return value.replaceAll("{parent}", (PARENTS[objective] || "5x").replace("x", "×")).replaceAll("{objective}", (objective === "5x" ? "20x" : objective).replace("x", "×")).replaceAll("{current}", objective.replace("x", "×"));
     };
     const text = (node, value) => { if (node && node.textContent !== String(value)) node.textContent = String(value); };
     const busy = () => pending || state?.busy === true || activeStatus(state?.run?.status);
     const button = (key, action, extra = "") => h("button", { type: "button", class: "ss-button " + extra, text: t(key), "data-role": "sss-" + key, onclick: action });
-    const field = (key, node) => h("label", { class: "ss-field" }, h("span", { text: t(key) }), node);
+    const field = (key, node, lens) => h("label", { class: "ss-field" }, h("span", { text: t(key, lens) }), node);
     const selectedSet = () => sets.find(item => item.id === selected);
     const windowProfile = () => windows.find(item => item.id === selectedWindow && item.complete);
     const selectedProfile = () => { const c = parent?.calibration?.xy; return c?.profiles?.find(p => p.id === c.selected_ids?.[objective]); };
@@ -246,24 +273,47 @@
     function viewState(value) {
       if (!value) return null;
       const run = value.runs_by_objective ? value.runs_by_objective[objective] || null : (value.run?.objective || "5x") === objective ? value.run : null;
-      return { ...value, run, history: (value.history || []).filter(row => (row.objective || "5x") === objective) };
+      return { ...value, run };
     }
     function switchObjective(next) {
       if (next === objective || !OBJECTIVES.includes(next) || pending || gridPending || next !== "5x" && !parentReady(next) && !centerSourceReady(next) && !rawState?.runs_by_objective?.[next]) return;
-      preferences[objective] = { values, touched, defaultsApplied, savedConfidence, gridPreview, planKey: planKey() };
+      preferences[objective] = { values, touched, defaultsApplied, gridPreview, planKey: planKey() };
       objective = next;
       const preference = preferences[objective];
-      if (preference) ({ values, touched, defaultsApplied, savedConfidence, gridPreview } = preference);
-      else { savedConfidence = null; try { const stored = environment.localStorage?.getItem(CONFIDENCE_KEY + "-" + objective); if (stored != null && stored !== "" && finite(Number(stored)) && Number(stored) >= 0 && Number(stored) <= 100) savedConfidence = stored; } catch (_) { /* Browser storage is optional. */ } values = { step_px: String(rawState?.defaults?.step_px ?? 200), minutes: String((rawState?.defaults?.max_seconds ?? 1800) / 60), confidence_threshold: savedConfidence ?? String(rawState?.defaults?.confidence_threshold ?? 60) }; touched = false; defaultsApplied = true; gridPreview = null; }
+      if (preference) ({ values, touched, defaultsApplied, gridPreview } = preference);
+      else {
+        values = initialValues(objective, rawState?.defaults);
+        touched = false; defaultsApplied = true; gridPreview = null;
+      }
       error = dismissed = failedImage = ""; stopEvidence = null; state = viewState(rawState);
       if (preference && preference.planKey !== planKey()) gridPreview = null;
       build(); onChange();
     }
-    const spacingMaximum = () => { const b = selectedProfile()?.bindings, dimensions = [b?.width, b?.height]; return dimensions.every(v => Number.isInteger(v) && v > 0) ? Math.min(2000, Math.floor(Math.min(...dimensions) / 2)) : 2000; };
+    function shortSide() {
+      const profile = selectedProfile(), selectedXY = state?.selected_xy_profiles?.[objective];
+      let raw = profile?.bindings;
+      if ((!raw?.width || !raw?.height) && profile?.id === selectedXY?.id) raw = selectedXY;
+      return [raw?.width, raw?.height].every(v => Number.isInteger(v) && v > 0) ? Math.min(raw.width, raw.height) : null;
+    }
+    const spacingMaximum = () => Math.min(2000, Math.floor((shortSide() ?? 4000) / 2));
+    const pixelsFor = percent => Math.min(spacingMaximum(), Math.max(1, Math.round((shortSide() ?? DEFAULT_SIDE) * percent / 100)));
+    function setMovement(percent, pixels) {
+      values.percent = percent;
+      values.step_px = percent === null ? pixels : String(pixelsFor(percent));
+      const step_px = Number(values.step_px);
+      if (Number.isInteger(step_px) && step_px >= 1 && step_px <= spacingMaximum()) {
+        try { environment.localStorage?.setItem(MOVEMENT_KEY + objective, JSON.stringify(percent === null ? { step_px } : { percent })); } catch (_) { /* Storage is optional. */ }
+      }
+      touched = true; gridPreview = null; render();
+    }
     const validSpacing = value => validSettings(value) && value.step_px <= spacingMaximum();
     const operationSettings = () => {
       const settings = settingsFrom(values);
-      if (method() === "match_current_view") settings.step_px = Math.min(spacingMaximum(), Number.isInteger(settings.step_px) && settings.step_px >= 1 && settings.step_px <= 2000 ? settings.step_px : DEFAULTS.step_px);
+      if (method() === "match_current_view") {
+        // The current-view request keeps its legacy placeholder and never uses the slider.
+        const exact = values.percent === null && Number.isInteger(settings.step_px) && settings.step_px >= 1 && settings.step_px <= 2000;
+        settings.step_px = Math.min(spacingMaximum(), exact ? settings.step_px : 200);
+      }
       return settings;
     };
     const planKey = () => JSON.stringify([objective, method(), objective !== "5x" ? refinement()?.parent_run_id : windowProfile()?.id, objective !== "5x" ? refinement()?.footprint_rotations : windowProfile()?.revision, selectedProfile()?.id, selectedProfile()?.revision, settingsFrom(values).step_px]);
@@ -290,18 +340,79 @@
       if (!validSpacing(operationSettings())) return t("spacingLimit").replace("{value}", spacingMaximum());
       return t(method() === "match_current_view" ? "currentViewReady" : "ready");
     }
+    function calibrationCard() {
+      nodes.window = h("select", { "data-role": "sss-window", onchange: async event => {
+        const next = event.target.value;
+        if (busy() || gridPending) return;
+        ++windowsGeneration;
+        pending = true; error = ""; render(); onChange();
+        try {
+          await api.request("windows/select", { id: next || null });
+          selectedWindow = next;
+          if (objective === "5x") gridPreview = null;
+        } catch (failure) { error = failure.message; }
+        finally { pending = false; renderWindows(); render(); onChange(); }
+      } });
+      nodes.profiles = {};
+      const xyFields = OBJECTIVES.map(lens => {
+        nodes.profiles[lens] = h("select", { "data-role": "sss-profile-" + lens, onchange: async event => {
+          if (busy() || gridPending) return;
+          try { await onSelectProfile(event.target.value, lens); }
+          catch (failure) { error = failure.message; }
+          render();
+        } });
+        return field("profile", nodes.profiles[lens], lens);
+      });
+      nodes.offsetProfile = h("select", { "data-role": "sss-offset-profile", onchange: async event => {
+        if (busy() || gridPending) return;
+        try { await onSelectOffsetProfile(event.target.value); }
+        catch (failure) { error = failure.message; }
+        render();
+      } });
+      return h("section", { class: "ss-card sss-calibrations", "data-role": "sss-calibration-profiles" },
+        h("div", { class: "ss-toolbar-inline" }, h("h2", { text: t("calibrationProfiles") }), nodes.refresh),
+        h("div", { class: "sss-profile-fields" }, field("window", nodes.window), ...xyFields, field("offsetProfile", nodes.offsetProfile)));
+    }
+    function renderProfiles(locked) {
+      const xy = parent?.calibration?.xy, offsets = parent?.calibration?.offset;
+      const fill = (select, profiles, id, prompt, complete) => {
+        const key = JSON.stringify([profiles, prompt]);
+        if (select._profileKey !== key) {
+          select.replaceChildren(h("option", { value: "", text: prompt }),
+            ...profiles.map(item => h("option", { value: item.id, disabled: !complete(item), text: item.name })));
+          select._profileKey = key;
+        }
+        const selected = profiles.find(item => item.id === id);
+        if (select.value !== (selected?.id || "")) select.value = selected?.id || "";
+        select.setAttribute("title", selected?.name || prompt);
+        select.disabled = locked;
+      };
+      for (const lens of OBJECTIVES) {
+        const profiles = (xy?.profiles || []).filter(item => !item.objective || item.objective === lens);
+        fill(nodes.profiles[lens], profiles, xy?.selected_ids?.[lens], t("noProfile", lens),
+          item => item.complete_by_objective?.[lens] ?? item.complete);
+      }
+      fill(nodes.offsetProfile, offsets?.profiles || [], offsets?.selected_id, t("chooseOffsetProfile"), item => item.complete);
+      nodes.window.disabled = locked;
+      nodes.window.setAttribute("title", windowProfile()?.name || t("selectWindow"));
+    }
     function build() {
       if (!host) return;
-      nodes = {}; signature = historySignature = logSignature = rankingSignature = observationsSignature = "";
+      nodes = {}; signature = logSignature = rankingSignature = observationsSignature = "";
       nodes.reference = h("select", { "data-role": "sss-reference", onchange: event => { selected = event.target.value; render(); } });
-      nodes.refresh = button("refresh", () => Promise.all([refreshReferences(), refreshWindows()]));
-      nodes.window = h("select", { "data-role": "sss-window", onchange: async event => { selectedWindow = event.target.value; gridPreview = null; render(); try { await api.request("windows/select", { id: selectedWindow || null }); } catch (failure) { error = failure.message; render(); } } });
+      nodes.refresh = button("refresh", () => Promise.all([refreshWindows(), externalProfiles ? onRefreshProfiles() : refreshReferences()]));
+      const calibrations = calibrationCard();
       nodes.windowBounds = h("p", { class: "ss-muted", "data-role": "sss-window-bounds" });
-      nodes.preview = button("gridPreview", previewGrid, "ss-primary");
+      nodes.preview = button("gridPreview", previewGrid);
+      nodes.preview.setAttribute("title", t("previewHelp"));
       nodes.previewMessage = h("p", { class: "ss-muted", "data-role": "sss-preview-message" });
-      nodes.profile = h("select", { "data-role": "sss-profile", onchange: async event => { gridPreview = null; await onSelectProfile(event.target.value, objective); render(); } });
       nodes.objectives = {};
-      const objectiveTabs = h("div", { class: "sss-objective-tabs", role: "tablist", "aria-label": "Automatic search" }, ...OBJECTIVES.map(lens => nodes.objectives[lens] = h("button", { type: "button", role: "tab", class: "ss-button" + (objective === lens ? " ss-primary" : ""), "aria-selected": String(objective === lens), "data-role": "sss-objective-" + lens, text: t("automatic" + lens.slice(0, -1)), onclick: () => switchObjective(lens) })));
+      const objectiveTabs = h("div", { class: "sss-objective-tabs", role: "tablist", "aria-label": t("automatic") },
+        ...OBJECTIVES.map(lens => nodes.objectives[lens] = h("button", {
+          type: "button", role: "tab", class: "ss-button" + (objective === lens ? " ss-primary" : ""),
+          "aria-selected": String(objective === lens), "aria-label": t("automatic" + lens.slice(0, -1)),
+          "data-role": "sss-objective-" + lens, text: lens.replace("x", "×"), onclick: () => switchObjective(lens),
+        })));
       nodes.parentSummary = h("p", { class: "ss-muted sss-parent-summary", "data-role": "sss-parent-summary" });
       nodes.method = h("select", { "data-role": "sss-search-method", onchange: event => {
         if (objective === "5x" || busy() || gridPending || !METHODS.includes(event.target.value)) return;
@@ -310,37 +421,44 @@
         render();
       } }, ...METHODS.map(value => h("option", { value, text: t(value) })));
       nodes.methodHelp = h("p", { class: "ss-muted", "data-role": "sss-method-help" });
-      nodes.methodField = h("div", { class: "ss-stack", "data-role": "sss-method-field" }, field("searchMethod", nodes.method), nodes.methodHelp);
-      nodes.offsetProfile = h("select", { "data-role": "sss-offset-profile", onchange: async event => {
-        if (busy()) return;
-        try { await onSelectOffsetProfile(event.target.value); }
-        catch (failure) { error = failure.message; }
-        render();
-      } });
+      nodes.methodField = h("div", { class: "sss-method", "data-role": "sss-method-field" }, field("searchMethod", nodes.method), nodes.methodHelp);
       nodes.centerParent = button("centerParent", centerParent);
       nodes.centerParentReason = h("p", { class: "ss-muted", "data-role": "sss-center-parent-reason" });
-      nodes.centerParentSection = h("section", { class: "ss-stack", "data-role": "sss-center-parent" },
-        h("div", { class: "ss-row" }, field("offsetProfile", nodes.offsetProfile), nodes.centerParent),
-        h("p", { class: "ss-muted", text: t("centerParentHelp") }), nodes.centerParentReason);
+      nodes.centerParentSection = h("section", { class: "sss-return", "data-role": "sss-center-parent" },
+        nodes.centerParent, h("div", {}, h("p", { class: "ss-muted", text: t("centerParentHelp") }), nodes.centerParentReason));
       nodes.positioning = h("section", { class: "ss-status ss-stack", role: "status", "aria-live": "polite", "data-role": "sss-positioning" });
       nodes.runMethod = h("p", { class: "ss-muted", "data-role": "sss-run-method" });
-      nodes.windowField = field("window", nodes.window);
-      nodes.spacing = h("p", { class: "ss-status sss-spacing", "data-role": "sss-spacing", role: "status", "aria-live": "polite" });
+      nodes.spacing = h("p", { class: "ss-muted sss-spacing", "data-role": "sss-spacing" });
       nodes.countsHelp = h("p", { class: "ss-muted", "data-role": "sss-counts-help" });
       nodes.readiness = h("p", { class: "ss-muted", "data-role": "sss-readiness" });
       nodes.resumeReason = h("p", { class: "ss-muted", "data-role": "sss-resume-reason" });
       nodes.inputs = {};
-      const inputs = [["step_px", "scanSpacing"], ["minutes", "maxMinutes"]].map(([key, label]) => {
-        const node = h("input", { type: "number", min: key === "step_px" ? 1 : .5, max: key === "step_px" ? 2000 : 240, step: key === "step_px" ? 1 : .5, value: values[key], "data-role": "sss-" + key, oninput: event => { values[key] = event.target.value; touched = true; gridPreview = null; render(); } }); nodes.inputs[key] = node; return field(label, node);
-      });
-      nodes.spacingControls = h("div", { class: "sss-spacing-setting", "data-role": "sss-spacing-controls" }, inputs[0], nodes.spacing);
+      nodes.inputs.step_px = h("input", { type: "number", min: 1, max: 2000, step: 1, value: values.step_px, "data-role": "sss-step_px", oninput: event => setMovement(null, event.target.value) });
+      nodes.exactSpacing = field("scanSpacing", nodes.inputs.step_px);
+      nodes.inputs.minutes = h("input", { type: "number", min: .5, max: 240, step: .5, value: values.minutes, "data-role": "sss-minutes", oninput: event => { values.minutes = event.target.value; touched = true; render(); } });
+      nodes.movement = h("input", { type: "range", min: MIN_PERCENT, max: MAX_PERCENT, step: 1, "data-role": "sss-movement", "aria-label": t("movement"), "aria-describedby": "sss-movement-help", oninput: event => setMovement(Number(event.target.value)) });
+      nodes.movementValue = h("strong", { "data-role": "sss-movement-value" });
+      nodes.pace = h("span", { class: "ss-badge" });
+      nodes.timeLabel = h("span", { class: "ss-muted" });
+      const reading = (key, label) => h("div", { class: "ss-reading" }, label, nodes[key] = h("strong", { "data-role": "sss-" + key }));
+      nodes.spacingControls = h("div", { class: "sss-spacing-setting", "data-role": "sss-spacing-controls" },
+        h("div", { class: "sss-movement" },
+          h("div", { class: "sss-movement-header" }, h("span", { text: t("movement") }), nodes.pace, nodes.movementValue),
+          nodes.movement,
+          h("div", { class: "sss-range-ends ss-muted" }, h("span", { text: t("veryThorough") }), h("span", { text: t("veryFast") })),
+          h("p", { id: "sss-movement-help", class: "ss-muted", text: t("movementHelp") })),
+        h("div", { class: "sss-estimates", role: "status", "aria-live": "polite" },
+          reading("overlapEstimate", h("span", { class: "ss-muted", text: t("approxOverlap") })),
+          reading("captureEstimate", h("span", { class: "ss-muted", text: t("plannedCaptures") })),
+          reading("timeEstimate", nodes.timeLabel)),
+        nodes.spacing);
       nodes.inputs.confidence_threshold = h("input", { type: "number", min: 0, max: 100, step: "any", value: values.confidence_threshold, "data-role": "sss-confidence_threshold", oninput: event => { values.confidence_threshold = event.target.value; touched = true; const threshold = settingsFrom(values).confidence_threshold; if (finite(threshold) && threshold >= 0 && threshold <= 100) { try { environment.localStorage?.setItem(CONFIDENCE_KEY + (objective === "5x" ? "" : "-" + objective), String(threshold)); } catch (_) { /* Browser storage is optional. */ } } render(); } });
       nodes.start = button("start", start, "ss-primary"); nodes.pause = button("pause", () => command("pause", { id: state?.run?.id })); nodes.resume = button("resume", () => command("resume", { id: state?.run?.id })); nodes.stop = button("stop", stop, "ss-stop");
       nodes.clearSearch = button("clearSearch", clearSearch); nodes.clearSearch.setAttribute("data-role", "sss-clear-search"); nodes.clearSearch.setAttribute("title", t("clearSearchHelp"));
       nodes.phase = h("strong", { "data-role": "sss-phase" }); nodes.message = h("span", { "data-role": "sss-message" }); nodes.reason = h("span", { class: "ss-muted", "data-role": "sss-reason" });
       nodes.recovery = h("div", { class: "sss-recovery", "data-role": "sss-recovery" }, nodes.recoveryCount = h("strong", { "data-role": "sss-recovery-count" }), nodes.recoveryCause = h("span", { "data-role": "sss-recovery-cause" }), h("span", { class: "ss-muted", text: t("recoveryHelp") }));
       nodes.clear = button("clear", () => { error = ""; dismissed = runKey(); render(); });
-      nodes.notice = h("div", { class: "ss-status ss-message-row", role: "status", "aria-live": "polite", "data-role": "sss-status" }, h("div", { class: "ss-stack sss-notice" }, nodes.phase, nodes.message, nodes.reason, nodes.recovery), nodes.clear);
+      nodes.notice = h("div", { class: "ss-status ss-message-row", role: "status", "aria-live": "polite", "data-role": "sss-status" }, h("div", { class: "ss-stack sss-notice" }, nodes.phase, nodes.message, nodes.recovery), nodes.clear);
       nodes.error = h("div", { class: "ss-status ss-error ss-message-row", role: "alert", "data-role": "sss-error" }, nodes.errorText = h("span"), button("clear", () => { error = ""; render(); }));
       nodes.metrics = h("div", { class: "sss-metrics", "data-role": "sss-metrics" });
       nodes.coverageCounts = h("div", { class: "sss-coverage-counts", "data-role": "sss-coverage-counts" });
@@ -360,7 +478,6 @@
       nodes.observationRows = h("div", { class: "sss-observations", tabindex: "0", "aria-label": t("captureLog"), "data-role": "sss-observations" });
       nodes.observations = h("details", { class: "sss-capture-log", "data-role": "sss-capture-log" }, h("summary", { text: t("captureLog") }), h("p", { class: "ss-muted", text: t("captureLogHelp") }), nodes.observationRows);
       nodes.stops = h("p", { class: "ss-status", "data-role": "sss-stop-results" });
-      nodes.history = h("div", { class: "ss-stack", "data-role": "sss-history" });
       nodes.runStatus = h("span", { class: "ss-badge", "data-role": "sss-run-status" });
       nodes.logItems = h("div", { class: "sss-log-items", tabindex: "0", "aria-label": t("log"), "data-role": "sss-log-items" });
       nodes.log = h("section", { class: "sss-log", "data-role": "sss-log" }, h("h3", { text: t("log") }), h("p", { class: "ss-muted", text: t("logHelp") }), nodes.logItems);
@@ -373,16 +490,30 @@
       const legend = h("div", { class: "sss-legend" }, ...["usable", "unusable", "candidate"].map(key => h("span", { class: "sss-legend-" + key, text: t(key) })));
       nodes.scope = h("p", { class: "ss-muted", "data-role": "sss-scope" });
       nodes.mapHelp = h("p", { class: "ss-muted", "data-role": "sss-map-help" });
-      host.replaceChildren(h("section", { class: "ss-card sss-card", "data-role": "sss-panel" }, objectiveTabs, h("div", { class: "ss-toolbar-inline" }, h("h2", { text: t("title") }), nodes.runStatus), nodes.scope, nodes.methodField, nodes.parentSummary, nodes.centerParentSection,
-        h("div", { class: "ss-fields sss-profile-fields" }, nodes.windowField, ...(externalProfiles ? [] : [field("reference", nodes.reference)]), field("profile", nodes.profile)),
-        nodes.spacingControls,
-        h("div", { class: "ss-row" }, nodes.preview, nodes.refresh), nodes.windowBounds, nodes.previewMessage,
-        h("details", { class: "sss-options" }, h("summary", { text: t("settings") }), h("div", { class: "ss-fields sss-settings" }, inputs[1], field("confidenceThreshold", nodes.inputs.confidence_threshold)), h("p", { class: "ss-muted", text: t("confidenceHelp") })),
-        h("div", { class: "ss-row sss-actions" }, nodes.start, nodes.pause, nodes.resume, nodes.stop, nodes.clearSearch), nodes.readiness, nodes.resumeReason, nodes.runMethod, nodes.positioning, nodes.faultRecovery, nodes.notice, nodes.error,
-        h("div", { class: "sss-progress", "data-role": "sss-progress" }, nodes.metrics, nodes.coverageCounts, nodes.countsHelp), nodes.step,
-        h("div", { class: "sss-grid" }, h("section", { class: "ss-stack" }, h("h3", { text: t("coverage") }), nodes.map, legend, nodes.mapHelp), h("section", { class: "ss-stack" }, h("h3", { text: t("image") }), h("div", { class: "ss-evidence" }, nodes.imageWrap, nodes.imageEmpty), nodes.confidence, nodes.focus, h("p", { class: "ss-muted", text: t("imageHelp") }))),
-        nodes.ranking, nodes.result, nodes.observations, nodes.stops, h("details", {}, h("summary", { text: t("history") }), nodes.history), nodes.log,
-        h("details", { class: "sss-options" }, h("summary", { text: t("faultStatistics") }), nodes.faultStatistics)));
+      nodes.progress = h("div", { class: "sss-progress", "data-role": "sss-progress" }, nodes.metrics, nodes.coverageCounts, nodes.countsHelp);
+      nodes.latest = h("section", { class: "ss-stack" }, h("h3", { text: t("image") }),
+        h("div", { class: "ss-evidence" }, nodes.imageWrap, nodes.imageEmpty), nodes.confidence, nodes.focus,
+        h("p", { class: "ss-muted", text: t("imageHelp") }));
+      nodes.visuals = h("div", { class: "sss-grid", "data-role": "sss-visuals" },
+        h("section", { class: "ss-stack" }, h("h3", { text: t("coverage") }), nodes.map, legend, nodes.mapHelp), nodes.latest);
+      const controls = h("section", { class: "ss-card sss-card", "data-role": "sss-panel" },
+        h("div", { class: "ss-row sss-header" }, h("h2", { text: t("automatic") }), objectiveTabs, nodes.runStatus),
+        ...(externalProfiles ? [] : [field("reference", nodes.reference)]),
+        nodes.scope, nodes.methodField, nodes.centerParentSection, nodes.spacingControls,
+        h("div", { class: "sss-tools" },
+          h("details", { class: "sss-options" }, h("summary", { text: t("settings") }),
+            h("div", { class: "ss-fields sss-settings" }, nodes.exactSpacing, field("maxMinutes", nodes.inputs.minutes),
+              field("confidenceThreshold", nodes.inputs.confidence_threshold)), h("p", { class: "ss-muted", text: t("confidenceHelp") })),
+          nodes.previewMessage, nodes.preview),
+        h("div", { class: "ss-row sss-actions" }, nodes.start, nodes.pause, nodes.resume, nodes.stop, nodes.clearSearch),
+        nodes.readiness, nodes.resumeReason, nodes.runMethod, nodes.positioning, nodes.faultRecovery, nodes.notice, nodes.error, nodes.stops,
+        nodes.progress, nodes.visuals, nodes.ranking, nodes.result, nodes.observations);
+      const automation = h("section", { class: "ss-card sss-automation", "data-role": "sss-full-automation" },
+        h("h2", { text: t("fullAutomation") }), h("span", { class: "ss-muted", text: t("unavailableYet") }));
+      const diagnostics = h("details", { class: "ss-card sss-diagnostics", "data-role": "sss-diagnostics" },
+        h("summary", { text: t("diagnostics") }),
+        h("div", { class: "ss-stack" }, nodes.reason, nodes.parentSummary, nodes.windowBounds, nodes.step, nodes.log, nodes.faultStatistics));
+      host.replaceChildren(calibrations, controls, automation, diagnostics);
       renderReferences(); renderWindows(); render();
     }
     function renderReferences() {
@@ -402,18 +533,57 @@
       try {
         const value = await api.request("windows/state"); if (version !== windowsGeneration) return;
         const previous = windowProfile(); windows = Array.isArray(value.profiles) ? value.profiles : [];
-        if (!windows.some(profile => profile.id === selectedWindow && profile.complete)) selectedWindow = windows.find(profile => profile.id === value.selected_id && profile.complete)?.id || "";
-        if (previous && previous.revision !== windowProfile()?.revision) { gridPreview = null; error = t("windowChanged"); }
+        selectedWindow = windows.find(profile => profile.id === value.selected_id && profile.complete)?.id || "";
+        if (objective === "5x" && previous && previous.revision !== windowProfile()?.revision) { gridPreview = null; error = t("windowChanged"); }
         renderWindows(); render();
       } catch (failure) { if (version === windowsGeneration) { windows = []; error = failure.message; renderWindows(); render(); } }
     }
+    function requestPlan(step_px) {
+      const source = objective === "5x"
+        ? { window_profile_id: windowProfile().id, window_profile_revision: windowProfile().revision }
+        : { objective, parent_run_id: refinement().parent_run_id, search_method: method() };
+      return api.request("scan/plan", { ...source, step_px });
+    }
+    function cancelEstimate() {
+      if (estimate?.timer != null) environment.clearTimeout(estimate.timer);
+      estimate = null;
+    }
+    // Use the same read-only planner as Preview. A slider drag never starts a scan or replaces the map.
+    function estimatedCount(settings) {
+      const preview = gridPreview?.grid || gridPreview;
+      if (!visible || host.hidden || !available || busy() || gridPending || preview || method() !== "full_window"
+          || !profileReady() || !scanWindowReady() || parent?.stage_ready === false || !validSpacing(settings)) {
+        cancelEstimate();
+        return preview?.total;
+      }
+      const key = planKey();
+      if (estimate?.key === key) return estimate.total;
+      cancelEstimate();
+      if (environment.document?.hidden || !environment.setTimeout) return;
+      const request = { key };
+      estimate = request;
+      request.timer = environment.setTimeout(async () => {
+        request.timer = null;
+        if (estimate !== request || key !== planKey() || host.hidden || environment.document?.hidden) {
+          if (estimate === request) cancelEstimate();
+          return;
+        }
+        try {
+          const result = await requestPlan(settings.step_px);
+          if (estimate !== request || key !== planKey()) return;
+          request.total = (result.grid || result).total;
+        } catch (_) { /* Preview remains available for explicit diagnostics. */ }
+        if (estimate === request) render();
+      }, 300);
+    }
     async function previewGrid() {
-      const profile = windowProfile(), settings = settingsFrom(values);
+      const settings = settingsFrom(values);
       if (method() === "match_current_view" || !scanWindowReady() || !profileReady() || busy() || gridPending || !validSpacing(settings)) return;
       gridPending = true; error = ""; const version = generation, key = planKey(); render();
-      try { const result = await api.request("scan/plan", { ...(objective !== "5x" ? { objective, parent_run_id: refinement().parent_run_id, search_method: method() } : { window_profile_id: profile.id, window_profile_revision: profile.revision }), step_px: settings.step_px });
+      try {
+        const result = await requestPlan(settings.step_px);
         if (version === generation && key === planKey()) { gridPreview = result; signature = ""; }
-      } catch (failure) { if (version === generation) error = failure.message; }
+      } catch (failure) { if (version === generation && key === planKey()) error = failure.message; }
       finally { gridPending = false; render(); }
     }
     async function refreshReferences() {
@@ -433,8 +603,7 @@
       rawState = value; state = viewState(value); available = true;
       if (previousPlan !== planKey()) gridPreview = null;
       if (!defaultsApplied && !touched) {
-        const defaults = { ...DEFAULTS, ...(value.defaults || {}) };
-        values = { step_px: String(defaults.step_px), minutes: String(defaults.max_seconds / 60), confidence_threshold: savedConfidence ?? String(defaults.confidence_threshold) };
+        values = initialValues(objective, value.defaults);
         for (const [key, input] of Object.entries(nodes.inputs || {})) input.value = values[key];
       }
       defaultsApplied = true;
@@ -648,17 +817,6 @@
       const rows = Array.isArray(results) ? results : Object.entries(results || {}).map(([device, value]) => ({ device, ...value }));
       nodes.stops.hidden = !rows.length; text(nodes.stops, [t("stopResults"), ...rows.map(row => `${t(row.device)}: ${row.outcome || row.stop || row.status || t("unknown")}`)].join(" · "));
     }
-    function renderHistory() {
-      const rows = state?.history || [], value = JSON.stringify([rows, api.lang?.(), busy(), state?.has_control, available]);
-      if (value === historySignature) return; historySignature = value;
-      nodes.history.replaceChildren(...(rows.length ? rows.map(row => {
-        const report = safeURL(row.report_url), controls = [];
-        if (report) controls.push(h("a", { class: "ss-button", text: t("report"), href: report, download: "sample-search-" + row.id + ".json" }));
-        if (row.can_resume) { const resume = button("resume", () => command("resume", { id: row.id })); resume.disabled = busy() || !available || !state?.has_control; controls.push(resume); }
-        const stamp = finite(row.started_at) ? new Date(row.started_at * 1000).toLocaleString(api.lang?.() === "zh" ? "zh-CN" : "en-US") : row.started_at || "—";
-        return h("div", { class: "ss-profile" }, h("div", {}, h("strong", { text: t(row.status) }), h("p", { class: "ss-muted", text: stamp + " · " + (row.message || row.id) })), h("div", { class: "ss-row" }, ...controls));
-      }) : [h("p", { class: "ss-muted", text: t("noHistory") })]));
-    }
     function renderLog(run) {
       const value = JSON.stringify([run?.id, run?.log, run?.log_dropped, Array.isArray(run?.log) ? null : [run?.reason, run?.status, run?.message, run?.updated_at], api.lang?.()]);
       if (value === logSignature) return; logSignature = value;
@@ -701,20 +859,62 @@
       const last = stats?.last; nodes.faultLast.hidden = !last;
       text(nodes.faultLast, last ? `${t("faultLast")}: ${axis(last.motor)} · ${last.code || "—"} · ${t(last.outcome || "unknown")} · ${stamp(last.at)}${last.message ? " · " + last.message : ""}` : "");
     }
+    function secondsPerCapture(run) {
+      if (run?.grid?.completed > 0 && finite(run.elapsed_s) && run.elapsed_s > 0) return run.elapsed_s / run.grid.completed;
+      const seconds = state?.seconds_per_capture_by_objective?.[objective];
+      return finite(seconds) && seconds > 0 ? seconds : null;
+    }
+    function renderMovement(settings, run, working, currentView) {
+      nodes.exactSpacing.hidden = currentView;
+      const planned = estimatedCount(settings);
+      if (currentView) return;
+      const grid = run?.grid, running = activeStatus(run?.status) && !quickRun(run) && !grid?.adaptive;
+      const savedGap = grid?.adaptive ? grid.current_gap_px : grid?.step_px ?? run?.settings?.step_px;
+      const gap = running && finite(savedGap) ? savedGap : settings.step_px;
+      const exact = running && finite(savedGap) ? String(savedGap) : values.step_px;
+      if (nodes.inputs.step_px.value !== exact) nodes.inputs.step_px.value = exact;
+      const side = running && grid?.dimensions?.length === 2 ? Math.min(...grid.dimensions) : shortSide() ?? DEFAULT_SIDE;
+      const valid = Number.isInteger(gap) && gap > 0 && gap <= Math.min(2000, Math.floor(side / 2));
+      const percent = valid ? 100 * gap / side : DEFAULT_PERCENT;
+      const sliderValue = Math.min(MAX_PERCENT, Math.max(MIN_PERCENT, Math.round(percent)));
+      const custom = (!running && values.percent === null) || percent < MIN_PERCENT - .5;
+      const pace = sliderValue < 20 ? "veryThorough" : sliderValue < 29 ? "thorough" : sliderValue < 37 ? "balanced" : sliderValue < 45 ? "fast" : "veryFast";
+      const reading = valid ? Number(percent.toFixed(custom ? 2 : 0)) + "% · " + gap + " px" : "—";
+      nodes.movement.disabled = working;
+      nodes.movement.value = String(sliderValue);
+      nodes.movement.setAttribute("aria-valuetext", reading);
+      text(nodes.movementValue, reading);
+      text(nodes.pace, t(custom ? "customGap" : pace));
+      text(nodes.overlapEstimate, valid ? "≈" + Math.round(100 - percent) + "%" : "—");
+      const total = running ? grid?.total : planned;
+      text(nodes.captureEstimate, Number.isInteger(total) ? total : "—");
+      const count = running ? grid?.remaining : total, rate = secondsPerCapture(running ? run : null);
+      const seconds = Number.isInteger(count) && rate ? Math.round(count * rate) : null;
+      text(nodes.timeLabel, t(running ? "estimateRemaining" : "estimateTime"));
+      nodes.timeEstimate.setAttribute("title", running ? "" : t("timingHint"));
+      let duration = "—";
+      if (seconds !== null) duration = seconds < 60 ? "≈" + seconds + " s" : "≈" + (seconds / 60).toFixed(1) + " min";
+      else if (Number.isInteger(count) && !running) duration = t("timingPending");
+      text(nodes.timeEstimate, duration);
+      nodes.spacing.hidden = !finite(savedGap) || quickRun(run) || !grid?.adaptive && savedGap === gap;
+      text(nodes.spacing, nodes.spacing.hidden ? "" : t(grid?.adaptive ? "historicalGap" : "currentGap") + ": " + Number(savedGap.toFixed(1)) + " px");
+    }
     function render() {
       if (!nodes.start) return;
-      const run = state?.run, working = busy(), settings = operationSettings(), p = selectedProfile(), currentView = method() === "match_current_view";
+      if (values.percent !== null) {
+        const pixels = String(pixelsFor(values.percent));
+        if (pixels !== values.step_px) gridPreview = null;
+        values.step_px = pixels;
+      }
+      const run = state?.run, working = busy(), settings = operationSettings(), currentView = method() === "match_current_view";
       nodes.methodField.hidden = objective === "5x"; nodes.method.value = method(); nodes.method.disabled = working || gridPending;
       nodes.centerParentSection.hidden = objective === "5x";
-      const offsets = parent?.calibration?.offset, savedOffset = offsetProfile(), center = centerSource();
-      const offsetKey = JSON.stringify([offsets?.profiles, offsets?.selected_id, api.lang?.()]);
-      if (nodes.offsetProfile._profileKey !== offsetKey) {
-        nodes.offsetProfile.replaceChildren(h("option", { value: "", text: t("chooseOffsetProfile") }), ...(offsets?.profiles || []).map(item => h("option", { value: item.id, disabled: !item.complete, text: item.name })));
-        nodes.offsetProfile.value = savedOffset?.id || ""; nodes.offsetProfile._profileKey = offsetKey;
-      }
-      nodes.offsetProfile.disabled = working || !parent;
+      const savedOffset = offsetProfile(), center = centerSource();
+      const profilesLocked = working || gridPending || !parent || !canSelectProfile();
+      renderProfiles(profilesLocked);
       nodes.centerParent.disabled = !centerControlsReady() || !centerSourceReady() || !savedOffset?.complete || !savedOffset.revision;
       text(nodes.centerParentReason, !centerSourceReady() ? center?.message || t("centerParentRequired") : !savedOffset?.complete ? t("chooseOffsetProfile") : !state?.has_control || !parent?.has_control ? t("positioningControls") : parent?.stage_ready === false ? parent.stage_message || t("stageNotReady") : t("positioningReady"));
+      nodes.centerParentReason.hidden = !nodes.centerParent.disabled;
       const positioning = state?.positioning;
       nodes.positioning.hidden = !positioning || positioning.objective !== objective;
       if (!nodes.positioning.hidden) {
@@ -727,7 +927,7 @@
       nodes.scope.hidden = objective !== "5x"; text(nodes.scope, t("scope"));
       text(nodes.methodHelp, t(method() === "match_current_view" ? "currentViewHelp" : "fullWindowHelp"));
       nodes.runMethod.hidden = !run || objective === "5x"; text(nodes.runMethod, `${t("runMethod")}: ${t(runMethod(run))}`);
-      nodes.spacingControls.hidden = nodes.preview.hidden = nodes.previewMessage.hidden = currentView;
+      nodes.spacingControls.hidden = nodes.preview.hidden = currentView;
       text(nodes.preview, t("gridPreview"));
       text(nodes.mapHelp, t(noCurrentMatch(run) ? "currentViewNoMatchProgress" : quickRun(run) ? "currentViewProgress" : "mapHelp"));
       nodes.start.disabled = working || !available || !scanWindowReady() || !matchingProfile() || !canStart() || !profileReady() || !selectedSet()?.lenses?.[objective] || parent?.stage_ready === false || !state?.has_control || !parent?.has_control || !validSpacing(settings);
@@ -737,9 +937,9 @@
       const resumeReason = run?.resume_blocked_reason || (run?.workflow === "adaptive_fixed_window_v1" ? t("adaptiveRetired") : "");
       nodes.resumeReason.hidden = !resumeReason; text(nodes.resumeReason, resumeReason);
       nodes.inputs.step_px.setAttribute("max", spacingMaximum());
-      nodes.reference.disabled = nodes.refresh.disabled = nodes.window.disabled = working; nodes.profile.disabled = working || !parent;
+      nodes.reference.disabled = working;
+      nodes.refresh.disabled = profilesLocked;
       nodes.preview.disabled = currentView || working || gridPending || !scanWindowReady() || !profileReady() || !validSpacing(settings);
-      nodes.windowField.hidden = objective !== "5x";
       nodes.objectives["5x"].disabled = pending || gridPending;
       for (const lens of OBJECTIVES.slice(1)) nodes.objectives[lens].disabled = pending || gridPending || !parentReady(lens) && !centerSourceReady(lens) && !rawState?.runs_by_objective?.[lens];
       nodes.parentSummary.hidden = objective === "5x" && parentReady();
@@ -750,20 +950,20 @@
       const preview = gridPreview?.grid || gridPreview;
       const count = value => Number.isInteger(value) && value >= 0 ? String(value) : "—";
       text(nodes.previewMessage, preview ? preview.adaptive ? `${t("previewReady")}: ${count(preview.rows)} ${t("rows")} · ${t("viewRange")}: ${count(preview.total_min)}–${count(preview.total_max)}` : `${t("previewReady")}: ${preview.total} · ${preview.rows} × ${preview.columns}` : t("previewHelp"));
-      const spacing = preview || run?.grid, gap = spacing?.adaptive ? spacing.current_gap_px : spacing?.step_px ?? (!preview ? run?.settings?.step_px : settings.step_px);
-      text(nodes.spacing, finite(gap) ? `${t(spacing?.adaptive ? "historicalGap" : preview ? "scanSpacing" : "currentGap")}: ${Number(gap.toFixed(1))} px${spacing?.adaptive ? "" : " · " + t("fixedGap")}` : t("spacingPending"));
+      renderMovement(settings, run, working, currentView);
       for (const input of Object.values(nodes.inputs)) input.disabled = working;
       nodes.stop.disabled = false;
       text(nodes.runStatus, objective.replace("x", "×") + " · " + t(available ? noCurrentMatch(run) ? "current_view_no_match" : run?.status || "idle" : "unavailable"));
-      const profiles = (parent?.calibration?.xy?.profiles || []).filter(item => !item.objective || item.objective === objective);
-      const profileKey = JSON.stringify([profiles, p?.id, api.lang?.()]);
-      if (nodes.profile._profileKey !== profileKey) {
-        nodes.profile.replaceChildren(h("option", { value: "", text: t("noProfile") }), ...profiles.map(item => h("option", { value: item.id, disabled: !(item.complete_by_objective?.[objective] ?? item.complete), text: item.name })));
-        nodes.profile.value = p?.id || ""; nodes.profile._profileKey = profileKey;
-      } text(nodes.readiness, readiness()); nodes.readiness.hidden = Boolean(run && working);
+      text(nodes.readiness, readiness()); nodes.readiness.hidden = Boolean(run && working);
+      nodes.progress.hidden = !run;
+      nodes.visuals.hidden = !run && !preview;
+      nodes.latest.hidden = !run;
+      nodes.notice.hidden = !run || dismissed === runKey();
+      nodes.previewMessage.hidden = currentView || !preview;
       text(nodes.phase, !available ? t(state ? "unavailable" : "loading") : t(noCurrentMatch(run) ? "current_view_no_match" : run?.phase || run?.status || "idle"));
       const reason = run?.reason && t(run.reason) !== run.reason ? `${t(run.reason)} (${run.reason})` : run?.reason;
       text(nodes.message, dismissed === runKey() ? "" : run?.message || ""); text(nodes.reason, dismissed === runKey() || !reason ? "" : `${t("reason")}: ${reason}`);
+      nodes.reason.hidden = !nodes.reason.textContent;
       const recovery = run?.movement_feedback?.active === true ? run.movement_feedback : run?.recovery;
       nodes.recovery.hidden = !available || !activeStatus(run?.status) || recovery?.active !== true;
       const attempts = Number.isInteger(recovery?.attempts) && recovery.attempts >= 0 ? recovery.attempts : "—";
@@ -785,7 +985,7 @@
       text(nodes.step, hasStep ? `${t(stepLabel)} · ${t("pixelMove")}: ${number(delta[0])} / ${number(delta[1])} → ${t("targetPosition")}: ${number(target.x)} / ${number(target.y)}` : "");
       const next = JSON.stringify([objective, method(), refinement(), gridPreview, windowProfile(), run?.search_method, run?.alignment, run?.grid, run?.window_profile, run?.winning_view, run?.target_choice, run?.tiles, run?.motion_views, run?.candidates, run?.latest_observation, run?.latest_match, run?.result, run?.selection, run?.report_url, run?.coverage, run?.stop_results, stopEvidence, failedImage, api.lang?.()]);
       if (signature !== next) { signature = next; renderMap(run); renderImage(run); renderResult(run); }
-      renderRanking(run); renderObservations(run); renderHistory(); renderLog(run); renderFaultStatistics(run);
+      renderRanking(run); renderObservations(run); renderLog(run); renderFaultStatistics(run);
     }
     return {
       mount(node) { host = node; build(); },
@@ -793,7 +993,7 @@
       busy,
       setReferenceProfiles(value) { sets = Array.isArray(value.sets) ? value.sets : []; selected = value.selected || ""; renderReferences(); render(); },
       async show() { visible = true; await Promise.all([refreshReferences(), refreshWindows(), refresh()]); if (visible && !timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 1000); },
-      hide() { visible = false; ++generation; ++refsGeneration; ++windowsGeneration; pending = false; environment.clearInterval(timer); timer = null; },
+      hide() { visible = false; cancelEstimate(); ++generation; ++refsGeneration; ++windowsGeneration; pending = false; environment.clearInterval(timer); timer = null; },
       rebuild: build,
       _test: { apply, refresh, refreshReferences, refreshWindows, previewGrid, switchObjective, start, stop, values: () => values, state: () => state },
     };

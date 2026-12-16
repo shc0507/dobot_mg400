@@ -4,19 +4,21 @@ import math
 
 import numpy as np
 
-from .scan_motion import validate_step
+from .scan_motion import default_step, validate_step
 
 MAX_FIELDS = 10000
 COUNTS = 4096
 
 
-def create_plan(bounds, xy_profile, limits, *, step_px=200, objective="5x"):
+def create_plan(bounds, xy_profile, limits, *, step_px=None, objective="5x"):
     """Include both rectangle boundaries and traverse alternate rows backwards.
 
     The full affine matrix converts stage-axis displacement to image displacement.
     The old calibration offset is deliberately not used to place this rectangle.
     """
     dimensions = [xy_profile["bindings"][key] for key in ("width", "height")]
+    if step_px is None:
+        step_px = default_step(dimensions)
     validate_step(step_px, dimensions)
     matrix = np.asarray(
         xy_profile["lenses"][objective]["fit"]["matrix_px_per_rotation"], dtype=float

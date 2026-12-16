@@ -244,14 +244,11 @@ def test_50x_pause_and_resume_uses_pinned_window_after_parent_is_cleared(fifty):
     assert not adapter.commands
 
 
-def test_creating_50x_retains_both_ancestors_before_pruning_other_reports(fifty, monkeypatch):
-    from orchestrator.sample_search import scan_records
-
+def test_replacing_50x_preserves_current_5x_and_20x_results(fifty):
     manager, _, _, _ = fifty
     five, twenty = completed_20x(fifty)
     old_reports = {run["id"]: manager.records.load(run["id"]) for run in (five, twenty)}
     image = manager.records.directory(twenty["id"]) / "reference.png"
-    monkeypatch.setattr(scan_records, "MAX_RUNS", 3)
     unrelated = {
         **copy.deepcopy(twenty),
         "id": uuid4().hex,
@@ -270,5 +267,11 @@ def test_creating_50x_retains_both_ancestors_before_pruning_other_reports(fifty,
     for identifier, report in old_reports.items():
         assert manager.records.load(identifier) == report
     assert manager.records.load(child["id"])["parent_run_id"] == twenty["id"]
+    assert manager.records.panel_selection()["objectives"] == {
+        "5x": five["id"],
+        "20x": twenty["id"],
+        "50x": child["id"],
+    }
+    assert not manager.records.directory(unrelated["id"]).exists()
     with pytest.raises(ValueError):
         manager.records.load(unrelated["id"])

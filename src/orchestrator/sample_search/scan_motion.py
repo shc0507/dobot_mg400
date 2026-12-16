@@ -18,16 +18,26 @@ def pixel_step(value):
     return value
 
 
-def validate_step(step_px, dimensions):
-    """Validate a requested grid step before any capture or motor command."""
-    step_px = pixel_step(step_px)
+def _short_side(dimensions):
     if (
         not isinstance(dimensions, (list, tuple))
         or len(dimensions) != 2
         or not all(type(value) is int and value > 0 for value in dimensions)
     ):
         raise ValueError("The calibration needs valid raw image width and height.")
-    if step_px > min(dimensions) / 2:
+    return min(dimensions)
+
+
+def default_step(dimensions):
+    """Round 33% of the shorter raw side to the nearest pixel, matching the UI."""
+    side = _short_side(dimensions)
+    return min(2000, (33 * side + 50) // 100)
+
+
+def validate_step(step_px, dimensions):
+    """Validate a requested grid step before any capture or motor command."""
+    step_px = pixel_step(step_px)
+    if step_px > _short_side(dimensions) / 2:
         raise ValueError("Scan step must not exceed half the raw image width or height.")
     return step_px
 

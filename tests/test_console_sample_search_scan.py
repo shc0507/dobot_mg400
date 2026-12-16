@@ -4,9 +4,11 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from test_console_preview import fast_stage  # noqa: F401
 from test_console_sample_search import BASE, HEADERS, preview
 
+from orchestrator.sample_search.scan_records import ScanRecords
 from orchestrator.web.sample_search import get_sample_search
 
 
@@ -26,9 +28,9 @@ def scan_client(tmp_path, monkeypatch):
             "latest_observation": {"id": observation},
             "tiles": [{"artifact": observation + ".png"}],
         },
-        "history": [{"id": identifier}],
+        "history": [],
     }
-    scan.history = lambda: [{"id": identifier}]
+    scan.history = lambda: []
     scan.start = lambda page, data: calls.append(("start", page, data))
     scan.plan = lambda page, data: calls.append(("plan", page, data)) or {"total": 6}
     scan.pause = lambda page, ident: calls.append(("pause", page, ident))
@@ -68,9 +70,9 @@ def test_scan_routes_reject_extra_fields_and_missing_client_before_start(scan_cl
     )
     assert run["report_url"].endswith("/report.json")
     assert run["tiles"][0]["image_url"] == run["latest_observation"]["image_url"]
-    assert response.get_json()["history"][0]["report_url"] == run["report_url"]
+    assert response.get_json()["history"] == []
     history = client.get(BASE + "/scan/history", headers=HEADERS).get_json()
-    assert history["runs"][0]["report_url"] == run["report_url"]
+    assert history["runs"] == []
 
 
 def test_active_search_blocks_manual_capture_and_profile_changes(scan_client):
@@ -195,7 +197,8 @@ def test_fault_statistics_reset_during_search_returns_state_without_device_actio
     assert result["busy"] is True
     assert result["fault_statistics"]["total"] == 0
     assert result["run"]["latest_observation"]["image_url"].endswith("b" * 32 + ".png")
-    assert result["history"][0]["report_url"].endswith("/report.json")
+    assert result["run"]["report_url"].endswith("/report.json")
+    assert result["history"] == []
 
 
 def test_scan_decorates_survey_images_without_exposing_unchecked_paths(scan_client):
@@ -224,15 +227,32 @@ def test_scan_decorates_survey_images_without_exposing_unchecked_paths(scan_clie
     assert not calls
 
 
-def test_scan_thumbnail_is_read_only_and_can_be_cached(scan_client):
+def test_scan_downloads_are_not_cached_and_stop_working_after_deletion(scan_client, tmp_path):
     client, _, scan, calls = scan_client
-    scan.records = SimpleNamespace(thumbnail=lambda identifier, name: b"jpeg-preview")
-    url = BASE + "/scan/thumbnail/" + "a" * 32 + "/" + "b" * 32 + ".png"
-    result = client.get(url)
-    assert result.status_code == 200 and result.mimetype == "image/jpeg"
-    assert result.data == b"jpeg-preview" and result.cache_control.private
-    cached = client.get(url, headers={"If-None-Match": result.headers["ETag"]})
-    assert cached.status_code == 304 and not cached.data
+    scan.records = ScanRecords(tmp_path / "scans")
+    scan.artifact = scan.records.artifact
+    identifier, image = "a" * 32, "b" * 32 + ".png"
+    reference = tmp_path / "reference.png"
+    Image.new("RGB", (16, 16)).save(reference)
+    scan.records.create({"id": identifier, "schema_version": 1, "status": "completed"}, reference)
+    Image.new("RGB", (16, 16)).save(scan.records.directory(identifier) / image)
+    base = f"{BASE}/scan/artifact/{identifier}/"
+    links = {
+        base + "report.json": "application/json",
+        base + "reference.png": "image/png",
+        base + image: "image/png",
+        f"{BASE}/scan/thumbnail/{identifier}/{image}": "image/jpeg",
+    }
+    validators = {}
+    for url, mime in links.items():
+        with client.get(url) as result:
+            assert result.status_code == 200 and result.mimetype == mime and result.data
+            assert result.cache_control.no_store
+            validators[url] = result.headers.get("ETag", "*")
+    scan.records.delete(identifier)
+    for url, validator in validators.items():
+        result = client.get(url, headers={"If-None-Match": validator})
+        assert result.status_code in (400, 404, 410)
     assert not calls
 
 

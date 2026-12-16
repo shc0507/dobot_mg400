@@ -116,8 +116,9 @@ def test_old_dynamic_reports_remain_readable_but_not_resumable(scan, workflow):
     manager.current = report
     original = copy.deepcopy(report)
     assert manager.artifact(run["id"], "report.json").is_file()
-    assert not manager.history()[0]["can_resume"]
+    assert manager.history() == []
     state = manager.state("page")["run"]
+    assert not state["can_resume"]
     assert "Start a new search with constant spacing" in state["resume_blocked_reason"]
     assert state["settings"] == original["settings"]
     assert state["grid"] == original["grid"]

@@ -1,4 +1,4 @@
-"""Atomic scan checkpoints and bounded, retained image evidence."""
+"""Atomic checkpoints and temporary images for the current search at each objective."""
 
 import copy
 import io
@@ -12,7 +12,6 @@ from PIL import Image
 
 from .match_jobs import now, safe_directory, safe_path, save, sha256
 
-MAX_RUNS = 32
 MAX_RUN_BYTES = 2 * 1024 * 1024 * 1024
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 TERMINAL = {"completed", "incomplete", "cancelled", "failed"}
@@ -159,35 +158,37 @@ class ScanRecords:
                     continue
         return sorted(values, key=lambda row: row["started_at"], reverse=True)
 
-    def create(self, record, reference):
-        existing = self.all()
-        while len(existing) >= MAX_RUNS:
-            parents = {row.get("parent_run_id") for row in [record, *existing]}
-            old = next(
-                (
-                    row
-                    for row in reversed(existing)
-                    if row["status"] in TERMINAL and row["id"] not in parents
-                ),
-                None,
-            )
-            if old is None:
-                raise ValueError(
-                    "Too many interrupted searches are retained. Finish an existing search first."
-                )
-            directory = self.directory(old["id"])
-            assert directory.resolve().is_relative_to(self.root.resolve())
-            shutil.rmtree(directory)
-            existing.remove(old)
-        directory = self.directory(record["id"])
-        directory.mkdir(mode=0o750)
-        target = directory / "reference.png"
-        if reference.is_symlink() or not reference.is_file():
-            raise ValueError("The saved reference image is unavailable.")
-        shutil.copyfile(reference, target)
-        record["reference_sha256"] = sha256(target)
-        self.save(record)
-        self.select(record["id"])
+    def create(self, record, reference, *, before_replace=None):
+        """Prepare the replacement before discarding this objective's previous result."""
+        with self.lock:
+            objective = record.get("objective", "5x")
+            previous = self.panel_selection()["objectives"].get(objective)
+            if previous and self.directory(previous).exists():
+                if self._load(previous).get("objective", "5x") != objective:
+                    raise ValueError("The saved search selection does not match the objective.")
+            else:
+                previous = None
+            if reference.is_symlink() or not reference.is_file():
+                raise ValueError("The saved reference image is unavailable.")
+            directory = self.directory(record["id"])
+            directory.mkdir(mode=0o750)
+            try:
+                target = directory / "reference.png"
+                shutil.copyfile(reference, target)
+                record["reference_sha256"] = sha256(target)
+                self.save(record)
+                if before_replace:
+                    before_replace(objective)
+                if previous:
+                    self.delete(previous)
+                self.select(record["id"])
+            except (OSError, ValueError):
+                # The worker has not started. Only our own new checkpoint and
+                # reference copy can exist here. Never recursively remove other data.
+                target.unlink(missing_ok=True)
+                (directory / "report.json").unlink(missing_ok=True)
+                directory.rmdir()
+                raise
 
     def save(self, record):
         # Windows readers otherwise prevent atomic replacement of an open report.

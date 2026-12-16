@@ -67,9 +67,6 @@ def register(blueprint, get_manager, page):
         for lens, objective_run in value.get("runs_by_objective", {}).items():
             value["runs_by_objective"][lens] = decorate({"run": objective_run}).get("run")
         prefix = request.path.split("/sample-search", 1)[0] + "/sample-search/scan/artifact/"
-        for item in value.get("history", []):
-            if re.fullmatch(r"[0-9a-f]{32}", item.get("id", "")):
-                item["report_url"] = prefix + item["id"] + "/report.json"
         run = value.get("run")
         if not run:
             return value
@@ -118,19 +115,19 @@ def register(blueprint, get_manager, page):
     @blueprint.get("/scan/history", endpoint="scan_history")
     def history():
         page()
-        return jsonify(runs=decorate({"history": scanner().history()})["history"])
+        return jsonify(runs=[])
 
     @blueprint.get("/scan/artifact/<identifier>/<path:name>", endpoint="scan_artifact")
     def artifact(identifier, name):
         scan = scanner()
         if name == "report.json":
-            return jsonify(scan.records.load(identifier))
-        target = scan.artifact(identifier, name)
-        return send_file(
-            target,
-            mimetype="image/png",
-            max_age=0,
-        )
+            response = jsonify(scan.records.load(identifier))
+        else:
+            target = scan.artifact(identifier, name)
+            response = send_file(target, mimetype="image/png", max_age=0)
+        response.cache_control.private = True
+        response.cache_control.no_store = True
+        return response
 
     @blueprint.get("/scan/thumbnail/<identifier>/<name>", endpoint="scan_thumbnail")
     def thumbnail(identifier, name):
@@ -138,7 +135,7 @@ def register(blueprint, get_manager, page):
         response = Response(payload, mimetype="image/jpeg")
         response.set_etag(hashlib.sha256(payload).hexdigest())
         response.cache_control.private = True
-        response.cache_control.max_age = 3600
+        response.cache_control.no_store = True
         return response.make_conditional(request)
 
     @blueprint.post("/scan/start", endpoint="scan_start")

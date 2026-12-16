@@ -204,6 +204,59 @@ def select_profile_from_previous_processes(owner):
     return saved
 
 
+def select_previous_turret_xy(owner, lens):
+    store = owner.stores["xy"]
+    profile = store.selected(lens)
+    profile["bindings"].update(turret_profile_id="old-turret", turret_profile_revision="old-digest")
+    saved = store.save(profile, as_new=True)
+    store.select(saved["id"], lens)
+    return saved
+
+
+@pytest.mark.parametrize(
+    "field", ["width", "height", "turret_profile_id", "turret_profile_revision"]
+)
+def test_saved_turret_reuse_still_checks_geometry_and_live_capture_identity(scan, field):
+    manager, owner, adapter, _ = scan
+    saved = select_previous_turret_xy(owner, "5x")
+    capture = adapter.capture
+
+    def changed_frame(*args, **kwargs):
+        frame = capture(*args, **kwargs)
+        if field in ("width", "height"):
+            frame[field] = frame["bindings"][field] = frame[field] // 2
+        else:
+            # Even a frame that matches the old profile must match the current turret.
+            frame["bindings"][field] = saved["bindings"][field]
+        return frame
+
+    adapter.capture = changed_frame
+    run = wait(manager, start(scan))
+    assert run["status"] == "failed" and field in run["message"]
+    assert not run["tiles"] and len(adapter.moves) == 1
+
+
+@pytest.mark.parametrize("field", ["id", "digest"])
+def test_saved_turret_reuse_stops_if_live_turret_changes_after_matching(scan, field):
+    manager, owner, adapter, _ = scan
+    select_previous_turret_xy(owner, "5x")
+    microscope = adapter.microscope
+
+    def changed_microscope():
+        state = microscope()
+        state["turret_profile"][field] = "changed-during-search"
+        return state
+
+    def match(*args, **kwargs):
+        adapter.microscope = changed_microscope
+        return no_match()
+
+    manager.matcher = match
+    run = wait(manager, start(scan))
+    assert run["status"] == "failed" and "turret profile" in run["message"]
+    assert len(adapter.moves) == 1 and adapter.stops == ["stage", "microscope"]
+
+
 @pytest.mark.parametrize("change_during_run", [False, True])
 def test_saved_insert_metadata_does_not_replace_active_search_insert_guard(scan, change_during_run):
     manager, owner, adapter, _ = scan

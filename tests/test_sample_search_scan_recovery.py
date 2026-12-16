@@ -27,7 +27,7 @@ def test_prior_autofocus_failure_does_not_start_or_require_another_focus(scan):
     assert not adapter.commands
 
 
-def test_new_search_supersedes_inactive_run_but_retains_its_evidence(scan):
+def test_new_search_replaces_paused_run_and_removes_all_its_evidence(scan):
     manager, _, adapter, _ = scan
     capture = adapter.capture
 
@@ -39,27 +39,41 @@ def test_new_search_supersedes_inactive_run_but_retains_its_evidence(scan):
     adapter.capture = pause_capture
     paused = wait(manager, start(scan))
     assert paused["status"] == "paused"
+    identifier = paused["id"]
+    image = paused["latest_observation"]["artifact"]
+    directory = manager.records.directory(identifier)
+    scratch = directory / "captures" / "pending.png"
+    scratch.parent.mkdir(exist_ok=True)
+    scratch.write_bytes(b"unfinished capture")
+    assert manager.records.thumbnail(identifier, image)
     adapter.capture = capture
     run = wait(manager, start(scan))
-    old = manager.records.load(paused["id"])
-    assert old["status"] == "cancelled" and old["reason"] == "superseded"
-    assert manager.artifact(old["id"], old["latest_observation"]["artifact"]).is_file()
-    assert run["id"] != old["id"] and run["status"] == "completed"
-    assert not next(item for item in manager.history() if item["id"] == old["id"])["can_resume"]
+    assert run["id"] != identifier and run["status"] == "completed"
+    assert not directory.exists() and manager.history() == []
+    assert manager.artifact(run["id"], run["latest_observation"]["artifact"]).is_file()
+    with pytest.raises(ValueError):
+        manager.records.load(identifier)
+    for name in ("report.json", "reference.png", image):
+        with pytest.raises(ValueError):
+            manager.artifact(identifier, name)
+    with pytest.raises(ValueError):
+        manager.records.thumbnail(identifier, image)
+    with pytest.raises(ValueError):
+        manager.resume("page", identifier)
 
 
-def test_new_search_can_recover_retention_full_of_old_interrupted_runs(scan, monkeypatch):
-    from orchestrator.sample_search import scan_records
-
+def test_new_search_replaces_interrupted_run_without_retaining_a_history(scan):
     manager, _, adapter, _ = scan
     first = wait(manager, start(scan))
     saved = manager.records.load(first["id"])
     saved.update(status="interrupted", phase="interrupted")
     manager.records.save(saved)
-    monkeypatch.setattr(scan_records, "MAX_RUNS", 1)
+    manager.current = saved
     commands = len(adapter.commands)
     run = wait(manager, start(scan))
     assert run["id"] != first["id"]
     assert run["status"] == "completed"
-    assert len(manager.history()) == 1
+    assert manager.history() == []
+    assert not manager.records.directory(first["id"]).exists()
+    assert manager.records.current_id() == run["id"]
     assert len(adapter.commands) == commands

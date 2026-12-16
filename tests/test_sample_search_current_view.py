@@ -15,7 +15,7 @@ from test_sample_search_refinement_integration import (
     wait,
 )
 from test_sample_search_refinement_integration import refinement as refinement
-from test_sample_search_scan import no_match, scored, start
+from test_sample_search_scan import no_match, scored, select_previous_turret_xy, start
 from test_sample_search_scan import scan as scan
 
 from orchestrator.sample_search.acquisition import StageMoveFailure
@@ -138,11 +138,15 @@ def test_operator_can_start_full_window_explicitly_after_current_view_no_match(f
     assert unmatched["reason"] == "current_view_no_match" and not adapter.moves
     initial_frame = adapter.serial
     manager.matcher = lambda *args, **kwargs: scored(anchor=(320, 240), score=10)
+    preview = manager.plan("page", {"objective": objective, "parent_run_id": parent["id"]})
+    assert preview["grid"]["step_px"] == 158  # 33% of the 480 px raw frame height.
+    assert preview["xy_profile"] == manager.state("page")["selected_xy_profiles"][objective]
 
     run = wait(manager, start_objective(values, parent, objective, search_method="full_window"))
 
     assert run["status"] == "completed", run["message"]
     assert run["id"] != unmatched["id"] and run["search_method"] == "full_window"
+    assert run["settings"]["step_px"] == run["grid"]["step_px"] == 240  # Explicit override.
     assert run["grid"]["completed"] == run["grid"]["total"]
     assert run["result"]["survey_complete"] is True
     assert adapter.serial == initial_frame + run["grid"]["total"]
@@ -196,7 +200,13 @@ def test_current_view_dispatch_cannot_fall_through_to_grid_if_handler_returns(
     assert not adapter.moves and adapter.serial == initial_frame and not run["tiles"]
 
 
-def test_quick_20x_enables_50x_using_its_original_winning_frame(fifty):
+@pytest.mark.parametrize("previous_turret", [False, True])
+def test_quick_20x_enables_50x_using_its_original_winning_frame(fifty, previous_turret):
+    owner = fifty[1]
+    if previous_turret:
+        for lens in ("5x", "20x", "50x"):
+            select_previous_turret_xy(owner, lens)
+    originals = {lens: owner.stores["xy"].selected(lens) for lens in ("5x", "20x", "50x")}
     manager, adapter, parent = prepare_20x(fifty)
     manager.matcher = lambda *args, **kwargs: scored(anchor=(355, 205), score=45)
     twenty = wait(manager, start_20x(fifty, parent, search_method="match_current_view"))
@@ -216,6 +226,15 @@ def test_quick_20x_enables_50x_using_its_original_winning_frame(fifty):
     assert child["grid"]["polygon"] != parent["winning_view"]["footprint_rotations"]
     assert child["winning_view"]["capture_position_rotations"] == initial_pose
     assert len(adapter.moves) == 1 and not adapter.commands
+    for run in (parent, twenty, child):
+        profile = originals[run["objective"]]
+        report = manager.records.load(run["id"])
+        assert owner.stores["xy"].selected(run["objective"]) == profile
+        assert report["pinned"]["xy"] == profile
+        frame = report["latest_observation"]
+        assert frame["bindings"]["turret_profile_id"] == "turret-a"
+        assert frame["bindings"]["turret_profile_revision"] == "digest-a"
+        assert frame["calibration_status"]["xy"]["compatible"]
 
 
 def test_pause_after_initial_capture_resumes_matching_without_repeating_capture(refinement):

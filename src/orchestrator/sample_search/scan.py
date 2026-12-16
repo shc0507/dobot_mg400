@@ -14,6 +14,7 @@ from .match_confidence import CONFIDENCE_VERSION, DEFAULT_CONFIDENCE_THRESHOLD, 
 from .match_jobs import now
 from .scan_alignment import LEGACY_FALLBACK_MESSAGE, legacy_fallback
 from .scan_diagnostics import append_log
+from .scan_motion import default_step
 from .scan_planner import create_plan
 from .scan_records import ScanRecords, StorageLimitError
 from .scan_refinement import (
@@ -32,16 +33,21 @@ from .stage_checks import reached
 from .wizard import microscope_identity, validate_targets
 
 DEFAULTS = {
-    "step_px": 200,
+    "step_px": default_step((2592, 1944)),
     "max_seconds": 1800,
     "confidence_threshold": DEFAULT_CONFIDENCE_THRESHOLD,
 }
 
 
-def settings(data):
+def settings(data, *, dimensions=None):
     if "scan_pace" in data:
         raise ValueError("scan_pace is no longer supported. Send constant step_px spacing.")
     result = {key: data.get(key, value) for key, value in DEFAULTS.items()}
+    if "step_px" not in data:
+        if data.get("search_method") == "match_current_view":
+            result["step_px"] = 200  # Retain the unused alignment grid's original spacing.
+        elif dimensions is not None:
+            result["step_px"] = default_step(dimensions)
     if type(result["step_px"]) is not int or not 1 <= result["step_px"] <= 2000:
         raise ValueError("step_px must be an integer from 1 to 2000 raw-image pixels.")
     result["confidence_threshold"] = confidence_threshold(result["confidence_threshold"])
@@ -52,6 +58,15 @@ def settings(data):
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{key} must be a finite number from {low} to {high}.")
     return result
+
+
+def _xy_summary(profile):
+    bindings = profile.get("bindings") or {}
+    return {
+        **{key: profile[key] for key in ("id", "revision", "name")},
+        "width": bindings.get("width"),
+        "height": bindings.get("height"),
+    }
 
 
 def resumable(run):
@@ -93,6 +108,11 @@ class ScanManager:
             self.current = next((row for row in saved if row["id"] == selected), None)
         elif saved and not self.records.panel_path.exists() and not saved[0].get("panel_cleared"):
             self.current = saved[0]
+            self.records.select(self.current["id"])
+        self._timing = {}
+        for run in self._objective_runs().values():
+            if run:
+                self._count_timing(run)
         from .scan_positioning import ResultPositioning
 
         self.positioning = ResultPositioning(self)
@@ -124,20 +144,27 @@ class ScanManager:
         ):
             raise ValueError("Run 20x for the currently selected 5x target before starting 50x.")
 
-    def _summary(self, run):
-        return {
-            **{
-                key: run.get(key) for key in ("id", "status", "started_at", "updated_at", "message")
-            },
-            "tiles": len(run.get("tiles", [])),
-            "can_resume": resumable(run),
-            "objective": run_objective(run),
-            "search_method": run.get("search_method", "full_window"),
-            "parent_run_id": run.get("parent_run_id"),
-        }
+    def _count_timing(self, run):
+        """Keep only totals needed for the slider estimate, never an archive of scans."""
+        count = (run.get("grid") or {}).get("completed")
+        seconds = run.get("elapsed_s")
+        if (
+            run.get("workflow") == WORKFLOW
+            and run.get("status") == "completed"
+            and run.get("search_method", "full_window") == "full_window"
+            and type(count) is int
+            and count > 0
+            and type(seconds) in (float, int)
+            and math.isfinite(seconds)
+            and seconds > 0
+        ):
+            lens = run_objective(run)
+            elapsed, captures = self._timing.get(lens, (0, 0))
+            self._timing[lens] = elapsed + seconds, captures + count
 
     def history(self):
-        return [self._summary(run) for run in self.records.all()]
+        """Kept for clients that still request the retired history endpoint."""
+        return []
 
     def _objective_runs(self):
         selected = self.records.panel_selection()["objectives"]
@@ -217,9 +244,8 @@ class ScanManager:
             profiles = {}
             for lens in OBJECTIVES:
                 profile = self.owner.stores["xy"].selected(lens)
-                profiles[lens] = (
-                    {key: profile[key] for key in ("id", "revision", "name")} if profile else None
-                )
+                profiles[lens] = _xy_summary(profile) if profile else None
+            timing = {lens: elapsed / count for lens, (elapsed, count) in self._timing.items()}
         return {
             "busy": self.busy,
             "has_control": self.adapter.owns(page),
@@ -230,6 +256,7 @@ class ScanManager:
             "refinements_by_objective": refinements,
             "selected_xy_profiles": profiles,
             "history": self.history(),
+            "seconds_per_capture_by_objective": timing,
             "fault_statistics": self.fault_statistics.snapshot(),
             "positioning": self.positioning.state(),
             "centering_by_objective": self.positioning.readiness(),
@@ -242,6 +269,35 @@ class ScanManager:
 
     def artifact(self, identifier, name):
         return self.records.artifact(identifier, name)
+
+    def _check_capture_writer(self, target, microscope=None):
+        # Cancellation can end the worker before the native writer drains.
+        if (target.get("pending") or {}).get("kind") != "capturing":
+            return
+        if microscope is None:
+            microscope = self.adapter.microscope()
+        if (
+            microscope.get("busy") is not False
+            or not isinstance(microscope.get("instance"), str)
+            or not microscope["instance"]
+        ):
+            raise ValueError(
+                "Wait for the microscope capture to finish before clearing this search."
+            )
+
+    def _forget(self, identifier):
+        if self.current and self.current["id"] == identifier:
+            self.current = None
+        if (self.positioning.latest or {}).get("source_run_id") == identifier:
+            self.positioning.latest = None
+
+    def _reload_after_cleanup_error(self, identifier):
+        # A partial deletion leaves a non-resumable checkpoint for an explicit retry.
+        if self.current and self.current["id"] == identifier:
+            try:
+                self.current = self.records.load(identifier)
+            except (OSError, ValueError):
+                self._forget(identifier)
 
     def clear(self, page, identifier):
         """Delete only the displayed inactive run and its owned temporary evidence."""
@@ -259,37 +315,13 @@ class ScanManager:
                 if self.current is None:
                     return self.state(page)
                 raise ValueError("The displayed search changed. Refresh before clearing it.")
-            target = selected[0]
-            if (target.get("pending") or {}).get("kind") == "capturing":
-                # Cancellation ends the Console worker before a native snapshot
-                # necessarily drains. Do not remove its output directory while
-                # that service can still finish writing into it.
-                microscope = self.adapter.microscope()
-                if (
-                    microscope.get("busy") is not False
-                    or not isinstance(microscope.get("instance"), str)
-                    or not microscope["instance"]
-                ):
-                    raise ValueError(
-                        "Wait for the microscope capture to finish before clearing this search."
-                    )
+            self._check_capture_writer(selected[0])
             try:
                 self.records.delete(identifier)
             except OSError:
-                # Cleanup may remove some files before the filesystem fails.
-                # Reload its non-resumable checkpoint for an explicit retry.
-                try:
-                    updated = self.records.load(identifier)
-                    if self.current and self.current["id"] == identifier:
-                        self.current = updated
-                except (OSError, ValueError):
-                    if self.current and self.current["id"] == identifier:
-                        self.current = None
+                self._reload_after_cleanup_error(identifier)
                 raise
-            if self.current and self.current["id"] == identifier:
-                self.current = None
-            if (self.positioning.latest or {}).get("source_run_id") == identifier:
-                self.positioning.latest = None
+            self._forget(identifier)
         return self.state(page)
 
     def _admission(self, page):
@@ -331,6 +363,7 @@ class ScanManager:
             if lens not in reference["lenses"]:
                 raise ValueError(f"Save a {lens} reference image before starting.")
             profile, window, grid = self._plan(data, stage)
+            config["step_px"] = grid["step_px"]
             parent = self._parent(data) if lens in PARENT_OBJECTIVES else None
             if parent and reference["id"] != parent["reference"]["id"]:
                 raise ValueError(
@@ -369,7 +402,7 @@ class ScanManager:
                 },
                 "demo": self.owner.demo,
                 "reference": {key: reference[key] for key in ("id", "revision", "name")},
-                "xy_profile": {key: profile[key] for key in ("id", "revision", "name")},
+                "xy_profile": _xy_summary(profile),
                 "window_profile": {
                     key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
                 },
@@ -413,10 +446,21 @@ class ScanManager:
                 "log": [],
                 "log_dropped": 0,
             }
-            self._supersede()
-            self.records.create(
-                run, self.references.image_path(reference["lenses"][lens]["image_id"])
-            )
+            previous = self._objective_runs()[lens]
+            if previous:
+                self._check_capture_writer(previous, microscope)
+            try:
+                self.records.create(
+                    run,
+                    self.references.image_path(reference["lenses"][lens]["image_id"]),
+                    before_replace=self._supersede,
+                )
+            except OSError:
+                if previous:
+                    self._reload_after_cleanup_error(previous["id"])
+                raise
+            if previous:
+                self._forget(previous["id"])
             self._launch(page, run, resume=False, token=token)
         return self.state(page)
 
@@ -433,7 +477,9 @@ class ScanManager:
             axis: [axes[motor]["lower_limit_rotations"], axes[motor]["upper_limit_rotations"]]
             for axis, motor in (("x", "top"), ("y", "bottom"))
         }
-        config = settings(data)
+        config = settings(
+            data, dimensions=(profile["bindings"]["width"], profile["bindings"]["height"])
+        )
         if lens in PARENT_OBJECTIVES:
             parent = self._parent(data)
             grid = footprint_plan(
@@ -495,20 +541,25 @@ class ScanManager:
                 "window_profile": {
                     key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
                 },
-                "xy_profile": {key: profile[key] for key in ("id", "revision", "name")},
+                "xy_profile": _xy_summary(profile),
             }
 
-    def _supersede(self):
-        # New search is an explicit replacement of inactive continuations. Keep
-        # their evidence under the normal terminal-record retention policy.
-        for previous in self.records.all():
-            if previous["status"] not in {"paused", "interrupted"}:
+    def _supersede(self, lens):
+        # Another objective's results stay visible, but a paused continuation
+        # must not survive a new search with a different target or setup.
+        for objective_id, previous in self._objective_runs().items():
+            if (
+                objective_id == lens
+                or not previous
+                or previous["status"] not in {"paused", "interrupted"}
+            ):
                 continue
-            previous.update(
+            previous = dict(
+                previous,
                 status="cancelled",
                 phase="cancelled",
                 reason="superseded",
-                message="A new search replaced this inactive search. Saved evidence is retained.",
+                message="A new search cancelled this inactive search.",
             )
             self.records.save(previous)
             if self.current and self.current["id"] == previous["id"]:
@@ -777,6 +828,8 @@ class ScanManager:
                         reason="storage_error",
                     )
                     append_log(run, "error", "storage_error", run["message"])
+                else:
+                    self._count_timing(run)
                 if self.active is job:
                     self.active = None
 

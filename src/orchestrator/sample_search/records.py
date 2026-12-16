@@ -45,7 +45,24 @@ def evidence(observation):
     }
 
 
-def compatibility(profile, observation, stage, microscope, lens=None, latest=None):
+def _capture_compatibility(profile, bindings, *, automatic_search):
+    """Only the saved XY conversion may come from a different turret profile."""
+    result = calibration_compatibility(profile, bindings)
+    if automatic_search and profile["kind"] == "xy" and profile.get("bindings"):
+        saved = profile["bindings"]
+        ignored = {
+            key
+            for key in ("turret_profile_id", "turret_profile_revision")
+            if saved.get(key) and bindings.get(key)
+        }
+        result["mismatches"] = [key for key in result["mismatches"] if key not in ignored]
+        result["compatible"] = not result["mismatches"]
+    return result
+
+
+def compatibility(
+    profile, observation, stage, microscope, lens=None, latest=None, *, automatic_search=False
+):
     if profile is None:
         return {"compatible": False, "mismatches": ["no_profile_selected"]}
     if profile.get("schema_version") in (4, 5) and profile.get("kind") == "offset":
@@ -90,7 +107,8 @@ def compatibility(profile, observation, stage, microscope, lens=None, latest=Non
     try:
         if observation.get("turret_encoder_reference") != encoder_reference(microscope):
             changed_evidence.add("turret_encoder_reference")
-        result = calibration_compatibility(profile, bindings)
+        result = _capture_compatibility(profile, bindings, automatic_search=automatic_search)
+        # A change between capture and live readback still invalidates the image.
         result["mismatches"] = sorted(set(result["mismatches"]) | changed_evidence)
         result["compatible"] = not result["mismatches"]
         if not calibration_complete(profile, lens):
@@ -181,7 +199,7 @@ def finish_record(observation, context, before, after):
         ("offset", observation["selection"].get("offset")),
     ):
         observation["calibration_status"][kind] = (
-            calibration_compatibility(profile, binding)
+            _capture_compatibility(profile, binding, automatic_search=bool(context.get("scan_id")))
             if profile
             else {"compatible": False, "mismatches": ["no_profile_selected"]}
         )

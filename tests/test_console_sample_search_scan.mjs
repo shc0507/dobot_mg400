@@ -33,6 +33,7 @@ function el(tag,props={},...children) {
   node.append(...children.flat().filter(x=>x!=null&&x!==false)); return node;
 }
 const walk=node=>[node,...node.children.flatMap(walk)];
+const reportLinks=p=>walk(p.root).filter(n=>n.getAttribute("download")?.endsWith(".json")).map(n=>n.getAttribute("href"));
 const parent=()=>({has_control:true,objective:"5x",stage_ready:true,calibration:{xy:{selected_ids:{"5x":"xy5"},profiles:[{id:"xy5",name:"XY 5x",complete:true}]}}});
 const windows=()=>({selected_id:"window1",profiles:[{id:"window1",revision:"window-rev1",name:"Search rectangle",complete:true,bounds:{x:[1,3],y:[2,4]}}]});
 const ready=()=>({busy:false,has_control:true,run:null,history:[],defaults:scan.logic.DEFAULTS});
@@ -44,6 +45,7 @@ function setup(handler,options={}) {
   const calls=[],environment={document:{hidden:false,createElementNS:(_,tag)=>new Element(tag)},setInterval:fn=>{interval=fn;return 1;},clearInterval:()=>{interval=null;}};
   const api={el,lang:()=>language,request:async(path,...rest)=>{calls.push([path,...rest]);if(path==="windows/state")return windowState;return handler?handler(path,...rest):path==="search-profiles"?reference:response;}};
   if(options.localStorage) environment.localStorage=options.localStorage;
+  if(options.clock) Object.assign(environment,options.clock);
   const ui=scan.create({api,environment,canStart:()=>canStart,...options}),root=el("section");ui.mount(root);ui.update(parent());
   return {ui,root,calls,role:name=>walk(root).find(n=>n.getAttribute("data-role")==="sss-"+name),response:value=>{response=value;},refs:value=>{reference=value;},windows:value=>{windowState=value;},lang:value=>{language=value;ui.rebuild();},tick:()=>interval?.(),allow:value=>{canStart=value;ui.update(parent());}};
 }
@@ -134,7 +136,7 @@ test("map uncertainty remains separate from unusable images and manual focus is 
 
 test("constant scan spacing preserves old reports and validates integer pixel gaps",async()=>{
   const p=setup();p.response({...ready(),defaults:{overlap:.25,max_seconds:1800,centering_tolerance_px:10},run:{id:"old",status:"paused",settings:{overlap:.25},can_resume:false,resume_blocked_reason:"Initial focus was not established. Start a new search.",report_url:"/scan/old/report.json",tiles:[{},{}]}});await p.ui.show();
-  assert.equal(p.role("step_px").value,"200");assert.equal(p.role("overlap"),undefined);assert.equal(p.role("resume").disabled,true);assert.match(p.role("resume-reason").textContent,/Initial focus was not established/);
+  assert.equal(p.role("step_px").value,"642");assert.equal(p.role("overlap"),undefined);assert.equal(p.role("resume").disabled,true);assert.match(p.role("resume-reason").textContent,/Initial focus was not established/);
   assert.ok(walk(p.role("result")).some(n=>n.getAttribute("href")==="/scan/old/report.json"));
   for(const value of ["", "0","2001","1.5","NaN"]) {p.role("step_px").type(value);assert.equal(p.role("start").disabled,true);}
   p.role("step_px").type("1");await p.role("start").click();assert.equal(p.calls.at(-1)[1].step_px,1);assert.equal("overlap" in p.calls.at(-1)[1],false);p.ui.hide();
@@ -207,10 +209,12 @@ test("Pause and saved Resume identify the run; tab hide sends no device commands
 
 test("Clear search removes current images and report while keeping settings and profiles",async()=>{
   const run={id:"old",status:"paused",can_resume:true,message:"Inspect the saved view",report_url:"/scan/old/report.json",log:[{severity:"warning",code:"old_warning",message:"Old warning"}],latest_observation:{id:"o",width:100,height:80,image_url:"/scan/o.png"}};
-  const history=[{id:"old",status:"cancelled",message:"Cleared from panel",report_url:"/scan/old/report.json"}];
+  const history=[{id:"previous",status:"paused",can_resume:true,message:"Previous search",report_url:"/scan/previous/report.json"}];
   let response={...ready(),has_control:false,run,history};
-  const p=setup(path=>path==="search-profiles"?refs():path==="scan/clear"?(response={...ready(),has_control:false,history:[]}):response);
+  const p=setup(path=>path==="search-profiles"?refs():path==="scan/clear"?(response={...ready(),has_control:false}):response);
   await p.ui.show();p.role("confidence_threshold").type("65.5");p.role("step_px").type("6");
+  assert.equal(p.role("history"),undefined);assert.doesNotMatch(p.root.textContent,/Saved searches|Previous search/);
+  assert.deepEqual(reportLinks(p),[run.report_url]);assert.equal(p.role("image").getAttribute("src"),"/scan/o.png");
   p.ui._test.apply({...response,stop:{stage:{outcome:"confirmed"},microscope:{outcome:"unknown"}}});p.calls.length=0;
   assert.equal(p.role("clear-search").disabled,false);await p.role("clear-search").click();
   assert.deepEqual(p.calls.map(call=>call.slice(0,2)),[["scan/clear",{id:"old"}]]);
@@ -219,7 +223,7 @@ test("Clear search removes current images and report while keeping settings and 
   assert.equal(walk(p.role("map")).filter(n=>String(n.getAttribute("class")).includes("sss-map-tile")).length,0);
   assert.match(p.role("log-items").textContent,/No warnings or errors/);
   assert.equal(p.role("stop-results").hidden,true);assert.equal(p.role("result").hidden,true);assert.equal(p.role("message").textContent,"");
-  assert.doesNotMatch(p.role("history").textContent,/Cleared from panel/);assert.equal(walk(p.role("history")).some(n=>n.getAttribute("href")==="/scan/old/report.json"),false);assert.equal(p.role("image").getAttribute("src"),null);
+  assert.deepEqual(reportLinks(p),[]);assert.equal(p.role("image").getAttribute("src"),null);
   assert.equal(p.role("reference").value,"ref5");assert.equal(p.role("confidence_threshold").value,"65.5");assert.equal(p.role("step_px").value,"6");assert.equal(p.role("initial-autofocus"),undefined);
   p.ui._test.apply({...response,has_control:true});await p.role("start").click();
   assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:6,max_seconds:1800,confidence_threshold:65.5}]);p.ui.hide();
@@ -409,7 +413,7 @@ test("saved window selection is required, revision is pinned, and incomplete pro
 test("grid preview is read-only and shows the saved rectangle and bounded grid points",async()=>{
   const grid={total:4,rows:2,columns:2,completed:0,remaining:4,points:[{x:1,y:2},{x:3,y:2},{x:3,y:4},{x:1,y:4}]};
   const p=setup(path=>path==="search-profiles"?refs():path==="scan/plan"?{grid}:ready());await p.ui.show();p.calls.length=0;
-  await p.role("gridPreview").click();assert.deepEqual(p.calls.map(c=>c.slice(0,2)),[["scan/plan",{window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:200}]]);
+  await p.role("gridPreview").click();assert.deepEqual(p.calls.map(c=>c.slice(0,2)),[["scan/plan",{window_profile_id:"window1",window_profile_revision:"window-rev1",step_px:642}]]);
   assert.match(p.role("preview-message").textContent,/4.*2 × 2/);
   assert.equal(walk(p.role("map")).filter(n=>n.getAttribute("class")==="sss-grid-point").length,4);
   assert.ok(walk(p.role("map")).some(n=>n.getAttribute("class")==="sss-window-outline"));
@@ -429,7 +433,7 @@ test("fixed grid progress replaces edge controls and retains below-threshold ran
 
 test("historical adaptive reports remain readable but cannot resume",async()=>{
   const p=setup();await p.ui.show();
-  assert.equal(p.role("scan_pace"),undefined);assert.equal(p.role("step_px").value,"200");
+  assert.equal(p.role("scan_pace"),undefined);assert.equal(p.role("step_px").value,"642");
   assert.equal(p.role("step_px").getAttribute("min"),"1");assert.equal(p.role("step_px").getAttribute("max"),"2000");
   const grid={adaptive:true,total:null,remaining:null,total_min:12,total_max:48,rows:3,rows_completed:1,completed:6,current_gap_px:160,points:[{x:1,y:2}]};
   const run={...survey(),status:"paused",can_resume:true,workflow:"adaptive_fixed_window_v1",grid};
@@ -452,13 +456,13 @@ test("calibrated image geometry limits spacing before Start or Preview",async()=
 test("automatic search selects only a ready 5x profile without device commands",async()=>{
   const selections=[],p=setup(undefined,{onSelectProfile:id=>selections.push(id)});await p.ui.show();p.calls.length=0;
   const current=parent();current.calibration.xy.profiles.push({id:"draft",name:"Draft 5x",objective:"5x",complete:false},{id:"xy20",name:"XY 20x",objective:"20x",complete:true});p.ui.update(current);
-  assert.doesNotMatch(p.role("profile").textContent,/20x/);assert.equal(p.role("profile").children.find(n=>n.value==="draft"||n.getAttribute("value")==="draft").disabled,true);
-  await p.role("profile").change("xy5");assert.deepEqual(selections,["xy5"]);assert.equal(p.calls.length,0);p.ui.hide();
+  assert.doesNotMatch(p.role("profile-5x").textContent,/20x/);assert.equal(p.role("profile-5x").children.find(n=>n.value==="draft"||n.getAttribute("value")==="draft").disabled,true);
+  await p.role("profile-5x").change("xy5");assert.deepEqual(selections,["xy5"]);assert.equal(p.calls.length,0);p.ui.hide();
 });
 
 const winningFootprint = [{x:1,y:2},{x:2,y:2.1},{x:2.2,y:3.1},{x:1.2,y:3}];
 const completed5 = () => ({...survey(),id:"parent5",objective:"5x",status:"completed",workflow:"fixed_window_v1",finish_mode:"marked_center_v1",reference:{id:"ref5",revision:"revision1"},grid:{total:4,completed:4,remaining:0,rows:2,columns:2},winning_view:{observation_id:"o0",position_rotations:{x:1.5,y:2.5},confidence_score:40,footprint_rotations:winningFootprint}});
-const linkedState = (child = null) => ({...ready(),run:child||completed5(),runs_by_objective:{"5x":completed5(),"20x":child},refinement:{ready:true,parent_run_id:"parent5",footprint_rotations:winningFootprint},history:[{id:"parent5",objective:"5x",status:"completed"},...(child?[{id:child.id,objective:"20x",status:child.status}]:[])]});
+const linkedState = (child = null) => ({...ready(),run:child||completed5(),runs_by_objective:{"5x":completed5(),"20x":child},refinement:{ready:true,parent_run_id:"parent5",footprint_rotations:winningFootprint}});
 
 test("winning card distinguishes the selected point, saved capture, requested center and measured final pose",async()=>{
   const p=setup();await p.ui.show();p.calls.length=0;
@@ -495,21 +499,23 @@ test("20x is enabled by a completed 5x winner and uses its footprint without a w
   const p=setup();twoProfiles(p);await p.ui.show();assert.equal(p.role("objective-20x").disabled,true);
   p.ui._test.apply(linkedState());p.calls.length=0;p.role("objective-20x").click();
   assert.equal(p.role("objective-20x").getAttribute("aria-selected"),"true");assert.match(p.role("parent-summary").textContent,/parent5/);
-  assert.match(p.role("profile").textContent,/XY 20x/);assert.doesNotMatch(p.role("profile").textContent,/XY 5x/);assert.equal(p.role("step_px").getAttribute("max"),"400");
+  assert.match(p.role("profile-20x").textContent,/XY 20x/);assert.doesNotMatch(p.role("profile-20x").textContent,/XY 5x/);assert.equal(p.role("step_px").getAttribute("max"),"400");
   p.windows({profiles:[]});await p.ui._test.refreshWindows();assert.equal(p.role("start").disabled,false);
   p.role("step_px").type("100");await p.role("start").click();
   assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",objective:"20x",parent_run_id:"parent5",search_method:"full_window",step_px:100,max_seconds:1800,confidence_threshold:60}]);
   assert.equal(p.calls.some(([path])=>/focus|objective|capture/.test(path)),false);p.ui.hide();
 });
 
-test("objective tabs preserve separate settings, result images, and filtered history",async()=>{
+test("objective tabs preserve separate settings and show only the displayed image and report",async()=>{
   const p=setup();twoProfiles(p);await p.ui.show();p.ui._test.apply(linkedState());
   p.role("step_px").type("350");p.role("confidence_threshold").type("55");p.role("objective-20x").click();
   p.role("step_px").type("80");p.role("confidence_threshold").type("35");p.role("minutes").type("7");
   const child={id:"child20",objective:"20x",status:"completed",workflow:"fixed_window_v1",finish_mode:"marked_center_v1",latest_observation:{id:"c",width:1200,height:800,image_url:"/child.png"},winning_view:completed5().winning_view,selection:{observation_id:"c",status:"positioned",target_rotations:{x:1.6,y:2.6},actual_rotations:{x:1.59,y:2.61}},result:{status:"target_centered"}};
-  p.ui._test.apply(linkedState(child));assert.equal(p.role("image").getAttribute("src"),"/child.png");assert.match(p.role("run-status").textContent,/20×/);assert.match(p.role("history").textContent,/child20/);assert.doesNotMatch(p.role("history").textContent,/parent5/);
+  const data=linkedState({...child,report_url:"/scan/child20/report.json"});
+  data.runs_by_objective["5x"].report_url="/scan/parent5/report.json";
+  p.ui._test.apply(data);assert.equal(p.role("image").getAttribute("src"),"/child.png");assert.match(p.role("run-status").textContent,/20×/);assert.deepEqual(reportLinks(p),["/scan/child20/report.json"]);
   assert.match(p.role("requested-center").textContent,/1\.6000 \/ 2\.6000/);assert.match(p.role("result").textContent,/1\.5900 \/ 2\.6100/);assert.doesNotMatch(p.role("result").textContent,/does not center/);
-  p.role("objective-5x").click();assert.equal(p.role("step_px").value,"350");assert.equal(p.role("confidence_threshold").value,"55");assert.match(p.role("history").textContent,/parent5/);assert.equal(p.role("image").getAttribute("src"),null);
+  p.role("objective-5x").click();assert.equal(p.role("step_px").value,"350");assert.equal(p.role("confidence_threshold").value,"55");assert.deepEqual(reportLinks(p),["/scan/parent5/report.json"]);assert.equal(p.role("image").getAttribute("src"),null);
   p.role("objective-20x").click();assert.equal(p.role("step_px").value,"80");assert.equal(p.role("confidence_threshold").value,"35");assert.equal(p.role("minutes").value,"7");p.ui.hide();
 });
 
@@ -534,7 +540,7 @@ test("20x preview requests the parent and preserves its rotated outline",async()
   const initial=linkedState(),grid={total:4,rows:2,columns:2,completed:0,remaining:4,polygon:winningFootprint,points:winningFootprint};
   const p=setup(path=>path==="search-profiles"?{sets:[{...refs().sets[0],lenses:{"5x":{},"20x":{}}}]}:path==="scan/plan"?{grid,objective:"20x",parent_run_id:"parent5",window_profile:{footprint_rotations:winningFootprint,bounds:{x:[1,2.2],y:[2,3.1]}}}:initial);
   twoProfiles(p);await p.ui.show();p.role("objective-20x").click();p.calls.length=0;await p.role("gridPreview").click();
-  assert.deepEqual(p.calls,[["scan/plan",{objective:"20x",parent_run_id:"parent5",search_method:"full_window",step_px:200}]]);
+  assert.deepEqual(p.calls,[["scan/plan",{objective:"20x",parent_run_id:"parent5",search_method:"full_window",step_px:264}]]);
   const polygon=walk(p.role("map")).find(n=>n.getAttribute("class")==="sss-window-outline");assert(polygon);assert.equal(polygon.getAttribute("points").split(" ").length,4);
   const shape=scan.logic.mapGeometry([],[],grid);assert.notEqual(shape.window[0][1],shape.window[1][1]);
   p.ui.hide();
@@ -556,7 +562,7 @@ test("20x result keeps the winning score without an empty duplicate confidence c
 
 const footprint20 = [{x:1.3,y:2.2},{x:1.7,y:2.3},{x:1.8,y:2.7},{x:1.4,y:2.6}];
 const completed20 = () => ({...completed5(),id:"parent20",objective:"20x",parent_run_id:"parent5",winning_view:{...completed5().winning_view,footprint_rotations:footprint20}});
-const linkedThree = (child = null) => ({...linkedState(),run:child||completed20(),runs_by_objective:{"5x":completed5(),"20x":completed20(),"50x":child},refinements_by_objective:{"20x":linkedState().refinement,"50x":{ready:true,parent_run_id:"parent20",footprint_rotations:footprint20}},history:[{id:"parent5",objective:"5x",status:"completed"},{id:"parent20",objective:"20x",status:"completed"},...(child?[{id:child.id,objective:"50x",status:child.status,can_resume:child.can_resume}]:[])]});
+const linkedThree = (child = null) => ({...linkedState(),run:child||completed20(),runs_by_objective:{"5x":completed5(),"20x":completed20(),"50x":child},refinements_by_objective:{"20x":linkedState().refinement,"50x":{ready:true,parent_run_id:"parent20",footprint_rotations:footprint20}}});
 function threeProfiles(p) {
   p.refs({sets:[{...refs().sets[0],lenses:{"5x":{},"20x":{},"50x":{}}}]});
   const current=parent();current.calibration.xy.profiles[0].objective="5x";
@@ -564,13 +570,182 @@ function threeProfiles(p) {
   p.ui.update(current);
 }
 
+test("Operation groups all five calibration choices above the scans, even before refinements are enabled", async () => {
+  const selections = [];
+  const p = setup(null, { externalProfiles: true, onSelectProfile: (id, lens) => selections.push([id, lens]) });
+  threeProfiles(p);
+  await p.ui.show();
+  p.calls.length = 0;
+  const selectors = ["window", "profile-5x", "profile-20x", "profile-50x", "offset-profile"];
+  assert.deepEqual(p.root.children.map(node => node.getAttribute("data-role")), [
+    "sss-calibration-profiles", "sss-panel", "sss-full-automation", "sss-diagnostics",
+  ]);
+  assert.equal(p.role("objective-50x").disabled, true);
+  assert.equal(p.role("profile-50x").disabled, false);
+  for (const role of selectors) {
+    assert.ok(walk(p.role("calibration-profiles")).includes(p.role(role)));
+    assert.ok(!walk(p.role("panel")).includes(p.role(role)));
+    assert.equal(walk(p.root).filter(n => n.getAttribute("data-role") === "sss-" + role).length, 1);
+  }
+  assert.equal(p.role("visuals").hidden, true);
+  assert.equal(p.role("progress").hidden, true);
+  assert.equal(p.role("status").hidden, true);
+  await p.role("profile-50x").change("xy50");
+  await p.role("profile-20x").change("xy20");
+  assert.deepEqual(selections, [["xy50", "50x"], ["xy20", "20x"]]);
+  assert.equal(p.role("objective-5x").getAttribute("aria-selected"), "true");
+  p.ui._test.apply(linkedThree());
+  for (const lens of ["20x", "50x", "5x"]) {
+    p.role("objective-" + lens).click();
+    assert.deepEqual(selectors.slice(0, 4).map(name => p.role(name).value), ["window1", "xy5", "xy20", "xy50"]);
+  }
+  assert.deepEqual(p.calls, []);
+  p.ui._test.apply({ ...linkedThree(), busy: true });
+  assert.ok(selectors.every(name => p.role(name).disabled));
+  assert.equal(p.role("stop").disabled, false);
+  p.ui.hide();
+});
+
+test("Diagnostics starts closed, preserves the visible failure summary and stays open during polling", async () => {
+  const p = setup();
+  await p.ui.show();
+  const state = { ...ready(), fault_statistics: faults(),
+    run: { ...survey(), status: "failed", reason: "feedback_stale", message: "Check the encoder." } };
+  p.ui._test.apply(state);
+  const details = p.role("diagnostics");
+  assert.equal(details.tagName, "details");
+  assert.equal(details.getAttribute("open"), null);
+  assert.match(details.textContent, /Diagnostics.*Stage fault statistics/);
+  for (const name of ["log", "fault-statistics", "reason"]) assert.ok(walk(details).includes(p.role(name)));
+  assert.equal(p.role("status").hidden, false);
+  assert.match(p.role("status").textContent, /Check the encoder/);
+  assert.doesNotMatch(p.role("status").textContent, /feedback_stale/);
+  assert.equal(p.role("progress").hidden, false);
+  assert.equal(p.role("visuals").hidden, false);
+  details.open = true;
+  p.ui._test.apply(state);
+  assert.equal(p.role("diagnostics").open, true);
+  assert.equal(walk(p.role("full-automation")).some(n => ["button", "select", "input", "a"].includes(n.tagName)), false);
+  p.lang("zh");
+  assert.match(p.role("calibration-profiles").textContent, /校准配置.*5×.*20×.*50×/);
+  assert.match(p.role("full-automation").textContent, /全自动搜索/);
+  assert.match(p.role("diagnostics").textContent, /诊断信息/);
+  p.ui.hide();
+});
+
+test("A rejected window selection leaves the prior window usable and refresh follows the saved selection", async () => {
+  const p = setup(async path => {
+    if (path === "windows/select") throw new Error("Unavailable window");
+    return path === "search-profiles" ? refs() : ready();
+  });
+  const choices = windows();
+  choices.profiles.push({ ...choices.profiles[0], id: "window2", name: "Second window" });
+  p.windows(choices);
+  await p.ui.show();
+  await p.role("window").change("window2");
+  assert.equal(p.role("window").value, "window1");
+  assert.match(p.role("error").textContent, /Unavailable window/);
+  choices.selected_id = "window2";
+  await p.role("refresh").click();
+  assert.equal(p.role("window").value, "window2");
+  assert.ok(!p.calls.some(([path]) => path === "scan/start"));
+  p.ui.hide();
+});
+
+function sliderClock() {
+  let queued;
+  return {
+    setTimeout(fn,delay) { assert.equal(delay,300);queued=fn;return 1; },
+    clearTimeout() { queued=null; },
+    flush() { const fn=queued;queued=null;return fn?.(); },
+  };
+}
+
+test("movement defaults to 33% / 642 px on every objective and remembers percentages and exact gaps separately",async()=>{
+  const storage=new Map(),localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
+  async function open() {
+    const p=setup(undefined,{localStorage});await p.ui.show();p.ui._test.apply(linkedThree());
+    const current=parent(),xy=current.calibration.xy;
+    xy.profiles=["5x","20x","50x"].map(lens=>({id:xy.selected_ids[lens]="xy-"+lens,name:lens,objective:lens,complete:true,bindings:{width:2592,height:1944}}));
+    p.ui.update(current);return p;
+  }
+  const p=await open();
+  for(const lens of ["5x","20x","50x"]) {
+    p.role("objective-"+lens).click();const slider=p.role("movement");
+    assert.equal(slider.getAttribute("type"),"range");assert.equal(slider.getAttribute("min"),"15");assert.equal(slider.getAttribute("max"),"50");
+    assert.equal(slider.value,"33");assert.equal(slider.getAttribute("aria-valuetext"),"33% · 642 px");
+    assert.equal(p.role("step_px").value,"642");assert.equal(p.role("overlapEstimate").textContent,"≈67%");
+    if(lens==="5x") slider.type("40");
+    else if(lens==="20x") p.role("step_px").type("180");
+    else slider.type("50");
+  }
+  p.ui.hide();
+  const q=await open();
+  for(const [lens,gap] of [["5x","778"],["20x","180"],["50x","972"]]) {
+    q.role("objective-"+lens).click();assert.equal(q.role("step_px").value,gap);
+    assert.match(q.role("movement-value").textContent,new RegExp(gap+" px"));
+  }
+  q.lang("zh");assert.match(q.role("spacing-controls").textContent,/每次采集的移动距离/);
+  q.ui.hide();
+});
+
+test("movement follows the shorter calibrated side, rounds ties up and respects the half-side cap",async()=>{
+  const p=setup();await p.ui.show();const current=parent(),profile=current.calibration.xy.profiles[0];
+  const update=(width,height)=>{profile.bindings={width,height};p.ui.update(current);};
+  update(650,1280);assert.equal(p.role("step_px").value,"215");
+  update(2592,1945);p.role("movement").type("50");assert.equal(p.role("step_px").value,"972");
+  p.role("movement").type("15");assert.equal(p.role("step_px").value,"292");
+  update(900,600);assert.equal(p.role("step_px").value,"90");
+  p.role("step_px").type("650");assert.equal(p.role("start").disabled,true);
+  update(2592,1944);assert.equal(p.role("step_px").value,"650");
+  p.role("movement").type("33");await p.role("start").click();assert.equal(p.calls.at(-1)[1].step_px,642);p.ui.hide();
+});
+
+test("the selected scan profile supplies geometry without local bindings and missing timing stays explicit",async()=>{
+  const clock=sliderClock(),state={...ready(),selected_xy_profiles:{"5x":{id:"xy5",width:960,height:640}}};
+  const p=setup(path=>path==="search-profiles"?refs():path==="scan/plan"?{grid:{total:13}}:state,{clock});
+  await p.ui.show();await clock.flush();
+  assert.equal(p.role("step_px").value,"211");assert.equal(p.role("timeEstimate").textContent,"After first scan");
+  assert.equal(p.role("captureEstimate").textContent,"13");p.ui.hide();
+});
+
+test("movement estimates debounce read-only plans and ignore stale replies and other objectives",async()=>{
+  const clock=sliderClock(),data={...ready(),seconds_per_capture_by_objective:{"5x":8,"50x":70}};
+  let finish;
+  const p=setup((path,body)=>{
+    if(path==="search-profiles")return refs();
+    if(path==="scan/plan")return body.step_px===778?new Promise(resolve=>{finish=resolve;}):{grid:{total:15}};
+    return data;
+  },{clock});
+  await p.ui.show();p.calls.length=0;
+  p.role("movement").type("35");p.role("movement").type("40");const first=clock.flush();
+  p.role("movement").type("42");await clock.flush();
+  assert.deepEqual(p.calls.map(([path,request])=>[path,request.step_px]),[["scan/plan",778],["scan/plan",816]]);
+  assert.equal(p.role("captureEstimate").textContent,"15");assert.equal(p.role("timeEstimate").textContent,"≈2.0 min");
+  finish({grid:{total:80}});await first;await p.tick();await clock.flush();
+  assert.equal(p.calls.length,3);assert.equal(p.role("captureEstimate").textContent,"15");
+  p.role("movement").type("30");p.ui.hide();await clock.flush();assert.equal(p.calls.length,3);
+});
+
+test("a running grid uses its saved spacing and pace, while current-view skips planning",async()=>{
+  const clock=sliderClock(),p=setup(undefined,{clock});threeProfiles(p);await p.ui.show();p.ui._test.apply(linkedThree());
+  p.calls.length=0;p.role("objective-20x").click();p.role("search-method").change("match_current_view");await clock.flush();
+  assert.deepEqual(p.calls,[]);assert.equal(p.role("spacing-controls").hidden,true);
+  p.role("objective-5x").click();
+  p.ui._test.apply({...ready(),busy:true,seconds_per_capture_by_objective:{"5x":8},run:{status:"running",workflow:"fixed_window_v1",elapsed_s:12,grid:{dimensions:[2592,1944],step_px:200,completed:3,remaining:5,total:8}}});
+  assert.equal(p.role("movement").disabled,true);assert.match(p.role("movement-value").textContent,/200 px/);
+  assert.equal(p.role("step_px").value,"200");
+  assert.equal(p.role("timeEstimate").textContent,"≈20 s");await clock.flush();assert.deepEqual(p.calls,[]);
+  p.ui._test.apply(ready());assert.equal(p.role("movement").value,"33");p.ui.hide();
+});
+
 test("50x requires a completed 20x winner and starts with its parent identity and own profile",async()=>{
   const selections=[],p=setup(undefined,{onSelectProfile:(id,lens)=>selections.push([id,lens])});threeProfiles(p);await p.ui.show();
   p.ui._test.apply(linkedState());assert.equal(p.role("objective-20x").disabled,false);assert.equal(p.role("objective-50x").disabled,true);
   p.ui._test.apply(linkedThree());p.role("objective-50x").click();assert.equal(p.role("objective-50x").getAttribute("aria-selected"),"true");
   assert.match(p.role("parent-summary").textContent,/Completed 20× search: parent20/);assert.match(p.role("method-help").textContent,/full winning 20× image window.*Set 50× and focus/);
-  assert.equal(p.role("profile").value,"xy50");assert.doesNotMatch(p.role("profile").textContent,/XY 5x|XY 20x/);assert.equal(p.role("step_px").getAttribute("max"),"300");
-  await p.role("profile").change("xy50");assert.deepEqual(selections,[["xy50","50x"]]);
+  assert.equal(p.role("profile-50x").value,"xy50");assert.doesNotMatch(p.role("profile-50x").textContent,/XY 5x|XY 20x/);assert.equal(p.role("step_px").getAttribute("max"),"300");
+  await p.role("profile-50x").change("xy50");assert.deepEqual(selections,[["xy50","50x"]]);
   p.windows({profiles:[]});await p.ui._test.refreshWindows();assert.equal(p.role("start").disabled,false);
   p.role("step_px").type("100");p.role("confidence_threshold").type("95");p.calls.length=0;await p.role("start").click();
   assert.deepEqual(p.calls.at(-1).slice(0,2),["scan/start",{reference_id:"ref5",reference_revision:"revision1",objective:"50x",parent_run_id:"parent20",search_method:"full_window",step_px:100,max_seconds:1800,confidence_threshold:95}]);
@@ -581,7 +756,7 @@ test("50x preview uses the winning 20x footprint and requires its saved referenc
   const state=linkedThree(),grid={total:4,rows:2,columns:2,completed:0,remaining:4,polygon:footprint20,points:footprint20};
   const p=setup(path=>path==="search-profiles"?{sets:[{...refs().sets[0],lenses:{"5x":{},"20x":{},"50x":{}}}]}:path==="scan/plan"?{grid,objective:"50x",parent_run_id:"parent20",window_profile:{footprint_rotations:footprint20,bounds:{x:[1.3,1.8],y:[2.2,2.7]}}}:state);
   threeProfiles(p);await p.ui.show();p.role("objective-50x").click();p.calls.length=0;await p.role("gridPreview").click();
-  assert.deepEqual(p.calls,[["scan/plan",{objective:"50x",parent_run_id:"parent20",search_method:"full_window",step_px:200}]]);
+  assert.deepEqual(p.calls,[["scan/plan",{objective:"50x",parent_run_id:"parent20",search_method:"full_window",step_px:198}]]);
   assert.match(p.role("window-bounds").textContent,/1\.3000.*1\.8000.*2\.2000.*2\.7000/);
   const polygon=walk(p.role("map")).find(n=>n.getAttribute("class")==="sss-window-outline");assert.equal(polygon.getAttribute("points"),scan.logic.mapGeometry([],[],grid).window.map(point=>point.join(",")).join(" "));
   p.ui.setReferenceProfiles({sets:refs().sets,selected:"ref5"});assert.equal(p.role("start").disabled,true);assert.match(p.role("readiness").textContent,/50× image/);
@@ -594,7 +769,7 @@ test("three objective tabs preserve settings, pinned results, and separate confi
   const p=setup(undefined,{localStorage});threeProfiles(p);await p.ui.show();p.ui._test.apply(linkedThree());
   for(const [lens,gap,threshold] of [["5x",350,55],["20x",150,35],["50x",80,25]]) {p.role("objective-"+lens).click();p.role("step_px").type(String(gap));p.role("confidence_threshold").type(String(threshold));}
   const child={...completed20(),id:"child50",objective:"50x",parent_run_id:"parent20",latest_observation:{id:"c50",width:800,height:600,image_url:"/child50.png"},result:{status:"target_centered",confidence_threshold:25},selection:{observation_id:"c50",status:"positioned",target_rotations:{x:1.6,y:2.6},actual_rotations:{x:1.59,y:2.61}}};
-  p.ui._test.apply(linkedThree(child));assert.equal(p.role("image").getAttribute("src"),"/child50.png");assert.match(p.role("run-status").textContent,/50×/);assert.match(p.role("history").textContent,/child50/);assert.doesNotMatch(p.role("history").textContent,/parent5|parent20/);
+  p.ui._test.apply(linkedThree({...child,report_url:"/scan/child50/report.json"}));assert.equal(p.role("image").getAttribute("src"),"/child50.png");assert.match(p.role("run-status").textContent,/50×/);assert.deepEqual(reportLinks(p),["/scan/child50/report.json"]);
   assert.match(p.role("result").textContent,/Target center positioning complete/);assert.match(p.role("winning-view").textContent,/Saved image footprint \(rotations\)/);assert.doesNotMatch(p.role("winning-view").textContent,/later 20×|future 50×/);
   for(const [lens,gap,threshold] of [["5x",350,55],["20x",150,35],["50x",80,25]]) {p.role("objective-"+lens).click();assert.equal(p.role("step_px").value,String(gap));assert.equal(p.role("confidence_threshold").value,String(threshold));}
   const next=setup(undefined,{localStorage});threeProfiles(next);await next.ui.show();next.ui._test.apply(linkedThree());next.role("objective-50x").click();assert.equal(next.role("confidence_threshold").value,"25");next.role("objective-20x").click();assert.equal(next.role("confidence_threshold").value,"35");

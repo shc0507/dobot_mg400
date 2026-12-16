@@ -151,7 +151,11 @@ class ScanRun:
             finally:
                 self.readiness.hold = False
             status = compatibility(
-                self.run["pinned"]["xy"], observed, *self.check(), self.objective
+                self.run["pinned"]["xy"],
+                observed,
+                *self.check(),
+                self.objective,
+                automatic_search=True,
             )
             if not status["compatible"]:
                 raise ValueError(

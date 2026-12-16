@@ -167,6 +167,8 @@ ACTION_SPECS = [
             "speed": SPEED,
         },
         {"motor": "insert", "speed": 0.25},
+        # Revision 4: calibration can start from lost encoder tracking.
+        revision=4,
     ),
     _action(
         "stage.step",
@@ -205,6 +207,8 @@ ACTION_SPECS = [
                 ),
                 "set_limit": "Record the current nonzero encoder position as its travel bound.",
             }.get(name),
+            # Revision 4: after lost tracking, Clear fault sets a new zero and removes limits.
+            revision=4 if name == "clear_fault" else REVISION,
         )
         for name, label in (
             ("clear_fault", "Clear a stage fault"),

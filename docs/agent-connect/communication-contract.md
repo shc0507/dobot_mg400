@@ -237,6 +237,7 @@ Replace `params` with the selected action's checked parameters. Send only these 
 `[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}`. The other identity strings and action are nonempty and at most `256` characters. The body limit is `6 * 1024 * 1024 + 1024` bytes. Supported
 stage preconditions are `stage_reference`, `profile_id` and `profile_digest`. `stage_reference` accepts `instance`, `reference_revision`, `stop_epoch`, `limits_digest` and `reference_source`.
 These preconditions apply only to stage actions with the reviewed `transfer` or `profile` route. Native actions such as `stage.calibrate` and `stage.clear_fault` use `{}`.
+`stage.clear_fault` and `stage.calibrate` use revision `4`. After lost tracking, `stage.clear_fault` sets that axis to zero without motion and removes both of its limits. `stage.calibrate` can start from lost tracking.
 Other device actions also use `{}`. Stop keeps its independent path. For compatibility, the server accepts omitted preconditions or `{}` from older and manual clients.
 The local model command path refuses protected stage actions without the captured context. Questions and other device actions do not require stage context. Read
 [prepare()](../../src/orchestrator/agent_connect/action_backend.py) before implementing reference comparisons.

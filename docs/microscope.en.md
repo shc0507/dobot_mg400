@@ -53,6 +53,11 @@ uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 Demo mode uses simulated encoder motors and generated microscope frames.
 It uses synthetic focus limits and clearance. These values do not establish safe settings for hardware.
 It keeps calibration, snapshots, and recordings in a private temporary directory and deletes that directory when it closes. It does not read or write the host data directories under `/var/lib/mg400`.
+
+Like firmware version 3, the simulator requires a valid 5x zero for turret movement.
+Without that reference, `OBJ MOVE` and `OBJ GOTO` can return `ERR OBJ NOT_REFERENCED`.
+Release both simulated motors before `OBJ ZERO`.
+
 The service opens its devices only when it starts. Invalid configuration exits with status `2`, and systemd does not restart the service.
 A device or serving failure exits with status `1`, and systemd restarts the service after 10 s. Each start resets the controller board.
 On `SIGINT`, `SIGTERM`, or `SIGHUP`, it cancels work, stops and disables the motors, closes devices, and exits.

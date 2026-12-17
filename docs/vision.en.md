@@ -541,11 +541,11 @@ The wrist camera (`camera5`) is on the wrist bracket of the arm. This link stays
 `config/cameras/wrist.json` stores the calibration for `3840x2160` frames:
 
 - The camera matrix and the 8 distortion coefficients of the OpenCV rational model.
-- The mount: the camera position in the wrist link frame, as x and y from the tool axis, and the rotation from the link frame to the camera frame. The calibration does not give the height of the camera above the flange.
+- `mount.offset_xy_mm` gives the camera's X and Y offsets from the tool axis in the wrist link frame, in mm. `mount.rotation_link_to_camera` gives the rotation from the link frame to the camera frame. The calibration does not give the camera height above the flange.
 - `arm_radial_scale` and `calibration_radius_mm`: the board run uses the real places of the flange, from `ERROR` in `src/mg400/kinematics.py`. It gives the radial moves that remain different from the board this scale factor about this radius. The factor is valid only near the run poses, from X -79 to 41 and from Y -316 to -236. The mapping functions do not use it.
 - `camera_above_tip_mm`: the height of the lens above the tip of the suction cup.
 - `arm`: along the reach, the arm reports a longer move than the real one between a look pose and a touch. In the link frame, the mapping multiplies the reach part of the vector from the flange to the point by `radial_scale`. It adds `radial_drift` times the flange radius of the look pose minus `radius_mm`. Sideways moves of the arm are true. These terms are the part of the arm error that `ERROR` in `src/mg400/kinematics.py` does not have.
-- `tool`: `offset_xy_mm` is the place of the cup centre from the flange axis, in the flange frame.
+- `tool.offset_xy_mm` gives the cup center's X and Y offsets from the flange axis in the flange frame, in mm. Keep this value when correcting only the camera mount.
 - `touch_fit`: the data counts and the errors of the touch fit.
 - The fit error in pixels.
 

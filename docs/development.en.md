@@ -13,6 +13,7 @@ Find the section for your change:
 | Task | Section |
 | --- | --- |
 | Install dependencies and run offline checks | [Development checks](#development-checks) |
+| Organize task files and shorten handoff notes | [Workspace maintenance](#workspace-maintenance) |
 | Find entry points and modules | [Code structure](#code-structure) |
 | Write a robot service client | [Robot service interface](#robot-service-interface) |
 | Write a stage service client | [Stage service API](#stage-service-api) |
@@ -78,6 +79,10 @@ Offline checks cannot replace physical robot verification.
 
 Shared test fixtures are in `tests/conftest.py`.
 The stage test fixtures `stage_rig`, `stage_ports`, and `stage_usb` are also in this file. Tests use them by name.
+Keep port discovery and reconnect tests independent of the host calibration.
+For the stage service, set `MG400_STAGE_CONFIG` to a temporary `stage.toml`.
+For direct tests, pass `config=tmp_path / "stage.toml"` to `MotorController`.
+
 Test doubles are objects that replace real devices in tests.
 Controller, connection, and web service doubles are in `tests/helpers.py`, `tests/sim_mg400.py`, and `tests/panel_http.py`.
 Shared checks for the service contract tests are in `tests/contract_helpers.py`.
@@ -86,6 +91,22 @@ Reuse these modules in new tests. Do not duplicate them in test files.
 
 For `examples/test.ipynb`, add `--group notebook` to the synchronization command.
 To keep other packages that you installed manually, also add `--inexact`.
+
+## Workspace maintenance
+
+Keep each contributor's tasks separate. For Mark, use `work/mark/<task>/` on the PC.
+On Olares, use the [category folders](../AGENTS.md#olares-development-files) under `/home/olares/console-work/mark/`.
+Put `Author: Mark` in the task README or manifest. Preserve the authorship of copied files.
+
+| When | What to do |
+| --- | --- |
+| Starting or resuming work | Check the workspace README and the relevant task summary. Verify the current branch and deployed revision separately. |
+| Notes exceed one screen or work changes hands | Replace repeated detail with the goal, decisions, verified scope, unresolved issues and next action. Link to the logs and recovery files. |
+| A test needs large temporary files | Use `/var/tmp/ai-chemistry-console/mark/<task>/`. Record that path in `scratch/<task>/` on Olares. |
+| Validation ends or disk use grows | Check [disk usage](olares.en.md#disk-usage), ownership, active references and links. Remove only verified disposable test output and caches. Record paths and space reclaimed in the manifest. |
+
+Keep original evidence, rollback packages, calibration data and reusable environments. Leave files in place if their ownership or use is unclear.
+Use the [shared backend log](../AGENTS.md#marks-shared-backend-change-log) for deployment history.
 
 ## Offline robot simulator
 

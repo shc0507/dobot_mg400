@@ -129,6 +129,12 @@ Forms show units, limits and saved choices. Furnace values start empty. Enter te
 
 Move one stage axis uses an absolute encoder position in rotations, measured from the selected axis zero. The portal shows the selected axis current position and calibrated minimum and maximum. Missing or outdated calibration data disables Send command. A calibration refresh does not replace the target you entered.
 
+`stage.clear_fault` and `stage.calibrate` use action revision `4`. Wait for the affected axis to stop.
+If tracking was lost, `stage.clear_fault` sets the current position to zero and removes both limits on that axis without motion.
+If tracking remains valid, it preserves the position and limits.
+To restore absolute positioning after tracking loss, use `stage.calibrate` directly. It moves the axis to find both switches, then returns to the midpoint.
+See [Recover a lost position](stage-panel.en.md#recover-a-lost-position).
+
 The `/commands/choices` response includes `constraints.stage` from the existing device cache. These runtime limits do not change the catalog schema or its digest. The server rechecks the selected axis limits, faults, lease and Stop epoch before movement. X/Y moves do not depend on the Insert position. This applies to single-axis moves, combined coordinates, jogs, steps and saved positions. Combined X/Y moves use Bottom, then Top, and leave Insert unchanged. Named positions use Bottom, Top, then Insert without an extra extraction move. Only 1 axis moves at a time.
 
 `choices.stage_context` contains `version: 1`, `available`, `reason` and `preconditions`. When available, `preconditions` contains `stage_reference`, `profile_id` and `profile_digest`. The context uses the same cached stage and selected-profile snapshots as the returned choices. When unavailable, `preconditions` is `null` and `reason` explains why. This context does not change the catalog digest.

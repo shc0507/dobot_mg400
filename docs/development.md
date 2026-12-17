@@ -12,6 +12,7 @@
 | 任务 | 章节 |
 | --- | --- |
 | 配置依赖并运行离线检查 | [开发检查](#开发检查) |
+| 整理任务文件和精简交接记录 | [维护工作目录](#维护工作目录) |
 | 查找入口与模块 | [代码结构](#代码结构) |
 | 编写机器人服务的客户端 | [机器人服务接口](#机器人服务接口) |
 | 编写位移台服务的客户端 | [位移台服务接口](#位移台服务接口) |
@@ -77,6 +78,10 @@ CI 还运行 Ruff、JavaScript 测试和位移台固件原生检查。CI 选出�
 
 测试共用的 fixture 位于 `tests/conftest.py`。
 位移台测试的 `stage_rig`、`stage_ports` 和 `stage_usb` 也在此文件，测试按名称引用。
+端口发现和重连测试不得依赖主机校准文件。
+测试位移台服务时，将 `MG400_STAGE_CONFIG` 指向临时的 `stage.toml`。
+直接测试 `MotorController` 时，传入 `config=tmp_path / "stage.toml"`。
+
 模拟控制器、连接和网页服务的测试替身（代替真实设备的测试对象）位于 `tests/helpers.py`、`tests/sim_mg400.py` 和 `tests/panel_http.py`。
 服务契约测试的共用检查位于 `tests/contract_helpers.py`。
 位移台的时钟、串口和串口列表替身位于 `tests/stage_helpers.py`。
@@ -84,6 +89,22 @@ CI 还运行 Ruff、JavaScript 测试和位移台固件原生检查。CI 选出�
 
 使用 `examples/test.ipynb` 时，给同步命令加 `--group notebook`。
 如需保留其他手工安装的包，再加 `--inexact`。
+
+## 维护工作目录
+
+按贡献者分开存放任务文件。Mark 的 PC 任务文件放在 `work/mark/<task>/`。
+在 Olares 上，使用 `/home/olares/console-work/mark/` 下的[分类目录](../AGENTS.md#olares-development-files)。
+在任务说明或清单中写入 `Author: Mark`。保留所复制文件的原作者信息。
+
+| 时机 | 操作 |
+| --- | --- |
+| 开始或恢复工作时 | 查看工作目录的说明和相关任务摘要。分别核对当前分支和部署版本。 |
+| 记录超过一屏或交接工作时 | 合并重复内容，保留目标、决定、已验证范围、待解决问题和下一步。附上日志和恢复文件的链接。 |
+| 测试需要大型临时文件时 | 使用 `/var/tmp/ai-chemistry-console/mark/<task>/`。在 Olares 的 `scratch/<task>/` 中记录该路径。 |
+| 验证结束或磁盘用量增长时 | 核对[磁盘用量](olares.md#磁盘用量)、归属、使用情况和链接。只清除已确认可丢弃的测试输出和缓存。在清单中记录路径和释放的空间。 |
+
+保留原始证据、回滚包、校准数据和可复用环境。文件归属或用途不明时，保留原文件。
+部署历史记入[共用后端日志](../AGENTS.md#marks-shared-backend-change-log)。
 
 ## 离线机器人模拟器
 

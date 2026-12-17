@@ -63,7 +63,7 @@ The table describes the main layout and the documented test layout. Inspect the 
 | --- | --- | --- |
 | Main Console | `mg400-orchestrator.service`: HTTP `127.0.0.1:8772`, WebSocket `127.0.0.1:8774` | Main checkout `/opt/mg400` |
 | Main proxy | `mg400-proxy.service`: VPN ports `8080` and `8081`, `/etc/mg400/Caddyfile` | Routes main dashboard and cameras |
-| Test Console | `mg400-twin-test.service`: HTTP `127.0.0.2:8872`, WebSocket `127.0.0.2:8774` | Test checkout `/opt/mg400-twin-test` |
+| Test Console | `mg400-twin-test.service`: HTTP `127.0.0.2:8872`, WebSocket `127.0.0.2:8774` | Test deployment directory `/opt/mg400-twin-test` |
 | Test proxy | `mg400-twin-proxy.service`: VPN port `8082`, `/etc/mg400/twin-test.Caddyfile` | Routes test dashboard, cameras, and emergency fallback |
 | Emergency gateway | `mg400-agent-emergency-test.service`: `127.0.0.2:8874` | Independent fixed Stop and status routes |
 
@@ -72,6 +72,10 @@ For dashboard requests, it sets the upstream header `X-MG400-Camera-Port` to `80
 Preserve the existing emergency Stop and status routes on `8082` when updating the proxy configuration.
 
 Both Consoles use the same device and camera services in the registry above. A shared backend change can affect both dashboards.
+The test Console stores its own run records under `/var/lib/mg400/twin-test/runs`.
+Both live Consoles share [Sample Search](sample-search.en.md) profiles in `/var/lib/mg400/calibration/sample-search` and evidence in `/var/lib/mg400/runs/sample-search`.
+Clearing a search on either Console removes the corresponding files for both.
+
 The test units are outside that registry. `labctl start all`, `labctl stop all`, and `labctl status` do not manage or report them.
 The [emergency gateway guide](agent-connect.en.md#independent-stop-gateway) defines its startup enablement, proxy route, checks, and separate restart procedure.
 Updating the test Console does not restart that gateway, its proxy, or the shared device services.
@@ -79,13 +83,24 @@ The updater can restart the shared camera preview only when its required test ov
 
 ### Identify the effective backend
 
-Before changing a shared service, inspect its unit, drop-ins, executable, working directory, and `PYTHONPATH`. For example:
+Before changing a shared service, check its unit, drop-ins, executable, working directory, and `PYTHONPATH`.
+After a systemd reload, a running process can still use its previous configuration.
+For the microscope, compare the unit with the running process as root.
 
 ```sh
 systemctl cat mg400-microscope.service
 systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecStart -p WorkingDirectory -p Environment
 ```
 
+If `MainPID` is `0`, the service has no main process. Skip the `/proc` checks.
+
+```sh
+pid=$(systemctl show mg400-microscope.service -p MainPID --value)
+readlink "/proc/$pid/cwd"
+tr '\0' '\n' < "/proc/$pid/environ" | grep '^PYTHONPATH='
+```
+
+If the process has no `PYTHONPATH`, the last command prints nothing.
 Check module locations with the service's interpreter and import environment, without opening devices.
 A candidate directory or Git revision alone does not identify the source that the service loads.
 An installed `mark-service-identity.conf` can replace `PYTHONPATH` from `mark-motion-v2.conf`.
@@ -120,6 +135,7 @@ Preserve the effective configuration and referenced files before deployment. Res
 ## Installation and updates
 
 Run the commands in this section as root.
+For a test Console update on `8082` only, use the [test updater](#update-the-console-test-instance-from-windows) instead.
 Before an update, stop the services with `labctl stop all`.
 
 1. Get the code. For the first installation, run:
@@ -188,13 +204,21 @@ Before you run it, enable the VPN through LarePass.
 The PC must have the SSH key `~/.ssh/olares_ed25519`, and the project must contain `work/olares-known_hosts`.
 
 First, complete the [validation required by the change's impact](development.en.md#development-checks).
-In PowerShell at the project root, preview the update:
+Check both Consoles for active runs and control leases on the affected devices. Wait until those devices are idle.
+The remote status check can restore an interrupted deployment, even with `--check`.
+In PowerShell at the project root, check the branch and working tree with `git status --short --branch`.
+Record the commit with `git rev-parse HEAD`. Preview the update.
 
 ```powershell
 .\.venv\Scripts\python.exe deploy/twin.py --check
 ```
 
-This previews the new update. Its remote status step can recover an interrupted earlier transaction, so it is not strictly read-only.
+Review the file list, including removals. The updater compares SHA-256 hashes of the working files.
+Line endings alone can change a hash. If the preview lists unexpected dependency changes, check `git ls-files --eol pyproject.toml uv.lock`.
+For a release from `main`, check that the working files match the intended commit.
+When preparing a separate release archive, ignore line endings only during the comparison.
+Keep the installed dependency files only if their contents match.
+Keep the previous files and their deployment manifest together for recovery after a successful update.
 
 Without `--check`, the script deploys the update:
 
@@ -208,17 +232,26 @@ The script applies these update rules:
 - Delete previously deployed source files that no longer exist locally.
 - Sync dependencies only when `pyproject.toml` or `uv.lock` changes. Otherwise, reuse installed packages.
 - If only static console JavaScript/CSS changes, do not restart services.
-- If backend code or templates change, restart `mg400-twin-test`.
+- If backend code, templates, configuration, recipes, or dependencies change, restart `mg400-twin-test`.
 - Restart `mg400-camera-preview.service` for camera code or dependency changes only when the override below is active and verified.
   This restart stops go2rtc and interrupts camera streams on both Consoles. Deploy only when no microscope or vision work is active.
 
 The script preserves the calibration profile and run data directories.
-After deployment, the script checks service health. It does not run tests.
-If deployment fails, the script rolls back the update.
-After the update, open the [Console test instance](http://100.64.0.1:8082/lab/#motion).
+The script checks service health. It does not run tests.
+If deployment fails, the script rolls back the update. After success, it removes its temporary recovery files.
 
-Native sampling in the test instance uses a camera service override.
-As root, manually install `/etc/systemd/system/mg400-camera-preview.service.d/twin-sampling.conf`:
+### Verify the test Console
+
+1. Compare the hashes in `/var/lib/mg400/twin-test/deployment-manifest.json` with the intended files. The `base_commit` alone cannot identify local changes.
+2. Open the [Console test instance](http://100.64.0.1:8082/lab/#motion). Check the affected views and the files that the proxy serves.
+3. After a Console restart, read `GET /lab/api/agent/control/status` again. Use the current `command_boot_id` and `control_epoch` for commands.
+4. Check `GET /lab/api/agent/emergency/status` for `stop_enabled: true`. This check sends no Stop command.
+5. If only the test Console restarted, verify that the main Console kept its `boot_id`. Check device `instance`, stage `reference_revision`, and the selected profiles against their previous values.
+
+### Optional camera preview override
+
+The shared preview can serve both Consoles from `/opt/mg400`.
+To test the preview code in the test directory, install `/etc/systemd/system/mg400-camera-preview.service.d/twin-sampling.conf` as root.
 
 ```ini
 [Service]
@@ -246,6 +279,7 @@ Both paths use rotations. The service rejects old pulse motion payloads without 
 Restart only when the stage is idle and has no active control lease.
 After restart, check that the service remains disconnected and all axis references are cleared.
 
+The following procedure applies only to a separate stage runtime. A Console update does not require this override.
 Preserve the original host packages. Prepare the encoder runtime:
 
 1. Save the current `/var/lib/mg400/twin-test/stage-runtime` link target and the override file below. Record an absent file too.
@@ -299,6 +333,7 @@ Another override can select a different import path. Inspect the [effective back
 Prepare the candidate from the current live source, then apply only the reviewed microscope changes. Preserve the other developer's changes in the live baseline.
 Host settings remain in `/etc/mg400/mg400.env`. Preserve the selected backend's saved operating settings and calibration profiles.
 Profiles remain in `/var/lib/mg400/calibration/microscope/turret_profiles`. Restart clears the focus reference and unsaved draft, but preserves saved profiles.
+Restarting the microscope service resets the Arduino. Before selecting an objective, align 5× by hand and set the turret zero again.
 This microscope-only procedure does not update other device services. Preserve and reconcile any existing service-identity overrides.
 
 Restart only when the microscope is idle, has no active control lease, and is not recording.

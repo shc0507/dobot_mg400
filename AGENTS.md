@@ -52,9 +52,8 @@ Use the area map below to select code, tests, and detailed guides. Do not read t
 
 ### Olares development files
 
-For Mark's Console tasks, store development files outside the checkout under `/home/olares/console-work/mark/`.
-Reserve sibling contributor directories under `/home/olares/console-work/` for other developers.
-The paths below are relative to Mark's directory.
+Use `work/mark/<task>/` on the PC. On Olares, use the folders below under `/home/olares/console-work/mark/`.
+Reserve sibling directories under `/home/olares/console-work/` for other contributors. Preserve their worktrees and defaults.
 
 | Directory | Contents |
 | --- | --- |
@@ -65,17 +64,18 @@ The paths below are relative to Mark's directory.
 | `scratch/<task>/` | Temporary files owned by the task |
 | `manifests/` | Move and cleanup records |
 
-- Mark is the responsible author and owner of artifacts generated for Mark's tasks.
-- Record `Author: Mark` in the task manifest or README. Where practical, add the same field to new standalone generated reports and scripts.
-- Treat archives stored under `mark/` as Mark's responsibility. Preserve their historical records.
-- Preserve authorship for copied source and third-party files. Do not rewrite Git history or change operating-system ownership for this labeling.
-- Preserve other developers' existing worktrees and defaults.
-- Keep `/home/olares/dobot_mg400`, system and application directories, and shared `YYYY-MM-DD.en.md` logs in their existing locations. Retain existing repository `work/` evidence.
-- Before moving files, check ownership, active processes, service paths, Git registration, virtual environment paths, and symbolic links.
-- Use `git worktree move` for registered worktrees. Check registration and required paths after the move. Keep a compatibility symbolic link only when an identified reference requires it.
-- Large scratch files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Keep a pointer or manifest under `/home/olares/console-work/mark/scratch/<task>/`.
-- On the PC, keep new temporary project files under repository `work/mark/<task>/`. Apply the same ownership and cleanup rules.
-- Delete disposable task-owned caches after verification. Do not delete files based only on age. Preserve data, rollback files, other developers' files, and files with uncertain ownership.
+- Mark is responsible for generated work and archives under `mark/`. Add `Author: Mark` to the task README or manifest and, where practical, new scripts and reports.
+- Preserve copied source and third-party attribution. Do not rewrite Git history or change OS ownership for attribution.
+- Keep `/home/olares/dobot_mg400`, system and application directories, and shared `YYYY-MM-DD.en.md` logs in place. Preserve existing `work/` evidence.
+- Large temporary files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Record the location in `/home/olares/console-work/mark/scratch/<task>/`.
+- Before moving or deleting anything, check ownership, active processes, services, Git worktrees, environments and links. Use `git worktree move` for registered worktrees. Verify the new paths. Retain a compatibility link only for a known dependency.
+
+### Mark's working context
+
+- Start with the workspace README and relevant task summary. Group new tasks in the workspace index by feature. Read detailed evidence only as needed.
+- At handoff or when notes grow beyond one screen, replace repeated notes with the objective, decisions, verified revision and scope, open issues and next step. Link to evidence and recovery files. Preserve original logs.
+- After validation, remove verified task-owned caches and disposable test output. If disk use grows, check the largest folders first. Do not delete files based only on size or age.
+- Keep source, calibration, data, rollback files, reusable tools, historical records and anything of uncertain ownership. Record cleanup paths and size changes in the task manifest. See [development](docs/development.en.md#workspace-maintenance).
 
 ### Host access and deployment
 
@@ -180,6 +180,7 @@ Read [Sample Search](docs/sample-search.en.md) before changing Sample Search cod
 
 ## Documenting
 
+- Update the affected guides as you change behavior, interfaces, configuration, or workflows. Include the documentation with the implementation and check that both agree.
 - Instruction documents describe current operation, interfaces, requirements, and known limits. Keep task and experiment history out of them.
 - Do not add test dates, test counts, measurements from individual runs, raw output, troubleshooting attempts, operator confirmations, or completion notes.
 - Update reusable instructions in place. Preserve configuration values required for future operation. Existing task records do not justify adding more.

@@ -129,6 +129,12 @@ Commands 区标明 Physical commands 或 Simulated commands。选择器只列出
 
 Move one stage axis 使用编码器绝对位置，单位为转数，原点是所选轴的零位。Portal 显示该轴当前位置和校准后的最小、最大位置。校准数据缺失或过期时，Send command 不可用。校准数据刷新不会替换已输入的目标。
 
+`stage.clear_fault` 和 `stage.calibrate` 使用动作修订版本 `4`。先等待故障轴停止。
+如果位置跟踪丢失，`stage.clear_fault` 将该轴当前位置设为零，并清除该轴的上下限。电机保持静止。
+如果跟踪仍有效，命令保留位置和限位。
+跟踪丢失后，要恢复绝对定位，直接使用 `stage.calibrate`。该命令移动该轴寻找上下限开关，再返回行程中点。
+详见[恢复位置跟踪](stage-panel.md#恢复位置跟踪)。
+
 `/commands/choices` 响应中的 `constraints.stage` 来自现有设备缓存。这些运行时限位不改变命令目录约定或摘要。运动前，服务器重新检查所选轴限位、故障、租约和 Stop 版本。X/Y 移动不依赖 Insert 的位置。这适用于单轴移动、组合坐标、微动、步进和已存位置。组合 X/Y 移动先执行 Bottom，再执行 Top，Insert 不变。命名位置按 Bottom、Top、Insert 顺序移动，不额外执行抽出动作。每次只移动 1 个轴。
 
 `choices.stage_context` 包含 `version: 1`、`available`、`reason` 和 `preconditions`。可用时，`preconditions` 包含 `stage_reference`、`profile_id` 和 `profile_digest`。该上下文与返回选项使用同一份位移台缓存和当前配置快照。不可用时，`preconditions` 为 `null`，`reason` 说明原因。此上下文不改变命令目录摘要。

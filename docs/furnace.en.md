@@ -88,6 +88,8 @@ The ramp duration (the difference between target and current PV, divided by the 
 The driver writes the target to both `SP1` and `SP2` before RUN. It uses current PV to calculate ramp duration.
 When controller step `2` begins, the service requests and verifies HOLD.
 Do not infer HOLD from a target match alone.
+While it waits for step `2`, `controller_step_elapsed_min` shows the time that the controller has counted in step `1`.
+`controller_program_settings` shows the controller `PAF` value and the `HdAL`/`LdAL` deviation band. With `ready_function` true, the controller starts the step `1` timer only after PV enters that band. HOLD then starts later than the ramp duration.
 
 ## Sequences and gas
 

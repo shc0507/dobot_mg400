@@ -1456,18 +1456,17 @@ class FurnaceService:
         pv = self._number(values["PV"], "Controller PV")
         state, name = self._furnace.get_run_state()
         # Enter HOLD only from RUN: after a front-panel STOP, writing HOLD would restart heat.
-        if (
-            track
-            and state == 0
-            and self._furnace.pending_hold_target is not None
-            and self._furnace.get_program_step() == 2
-        ):
-            self._transition(
-                lambda: self._furnace.update_temperature_change(
-                    current_pv=pv, tolerance_c=self.target_tolerance_c
+        if track and state == 0 and self._furnace.pending_hold_target is not None:
+            if self._furnace.get_program_step() == 2:
+                self._transition(
+                    lambda: self._furnace.update_temperature_change(
+                        current_pv=pv, tolerance_c=self.target_tolerance_c
+                    )
                 )
-            )
-            state, name = self._furnace.get_run_state()
+                state, name = self._furnace.get_run_state()
+            else:
+                # Shows a step-1 timer that the ready function holds at zero.
+                self._furnace.read_step_elapsed()
         output_mode, output_name = self._furnace.get_output_mode()
         try:
             auxiliary = self._furnace.get_auxiliary_output_status()
@@ -1545,6 +1544,8 @@ class FurnaceService:
                     getattr(self._furnace, "program_setpoint_registers", ())
                 ),
                 controller_program_step=getattr(self._furnace, "controller_program_step", None),
+                controller_step_elapsed_min=getattr(self._furnace, "step_elapsed_min", None),
+                controller_program_settings=getattr(self._furnace, "program_settings", None),
                 waiting_for_program_step_2=getattr(self._furnace, "pending_hold_target", None)
                 is not None,
                 control_mode=self._control_mode(),

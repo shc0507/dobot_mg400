@@ -88,6 +88,8 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 驱动在 RUN 前把目标温度同时写入 `SP1` 和 `SP2`，用当前 PV 计算爬升时间。
 控制器进入步骤 `2` 时，服务请求并验证 HOLD。
 不得仅凭温度达到目标就认定已进入 HOLD。
+等待步骤 `2` 时，`controller_step_elapsed_min` 显示控制器在步骤 `1` 已计的时间。
+`controller_program_settings` 显示控制器的 `PAF` 值和 `HdAL`/`LdAL` 偏差带。`ready_function` 为 true 时，PV 进入该偏差带后控制器才开始步骤 `1` 计时，HOLD 因此晚于升温时长开始。
 
 ## 序列与气体
 

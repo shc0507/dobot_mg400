@@ -161,6 +161,8 @@ class FurnaceSerial(_Serial):
         self._address = slave_address
         self._registers = {
             p.SV_REGISTER: round(self._ambient * self._scale),
+            p.HDAL_REGISTER: 5 * self._scale,
+            p.LDAL_REGISTER: -5 * self._scale,
             p.DPT_REGISTER: dpt,
             p.AMAN_REGISTER: p.AUTOMATIC_MODE,
             p.SRUN_REGISTER: 1,
@@ -178,6 +180,7 @@ class FurnaceSerial(_Serial):
             p.PNO_REGISTER: 0,
             p.PAF_REGISTER: 0,
             p.PROGRAM_STEP_REGISTER: 1,
+            p.STEP_ELAPSED_REGISTER: 0,
         }
         for register in range(p.PROGRAM_DATA_FIRST_REGISTER, p.PROGRAM_DATA_LAST_REGISTER + 1):
             self._registers[register] = (
@@ -241,6 +244,8 @@ class FurnaceSerial(_Serial):
             self._step_elapsed += seconds
         self._evolve(seconds, heating=state in (0, 2))
         self._registers[p.PV_REGISTER] = round(self._temperature * self._scale)
+        # Elapsed step time in 0.1 min, as PAF.C=0 and PAF.G=0 define it.
+        self._registers[p.STEP_ELAPSED_REGISTER] = min(round(self._step_elapsed / 6), 32767)
 
     def _write_register(self, register: int, value: int) -> int | None:
         """Return a Modbus exception code, or None after accepting a write."""

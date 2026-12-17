@@ -217,6 +217,8 @@ class FurnaceService:
                 error=None,
                 write_only=True,
                 setpoint_verified=False,
+                # None: not read yet; "verified": measured; "unverified": the MFC did not answer.
+                readback=None,
             )
             for channel, unit in enumerate(GAS_UNIT_IDS)
         }

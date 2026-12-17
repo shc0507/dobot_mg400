@@ -123,7 +123,7 @@ Changing the active target or ramp reapplies that step and resets its hold timer
 Changing only its hold duration or later steps preserves the current output settings.
 Accepted edits are persisted, including future gas plans.
 
-The gas area shows the measured percent of each gas. Without readback, it shows unverified.
+The gas area shows the measured percent of each gas. A flow controller that does not answer shows not readable (unverified). A channel that was not read yet shows unverified.
 **Send flow** applies the entered percent.
 **Stop all gas** sends `POST /api/stop` `{"gas_channel": N}` for each channel. It stops all gas channels and does not require control.
 **Close** on a gas row stops that channel and does not require control. It is sent 1 time. The result is confirmed, not confirmed, or unknown.
@@ -174,8 +174,10 @@ A storage failure locks runtime control and still attempts independent output st
 If all persistent writes and invalidation fail, the service cannot guarantee a durable fault record.
 
 **Stop heat and gas** in the console, and `POST /api/stop` cancel remaining steps and attempt both output stops.
-A confirmed response requires verified stopped heat and gas. Otherwise the response remains unconfirmed.
-Without a gas controller, or without gas readback, a stop remains unconfirmed.
+A confirmed response requires verified stopped heat and gas. Otherwise the response remains unconfirmed and `last_command.message` gives the reason.
+A gas channel is stopped when the gas relay echoes the valve close (`gas_valves[].verified`) and the zero setpoint is accepted (`target_percent` `0`, service not locked). A measured flow above `0` keeps the stop unconfirmed.
+The flow controllers of units 7, 8 and 9 are write-only. Their flow is not readable: `readback` is `unverified` and `actual_percent` is `null`. This does not make a stop unconfirmed. `last_command.message` names these channels.
+Without a gas controller, or without the relay echo, a stop remains unconfirmed. A missing echo does not show that the valve stayed open.
 If a stop command fails on an open port, the service closes the port, opens it again, and sends the stop 1 more time. This covers a USB adapter reset. Automatic stops after a fault also do this.
 If the stop still fails, the furnace stays locked and the service repeats the stop every 5 s until heat and gas stop, for example when a removed adapter returns. Acknowledgement ends the repeats.
 A gas channel shows a target of 0 % only after the controller accepts the zero setpoint.
@@ -207,7 +209,7 @@ All paths follow the configured base prefix.
 | `POST /api/stop` | Stop heat and gas, and cancel the sequence. With `gas_channel`, stop only that gas channel |
 
 `POST /api/stop` accepts an optional `wait_s` from `0` to `15`. The furnace service repeats the stop until the stop is confirmed, the service locks, or `wait_s` ends. It returns `stop` and `state`.
-With `gas_channel` (`0`, `1`, or `2`), `POST /api/stop` stops only that gas channel. Heat and the other gas channels do not change. `stop` is `confirmed` only when the flow readback of that channel is zero and the valve close is verified.
+With `gas_channel` (`0`, `1`, or `2`), `POST /api/stop` stops only that gas channel. Heat and the other gas channels do not change. `stop` is `confirmed` only when the relay echoes the valve close and the zero setpoint is accepted. A measured flow of that channel must be zero. A flow that is not readable stays unverified and does not make the stop unconfirmed.
 
 If connection fails, check the configured stable device paths and access permissions.
 The furnace uses `9600` baud, `8` data bits, no parity, and `1` stop bit. Match its configured slave address. The driver supports the AI-808 and AI-518P controllers.

@@ -59,7 +59,14 @@ SEQUENCE_KEYS = (
     "end_gas_until_c",
     "warning",
 )
-CHANNEL_KEYS = ("channel_index", "gas_name", "target_percent", "actual_percent", "available")
+CHANNEL_KEYS = (
+    "channel_index",
+    "gas_name",
+    "target_percent",
+    "actual_percent",
+    "available",
+    "readback",
+)
 VALVE_KEYS = ("channel_index", "open", "verified")
 MICROSCOPE_KEYS = (
     "instance",

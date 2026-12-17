@@ -112,7 +112,7 @@ With the default `--url`, each stop also goes straight to the service on loopbac
 
 `sudo labctl` stops also run when `/etc/mg400/mg400.env` is missing or invalid.
 
-The furnace cannot read back the flow of a write-only flow controller. A gas stop of such a channel sends the zero and closes the valve, but its result stays `unconfirmed`. Check the channel with `labctl furnace state`.
+The furnace cannot read back the flow of a write-only flow controller. A gas stop of such a channel is `confirmed` when the gas relay echoes the valve close and the zero setpoint is accepted. Its flow stays unverified (`readback` `unverified`). Without the relay echo, the result is `unconfirmed`. Check the channel with `labctl furnace state`.
 
 A robot service with no syncing client cannot confirm a stop. It sends `ResetRobot()` and reports `unconfirmed`, but it does not lock. A later `labctl robot take` reads the robot state again.
 

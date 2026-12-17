@@ -49,7 +49,7 @@
       "seq.needEnd": "Enter an end-gas temperature when a step sets gas.", "seq.invalid": "Step {n}: enter a target, a ramp above 0 and a hold of 0 or more.",
       "seq.none": "Add at least 1 step.",
       "gas.title": "Gas", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send flow",
-      "gas.actual": "actual {value}", "gas.unverified": "unverified",
+      "gas.actual": "actual {value}", "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
       "valve.open": "valve open", "valve.closed": "valve closed", "valve.unknown": "valve unknown", "valve.unverified": "{state} (not confirmed)",
       "tile.ramp": "Ramp °C/min",
@@ -148,7 +148,7 @@
       "seq.needEnd": "步骤设置了气体时，填写结束气体温度。", "seq.invalid": "步骤 {n}：填写目标温度、大于 0 的速率和不小于 0 的保持时间。",
       "seq.none": "至少添加 1 个步骤。",
       "gas.title": "气体", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送流量",
-      "gas.actual": "实际 {value}", "gas.unverified": "未确认",
+      "gas.actual": "实际 {value}", "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
       "valve.open": "阀门开", "valve.closed": "阀门关", "valve.unknown": "阀门未知", "valve.unverified": "{state}（未确认）",
       "tile.ramp": "速率 °C/min",
@@ -1142,7 +1142,10 @@
       const item = channels.find(value => value.channel_index === channel) || {};
       setText(row.name, item.gas_name || `Gas ${channel + 1}`);
       const valve = valveState((furnace?.flow?.gas_valves || []).find(value => value.channel_index === channel));
-      setText(row.state, t("gas.actual", { value: finite(item.actual_percent) === null ? t("gas.unverified") : fmt(item.actual_percent) + " %" })
+      // A write-only MFC does not report flow: show it as not readable, not as unknown.
+      const flowText = finite(item.actual_percent) !== null ? fmt(item.actual_percent) + " %"
+        : t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified");
+      setText(row.state, t("gas.actual", { value: flowText })
         + " · " + t(valve.key, { state: valve.state ? t(valve.state) : "" }));
       // Amber only when the flow or the valve is not confirmed.
       const doubt = finite(item.actual_percent) === null || !["valve.open", "valve.closed"].includes(valve.key);

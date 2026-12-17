@@ -192,7 +192,7 @@ def test_stop_stays_available_after_expiry_callback_failure(service, clock):
     assert post(client, "/api/stop", {"gas_channel": 0}, actor="other").status_code == 200
 
 
-def test_stop_refuses_false_confirmation_for_silent_gas(service):
+def test_stop_confirms_by_relay_echo_and_reports_silent_mfc_flow_unverified(service):
     service.lifecycle.connect_flow_controller(
         client=service.lifecycle.lease.acquire("setup")["holder"]
     )
@@ -200,7 +200,35 @@ def test_stop_refuses_false_confirmation_for_silent_gas(service):
     client = create_app(service).test_client()
     response = post(client, "/api/stop", actor="other")
     assert response.status_code == 200
-    assert response.get_json()["stop"] == "unconfirmed"
+    assert response.get_json()["stop"] == "confirmed"
+    state = response.get_json()["state"]
+    assert state["last_command"]["result"] == "stopped"
+    assert state["last_command"]["message"] == "MFC flow not readable on gas 1, 2, 3 (unverified)"
+    assert all(row["readback"] == "unverified" for row in state["flow"]["gas_channels"])
+    assert all(row["actual_percent"] is None for row in state["flow"]["gas_channels"])
+    assert all(row["target_percent"] == 0 for row in state["flow"]["gas_channels"])
+    valves = state["flow"]["gas_valves"]
+    assert all(valve["open"] is False and valve["verified"] for valve in valves)
+    gas = post(client, "/api/stop", {"gas_channel": 1}, actor="other").get_json()
+    assert gas["stop"] == "confirmed"
+    assert gas["state"]["last_command"]["message"] == "MFC flow not readable on gas 2 (unverified)"
+
+
+def test_stop_without_relay_echo_stays_unconfirmed_with_the_reason(service):
+    service.lifecycle.connect_flow_controller(
+        client=service.lifecycle.lease.acquire("setup")["holder"]
+    )
+    serial = service.lifecycle.flow_controller.serial
+    serial.reply_ascii = False
+    # The silent relay state: the box receives FC05 but sends no echo.
+    serial.echo_solenoids = False
+    client = create_app(service).test_client()
+    reply = post(client, "/api/stop", {"gas_channel": 0}, actor="other").get_json()
+    assert reply["stop"] == "unconfirmed"
+    assert reply["state"]["last_command"]["result"] == "failed"
+    assert reply["state"]["last_command"]["message"] == (
+        "Gas stop is unconfirmed: gas 1 relay did not echo the close"
+    )
 
 
 def test_contract_command_has_completed_id_and_events(service):
@@ -347,21 +375,29 @@ def test_stop_repeats_until_confirmed_within_wait_s(service, monkeypatch):
         "disconnected",
         "locked",
         "fault",
-        "flow-unknown",
+        "flow-unread",
         "flow-nonzero",
+        "target-unset",
+        "flow-error",
         "valve-open",
         "valve-unverified",
         "duplicate",
     ],
 )
-def test_gas_channel_stop_confirms_only_exact_flow_and_valve_feedback(service, monkeypatch, change):
+def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeypatch, change):
     flow = {
         "connected": True,
         "locked": False,
         "fault": None,
         "error": None,
         "gas_channels": [
-            {"channel_index": 1, "available": True, "actual_percent": 0, "error": None}
+            {
+                "channel_index": 1,
+                "available": True,
+                "actual_percent": 0,
+                "target_percent": 0.0,
+                "error": None,
+            }
         ],
         "gas_valves": [{"channel_index": 1, "open": False, "verified": True}],
     }
@@ -369,8 +405,10 @@ def test_gas_channel_stop_confirms_only_exact_flow_and_valve_feedback(service, m
         "disconnected": lambda: flow.update(connected=False),
         "locked": lambda: flow.update(locked=True),
         "fault": lambda: flow.update(fault={"code": "unknown"}),
-        "flow-unknown": lambda: flow["gas_channels"][0].update(available=False),
+        "flow-unread": lambda: flow["gas_channels"][0].update(available=False, actual_percent=None),
         "flow-nonzero": lambda: flow["gas_channels"][0].update(actual_percent=2),
+        "target-unset": lambda: flow["gas_channels"][0].update(target_percent=None),
+        "flow-error": lambda: flow["gas_channels"][0].update(error="bad reply"),
         "valve-open": lambda: flow["gas_valves"][0].update(open=True),
         "valve-unverified": lambda: flow["gas_valves"][0].update(verified=False),
         "duplicate": lambda: flow["gas_channels"].append(dict(flow["gas_channels"][0])),
@@ -378,4 +416,11 @@ def test_gas_channel_stop_confirms_only_exact_flow_and_valve_feedback(service, m
     if change:
         edits[change]()
     monkeypatch.setattr(service.lifecycle, "stop_gas_flow", lambda channel: flow)
-    assert service.stop("other", 0, gas_channel=1) == ("unconfirmed" if change else "confirmed")
+    # A flow that the write-only MFC does not report stays unverified: it is no failed stop.
+    confirmed = change in (None, "flow-unread")
+    assert service.stop("other", 0, gas_channel=1) == ("confirmed" if confirmed else "unconfirmed")
+    message = service.snapshot()["last_command"]["message"]
+    if change == "flow-unread":
+        assert message == "MFC flow not readable on gas 2 (unverified)"
+    elif change:
+        assert message.startswith("Gas stop is unconfirmed: ")

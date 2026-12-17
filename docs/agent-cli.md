@@ -112,7 +112,7 @@ Agent Connect 不提供配方派发。
 
 `/etc/mg400/mg400.env` 缺失或无效时，`sudo labctl` 的停止命令仍会执行。
 
-对只写流量控制器，炉控无法读回流量。停止这类气路时，炉控发送零流量并关闭阀门，但结果仍为 `unconfirmed`。用 `labctl furnace state` 检查该气路。
+对只写流量控制器，炉控无法读回流量。停止这类气路时，若气体继电器回显阀门关闭且零流量设定值被接受，结果为 `confirmed`。其流量保持未确认（`readback` 为 `unverified`）。继电器没有回显时，结果为 `unconfirmed`。用 `labctl furnace state` 检查该气路。
 
 没有同步客户端的机器人服务无法确认停止。它发送 `ResetRobot()` 并报告 `unconfirmed`，但不锁定。之后的 `labctl robot take` 重新读取机械臂状态。
 

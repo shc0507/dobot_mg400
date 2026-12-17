@@ -327,7 +327,8 @@ class MFCSerial(_Serial):
     """Simulate CAP units 7/8/9 and the three coils on valve unit 4.
 
     reply_ascii=False simulates a write-only CAP link. echo_solenoids=False
-    suppresses the optional Modbus echo. Both still apply valid commands.
+    simulates a silent relay board: no FC05 echo and no FC01 reply. Both still
+    apply valid commands.
     respond=False suppresses every reply on either transport.
     """
 
@@ -398,6 +399,14 @@ class MFCSerial(_Serial):
         if len(packet) < 4 or _frame(packet[:-2]) != packet or packet[0] != 4:
             return b""
         function = packet[1]
+        if function == 1 and packet[2:6] == b"\x00\x00\x00\x10":
+            coils = sum(
+                1 << index
+                for index, unit in enumerate(p.GAS_UNIT_IDS)
+                if self._channels[unit].solenoid
+            )
+            reply = _frame(bytes((4, 1, 2)) + coils.to_bytes(2, "little"))
+            return reply if self.echo_solenoids else b""
         if function != 5:
             return _exception(4, function, 1)
         if len(packet) != 8:

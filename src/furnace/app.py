@@ -117,6 +117,7 @@ class FurnaceWebService:
                 "open": parameter("boolean"),
             },
             "inspect_gas_flow": {"channel_index": parameter("integer", minimum=0, maximum=2)},
+            "probe_gas_box": {},
             "acknowledge": {},
         }
         required = {
@@ -241,6 +242,8 @@ class FurnaceWebService:
                 self.lifecycle.acknowledge(client=client)
             elif action == "set_gas_valve":
                 self.lifecycle.set_gas_valve(args["channel_index"], args["open"], client=client)
+            elif action == "probe_gas_box":
+                self.lifecycle.probe_gas_box(client=client)
             else:
                 self.lifecycle.inspect_gas_flow(args["channel_index"], client=client)
         except (ValueError, ServiceError) as error:
@@ -261,17 +264,62 @@ class FurnaceWebService:
             return self._execute(action, args, client)
 
     @staticmethod
-    def _stop_confirmed(status):
-        flow = status["flow"]
-        return (
-            status["run_state_code"] == 1
-            and not status["locked"]
-            and all(
-                channel["available"] and channel["actual_percent"] == 0
-                for channel in flow["gas_channels"]
-            )
-            and all(valve["open"] is False and valve["verified"] for valve in flow["gas_valves"])
-        )
+    def _gas_stop_evidence(flow, channels):
+        """Check a gas stop by what the gas box can verify.
+
+        Confirmation needs the relay echo of the closed coil (``verified``) and an accepted
+        zero write (``target_percent`` 0). Units 7/8/9 are write-only: a flow that the MFC
+        does not report stays unverified and does not fail the stop. A measured flow above
+        0 does fail it. Return the problems and the channels with unverified flow.
+        """
+        problems, unread = [], []
+        if flow.get("connected") is not True:
+            problems.append("gas box not connected")
+        if flow.get("locked") is not False or flow.get("fault") is not None:
+            problems.append("service locked")
+        if flow.get("error") is not None:
+            problems.append(str(flow["error"]))
+        gas_rows, valve_rows = flow.get("gas_channels", ()), flow.get("gas_valves", ())
+        for channel in channels:
+            name = f"gas {channel + 1}"
+            gas = [row for row in gas_rows if row.get("channel_index") == channel]
+            valve = [row for row in valve_rows if row.get("channel_index") == channel]
+            if len(gas) != 1 or len(valve) != 1:
+                problems.append(f"{name} state missing")
+                continue
+            gas, valve = gas[0], valve[0]
+            if valve.get("open") is not False:
+                problems.append(f"{name} valve not closed")
+            elif valve.get("verified") is not True:
+                problems.append(f"{name} relay did not echo the close")
+            if gas.get("error") is not None:
+                problems.append(f"{name}: {gas['error']}")
+            if gas.get("target_percent") != 0:
+                problems.append(f"{name} zero setpoint not accepted")
+            actual = gas.get("actual_percent")
+            measured = gas.get("available") is True and isinstance(actual, (int, float))
+            if not measured:
+                unread.append(channel)
+            elif actual != 0:
+                problems.append(f"{name} measured flow {actual} %")
+        return problems, unread
+
+    @staticmethod
+    def _unread_message(unread):
+        names = ", ".join(str(channel + 1) for channel in unread)
+        return f"MFC flow not readable on gas {names} (unverified)" if unread else ""
+
+    @classmethod
+    def _stop_confirmed(cls, status):
+        """Return (confirmed, message) for a full stop."""
+        problems, unread = cls._gas_stop_evidence(status["flow"], range(3))
+        if status["run_state_code"] != 1:
+            problems.insert(0, "controller not in STOP")
+        if status["locked"]:
+            problems.insert(0, "service locked")
+        if problems:
+            return False, "Output stop is unconfirmed: " + "; ".join(dict.fromkeys(problems))
+        return True, cls._unread_message(unread)
 
     def _gas_stop(self, client, channel):
         serial = self._begin()
@@ -282,22 +330,13 @@ class FurnaceWebService:
         except Exception as error:
             self._finish(serial, "gas_stop", client, "failed", str(error))
             return "unconfirmed"
-        gas = [row for row in flow["gas_channels"] if row.get("channel_index") == channel]
-        valve = [row for row in flow["gas_valves"] if row.get("channel_index") == channel]
-        # HTTP success alone does not confirm a physical stop: read the flow and the valve back.
-        confirmed = (
-            flow["connected"] is True
-            and flow["locked"] is False
-            and flow["fault"] is None
-            and flow["error"] is None
-            and len(gas) == len(valve) == 1
-            and gas[0].get("available") is True
-            and gas[0].get("error") is None
-            and gas[0].get("actual_percent") == 0
-            and valve[0].get("open") is False
-            and valve[0].get("verified") is True
-        )
-        result, message = ("stopped", "") if confirmed else ("failed", "Gas stop is unconfirmed")
+        # HTTP success alone does not confirm a physical stop: check relay echo and zero write.
+        problems, unread = self._gas_stop_evidence(flow, [channel])
+        confirmed = not problems
+        if confirmed:
+            result, message = "stopped", self._unread_message(unread)
+        else:
+            result, message = "failed", "Gas stop is unconfirmed: " + "; ".join(problems)
         self._finish(serial, "gas_stop", client, result, message)
         return "confirmed" if confirmed else "unconfirmed"
 
@@ -322,7 +361,7 @@ class FurnaceWebService:
             except Exception as error:
                 self._finish(serial, "stop", client, "failed", str(error))
                 return "unconfirmed"
-            confirmed = self._stop_confirmed(status)
+            confirmed, message = self._stop_confirmed(status)
             # Repeat the stop, which is safe, until it is confirmed or wait_s ends.
             if confirmed or status["locked"] or time.monotonic() >= deadline:
                 break
@@ -332,7 +371,7 @@ class FurnaceWebService:
             "stop",
             client,
             "stopped" if confirmed else "failed",
-            "" if confirmed else "Output stop is unconfirmed",
+            message,
         )
         return "confirmed" if confirmed else "unconfirmed"
 

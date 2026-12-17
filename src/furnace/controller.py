@@ -353,6 +353,34 @@ class MFCFlowController:
             "packet_hex": packet.hex(" ").upper(),
         }
 
+    def probe_gas_relay(self):
+        """Ask the gas relay board for a reply without changing any output.
+
+        Send Modbus FC01 (read coils 0 to 15) to the relay board. A read writes no
+        coil, so it cannot open a valve or change a flow. A healthy board replies in
+        about 40 ms. A silent board receives and executes commands but sends no byte.
+        Return True when the board replied and False when no byte came.
+        """
+        if not self.connected:
+            raise RuntimeError("Flow controller is not connected")
+        body = bytes((FLOW_VALVE_SLAVE_ADDRESS, 0x01, 0x00, 0x00, 0x00, 0x10))
+        packet = body + self._modbus_crc(body)
+        with self._io_lock:
+            self.serial.reset_input_buffer()
+            self.serial.reset_output_buffer()
+            self.serial.write(packet)
+            self.serial.flush()
+            response = self.serial.read(7)
+        if not response:
+            return False
+        if (
+            len(response) != 7
+            or response[:3] != bytes((FLOW_VALVE_SLAVE_ADDRESS, 0x01, 0x02))
+            or self._modbus_crc(response[:-2]) != response[-2:]
+        ):
+            raise RuntimeError("Gas relay returned an invalid probe reply")
+        return True
+
     def set_valve_override(self, unit_id, opened):
         """Fully open/close an MFC valve using CAP's SVO/SVC commands.
 

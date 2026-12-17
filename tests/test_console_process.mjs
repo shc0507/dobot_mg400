@@ -453,6 +453,28 @@ test("gas text is amber only when the flow or the valve is not confirmed", async
   assert.deepEqual(states.map(node => node.className), ["pr-gas-state", "pr-gas-state pr-doubt", "pr-gas-state pr-doubt"]);
 });
 
+test("a write-only MFC shows its flow as not readable, apart from a flow not read yet", async () => {
+  const flow = { connected: true, gas_channels: [
+    { channel_index: 0, gas_name: "Ar", readback: "unverified" }, { channel_index: 1, gas_name: "H2", readback: null },
+    { channel_index: 2, gas_name: "N2", actual_percent: 0, readback: "verified" } ],
+    gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
+  const base = statusBody();
+  const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
+  const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
+  assert.deepEqual(states, [
+    "actual not readable (unverified) · valve closed", "actual unverified · valve closed", "actual 0.0 % · valve closed"]);
+});
+
+test("a silent gas box shows a loud power-cycle warning in the gas area", async () => {
+  const base = statusBody();
+  const quiet = await load({ status: { ...base, furnace: { ...base.furnace, flow: { ...base.furnace.flow, gas_box: { state: "answering" } } } } });
+  assert.equal(role(quiet.root, "gas-box-silent").hidden, true);
+  const silent = await load({ status: { ...base, furnace: { ...base.furnace, flow: { ...base.furnace.flow, gas_box: { state: "silent" } } } } });
+  const warning = role(silent.root, "gas-box-silent");
+  assert.equal(warning.hidden, false);
+  assert.equal(warning.ownText, "Gas box silent: no relay echo. Power cycle the gas box.");
+});
+
 test("old data dims the readings and the chart; a sent command shows its button label", async () => {
   const fresh = await load();
   assert.doesNotMatch(walk(fresh.root).find(node => node.className.startsWith("pr-tile-value pr-tone-pv")).className, /pr-stale/);

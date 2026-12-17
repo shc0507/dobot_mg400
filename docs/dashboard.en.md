@@ -186,7 +186,8 @@ Every device command goes through the console relay. Use **Take control** for th
 - **Apply and run…** and **Start sequence…** heat the furnace and need a confirmation in the page. The target and the ramp cannot exceed the caps that the service describes. The labels of the target and ramp fields show the caps. The controller ramp shows next to the mode only while the furnace runs, ramps or holds.
 - The sequence editor adds and removes steps and sets the target, ramp, hold and 3 gas channels of each step, and the end gas and end temperature. When a step sets gas, the end temperature is necessary. The page loads the furnace sequence on its first read.
 - Without `MG400_FURNACE_GAS_MAP`, the gas channels are named Gas 1 to Gas 3. **Stop heat and gas** and **Stop all gas** use the routes of the Overview **Safety** card. The stop result band shows the result.
-- Each gas row shows the actual flow and the valve state. A valve state that the flow controller did not confirm shows not confirmed.
+- Each gas row shows the actual flow and the valve state. A valve state that the gas relay did not echo shows not confirmed. A write-only flow controller shows its flow as not readable (unverified).
+- When the gas relay board does not reply, the gas area shows **Gas box silent: no relay echo. Power cycle the gas box.**
 - **Close** stops 1 gas channel through `ws/process/gas-stop`. It sets the flow to 0 and closes the valve, and needs no control. The page shows the result: confirmed, not confirmed or unknown.
 - When a fault locks the furnace, **Acknowledge fault…** shows. It needs furnace control and a confirmation in the page. Before you acknowledge, make sure that the controller shows STOP.
 - **Microscope → Operation** shows 1 large preview. It streams only the Toupcam image through `window.LabCameras.tile` from the Cameras workspace. If the tile is unavailable, the preview shows OFFLINE. Opening **Calibration** stops the preview.

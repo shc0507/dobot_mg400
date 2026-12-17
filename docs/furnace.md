@@ -123,12 +123,15 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 只修改当前保温时间或后续步骤时，当前输出配置保持不变。
 服务持久保存已接受的编辑，包括后续气体计划。
 
-气体区域显示每路气体的实测百分比。没有回读时显示未确认。
+气体区域显示每路气体的实测百分比。流量控制器不回复时显示无法读取（未确认）。尚未读取的通道显示未确认。
 **Send flow** 应用填写的百分比。
 **Stop all gas** 逐路发送 `POST /api/stop` `{"gas_channel": N}`，停止所有气体通道，不要求控制权。
 每路气体的 **Close** 停止该通道，不要求控制权。它只发送 1 次，结果为已确认、未确认或未知。
 `set_gas_valve` 的 `open: true` 以满量程（`100` %）供气。`open: false` 等同于停止该通道。
 缺少可选回复表示未验证，不证明流量为零或阀门已关。
+`flow.gas_box` 显示气体继电器板是否回复。`state` 为 `unknown`（未检查）、`answering`（有回复）或 `silent`（无回复）。`source` 为 `probe` 或 `valve`。
+`connect_flow` 和 `probe_gas_box` 向继电器板发送 1 次 Modbus FC01 读取（线圈 0 至 15）。读取不写任何线圈，不会打开阀门，也不改变流量。每次阀门写入也根据继电器回显更新 `gas_box`。
+无回复的气体箱仍接收并执行阀门命令，但不发送回复。只有给气体箱断电重启才能清除该状态。控制台显示 **Gas box silent: no relay echo. Power cycle the gas box.** 气体箱无回复不会锁定服务，也不会停止气体。
 通信失败或回复无效会锁定控制。**Stop all gas** 和 `POST /api/stop` 仍然可用。
 每 1 s 轮询读取控制器。连续 `3` 次读取失败才锁定控制。炉子锁定时，轮询仍读取 PV、SV 和运行状态。
 某路气体没有流量回复后，服务在每次写入后不再读取该路。`inspect_gas_flow` 会重新读取。
@@ -174,8 +177,10 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 若所有持久写入和失效处理均失败，服务不能保证故障记录持久保存。
 
 控制台的 **Stop heat and gas**，以及 `POST /api/stop`，取消剩余步骤，并尝试停止两类输出。
-只有验证加热和气体均已停止，响应才确认停止。否则响应保持未确认。
-未配置气体控制器或气体没有回读时，停止保持未确认。
+只有验证加热和气体均已停止，响应才确认停止。否则响应保持未确认，`last_command.message` 给出原因。
+气体继电器回显阀门关闭（`gas_valves[].verified`），且零流量设定值被接受（`target_percent` 为 `0`，服务未锁定）时，该路气体视为已停止。实测流量大于 `0` 时，停止保持未确认。
+单元 7、8 和 9 的流量控制器只写。它们的流量无法读取：`readback` 为 `unverified`，`actual_percent` 为 `null`。这不会使停止变为未确认。`last_command.message` 列出这些通道。
+未配置气体控制器或继电器没有回显时，停止保持未确认。缺少回显不表示阀门仍然打开。
 停止命令在已打开的端口上失败时，服务关闭该端口，重新打开，再发送 1 次停止。这样可以应对 USB 转接器复位。故障后的自动停止也这样处理。
 如果停止仍然失败，炉子保持锁定，服务每 5 s 重发一次停止，直到加热和气体都停止，例如断开的转接器重新接入后。确认故障后不再重发。
 气体通道只在控制器接受零设定值后才显示 0 % 目标。
@@ -203,11 +208,11 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 | `GET /api/state` | 炉控、序列和气体状态 |
 | `GET /api/events` | 序号 `since` 之后的服务事件 |
 | `POST /api/heartbeat`、`POST /api/renew`、`POST /api/release` | 取得、续期或释放契约租约 |
-| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow` 或 `acknowledge` |
+| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box` 或 `acknowledge` |
 | `POST /api/stop` | 停止加热和气体，取消序列。带 `gas_channel` 时只停止该路气体 |
 
 `POST /api/stop` 可带 `wait_s`，范围为 `0` 至 `15`。炉控服务重复停止，直到停止确认、服务锁定或 `wait_s` 用完。它返回 `stop` 和 `state`。
-`POST /api/stop` 带 `gas_channel`（`0`、`1` 或 `2`）时，只停止该路气体，加热和其他气体不变。只有该路流量回读为零且阀门关闭已验证，`stop` 才为 `confirmed`。
+`POST /api/stop` 带 `gas_channel`（`0`、`1` 或 `2`）时，只停止该路气体，加热和其他气体不变。只有继电器回显阀门关闭且零流量设定值被接受，`stop` 才为 `confirmed`。该路的实测流量必须为零。无法读取的流量保持未确认，不会使停止变为未确认。
 
 连接失败时，检查配置的稳定设备路径和访问权限。
 炉控器使用 `9600` 波特率、`8` 个数据位、无校验和 `1` 个停止位。必须与配置的从站地址一致。驱动支持 AI-808 和 AI-518P 控制器。

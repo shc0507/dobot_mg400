@@ -85,10 +85,11 @@ HOLD continues temperature regulation while it pauses the controller program. ST
 Enter a target and ramp rate, select **Apply and run…**, then confirm in the page.
 Targets must be at least `0` °C and within the configured temperature cap. Ramp rates must be positive and within the configured ramp cap.
 The ramp duration (the difference between target and current PV, divided by the ramp rate) must be at most `3200` min. If it is longer, the service refuses the command before it writes to the controller. The furnace does not lock. A sequence checks each step in the same way: the first step from the current PV, and each later step from the previous target. Each check uses the ramp rate that the controller stores after rounding.
-The driver writes the target to both `SP1` and `SP2` before RUN. It uses current PV to calculate ramp duration.
+The driver writes the target to both `SP1` and `SP2` before RUN, with a step `1` time of `0.1` min. It uses current PV to calculate ramp duration.
+The controller ramps toward the target at the ramp rate. It does not count step time while that rate limit is active. Step `2` begins about `6` s after the limited setpoint reaches the target.
 When controller step `2` begins, the service requests and verifies HOLD.
 Do not infer HOLD from a target match alone.
-While it waits for step `2`, `controller_step_elapsed_min` shows the time that the controller has counted in step `1`.
+While it waits for step `2`, `controller_step_elapsed_min` shows the time that the controller has counted in step `1`. It stays `0` during the ramp.
 `controller_program_settings` shows the controller `PAF` value and the `HdAL`/`LdAL` deviation band. With `ready_function` true, the controller starts the step `1` timer only after PV enters that band. HOLD then starts later than the ramp duration.
 
 ## Sequences and gas

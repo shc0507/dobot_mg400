@@ -66,6 +66,8 @@ PROGRAM_T1_REGISTER = 0x51
 PROGRAM_SP2_REGISTER = 0x52
 PROGRAM_T2_REGISTER = 0x53
 MAX_PROGRAM_TIME_VALUE = 32000
+# Step 1 time in 0.1 min. The SPr rate-limit wait, not t1, sets the ramp length.
+STEP_1_TIME_VALUE = 1
 MAX_PROGRAM_TIME_MINUTES = 3200.0
 AUTOMATIC_MODE = 1
 PROGRAM_DATA_LAST_REGISTER = 0xB4
@@ -1023,10 +1025,13 @@ class Furnace(object):
     def set_temperature(self, temp):
         """Run toward ``temp`` with both SP1 and SP2 set to that target.
 
-        This method calculates t1 in tenths of a minute from the current-PV
-        temperature difference / SPr. The controller receives the requested
-        target as SP1, SP2, and live SV, then FurnaceService applies HOLD when
-        the controller enters step 2.
+        The controller receives the requested target as SP1, SP2, and live SV.
+        It ramps toward the target at SPr and does not count step time while
+        that rate limit is active (PRG flashes: waiting state). Step 1 therefore
+        gets the minimum time, 0.1 min: step 2 begins just after the limited
+        setpoint reaches the target, and FurnaceService then applies HOLD. A
+        ramp-length t1 would run as an extra soak at the target. The ramp
+        duration (temperature difference / SPr) is still checked.
         """
         temp = MFCFlowController._finite_number(temp, "Temperature")
         if temp > self.config.max_c:
@@ -1042,7 +1047,7 @@ class Furnace(object):
         ramp_rate = raw_ramp_rate / scale
         if ramp_rate <= 0:
             raise RuntimeError(
-                "Cannot calculate t1 because the controller ramp rate is not positive"
+                "Cannot check the ramp duration because the controller ramp rate is not positive"
             )
         MFCFlowController._finite_number(
             ramp_rate, "Controller ramp rate", maximum=self.config.max_ramp
@@ -1050,7 +1055,7 @@ class Furnace(object):
 
         duration_minutes = abs(target - starting_temperature) / ramp_rate
         check_program_minutes(duration_minutes)
-        raw_t1 = max(1, round(duration_minutes * 10))
+        raw_t1 = STEP_1_TIME_VALUE
 
         # PAF.B=0 selects ramp mode and PAF.C=0 selects minute units. Preserve
         # every unrelated PAF option while clearing just those two bits.

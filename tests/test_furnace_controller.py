@@ -627,7 +627,7 @@ def test_configured_caps_clamp_setters_and_preserve_program_order(make_furnace):
         (driver.PAF_REGISTER, 0xA0),
         (driver.PNO_REGISTER, 2),
         (driver.PROGRAM_SP1_REGISTER, 600),
-        (driver.PROGRAM_T1_REGISTER, 80),
+        (driver.PROGRAM_T1_REGISTER, driver.STEP_1_TIME_VALUE),
         (driver.PROGRAM_SP2_REGISTER, 600),
         (driver.PROGRAM_T2_REGISTER, 32000),
         (driver.PROGRAM_STEP_REGISTER, 1),

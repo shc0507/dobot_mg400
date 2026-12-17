@@ -131,7 +131,8 @@ def recipe(target=30, hold=0.1, **extra):
 
 
 def enter_hold(lab):
-    lab.clock.advance(10)
+    # 5 s SPr ramp wait from 25 to 30 C at 60 C/min, then the 6 s step-1 time.
+    lab.clock.advance(12)
     result = lab.service.poll_once()
     assert result["sequence"]["phase"] == "holding", result
     return result
@@ -271,6 +272,7 @@ def test_status_shows_program_settings_and_step_1_elapsed_time(lab):
     # Startup attach reads the settings before any command.
     assert lab.service.status()["controller_program_settings"]["paf"] == 0
     lab.service.start_sequence(recipe(target=100), client="operator")
+    # The SPr ramp from 25 to 100 C at 60 C/min takes 75 s; no step time counts then.
     lab.clock.advance(30)
     result = lab.service.poll_once()
     assert result["controller_program_step"] == 1
@@ -280,7 +282,12 @@ def test_status_shows_program_settings_and_step_1_elapsed_time(lab):
         "deviation_high_c": 5.0,
         "deviation_low_c": -5.0,
     }
-    assert result["controller_step_elapsed_min"] == pytest.approx(0.5)
+    assert result["controller_step_elapsed_min"] == 0
+    # Step 2 and HOLD follow 6 s after the ramp wait ends.
+    lab.clock.advance(46)
+    assert lab.service.poll_once()["run_state_code"] == 0
+    lab.clock.advance(6)
+    assert lab.service.poll_once()["run_state_code"] == 2
 
 
 @pytest.mark.parametrize("release", [False, True])
@@ -425,7 +432,7 @@ def test_restart_resumes_matching_state_without_output_writes(lab, phase):
     )
     if phase == "ramping":
         assert resumed.furnace.pending_hold_target == 30
-        lab.clock.advance(10)
+        lab.clock.advance(12)
         assert resumed.poll_once()["sequence"]["phase"] == "holding"
 
 
@@ -1167,7 +1174,7 @@ def test_busy_state_lock_does_not_delay_output_stop(lab):
 def test_recovered_manual_run_without_orphan_starts_grace(lab, held):
     lab.service.apply_setpoint(30, 60, client="operator")
     if held:
-        lab.clock.advance(10)
+        lab.clock.advance(12)
         lab.service.lease.acquire("operator")
         assert lab.service.poll_once()["run_state_code"] == 2
     assert lab.store.load()["orphan_time"] is None

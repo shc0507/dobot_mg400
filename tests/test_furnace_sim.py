@@ -175,7 +175,8 @@ def test_run_temperature_is_limited_by_ramp_rate(make_lab):
     lab.clock.advance(60)
     assert lab.serial.temperature_c == pytest.approx(35)
     assert lab.furnace.get_program_step() == 1
-    assert lab.serial.step_elapsed_s == 60
+    # The controller counts no step time while SPr limits the rise.
+    assert lab.serial.step_elapsed_s == 0
     assert lab.furnace.get_current_values()["Ramp"].strip() == "10.0"
 
 
@@ -201,10 +202,11 @@ def test_source_two_target_program_enters_hold_only_when_driver_requests_it(make
     lab = make_lab()
     lab.furnace.set_ramp_rate(30)
     lab.furnace.set_temperature(40)
-    assert lab.serial.registers[p.PROGRAM_T1_REGISTER] == 5
+    assert lab.serial.registers[p.PROGRAM_T1_REGISTER] == p.STEP_1_TIME_VALUE
     assert lab.serial.registers[p.PROGRAM_T2_REGISTER] == p.MAX_PROGRAM_TIME_VALUE
     assert lab.furnace.update_temperature_change() is False
-    lab.clock.advance(29.9)
+    # 30 s SPr ramp from 25 to 40 C at 30 C/min, then the 6 s step-1 time.
+    lab.clock.advance(35.9)
     assert lab.furnace.get_program_step() == 1
     lab.clock.advance(0.1)
     assert lab.furnace.get_program_step() == 2
@@ -232,7 +234,10 @@ def test_program_step_transition_changes_to_second_target(clock):
         (p.SRUN_REGISTER, 0),
     ):
         write(instrument, register, value)
-    clock.advance(12)
+    # 30 s SPr ramp from 25 to 30 C at 10 C/min, then t1 = 12 s.
+    clock.advance(41.9)
+    assert p.read_register(instrument, p.PROGRAM_STEP_REGISTER) == 1
+    clock.advance(0.1)
     assert p.read_register(instrument, p.PROGRAM_STEP_REGISTER) == 2
     assert p.read_register(instrument, p.SV_REGISTER) == 400
     clock.advance(60)
@@ -258,7 +263,8 @@ def test_large_and_small_clock_advances_give_the_same_result():
         models[1].registers
     assert models[0].temperature_c == pytest.approx(models[1].temperature_c, abs=1e-10)
     assert models[0].registers == models[1].registers
-    assert models[0].step_elapsed_s == models[1].step_elapsed_s == 240
+    # 270 s SPr ramp from 25 to 70 C at 10 C/min, then 330 s of the 360 s step 1.
+    assert models[0].step_elapsed_s == models[1].step_elapsed_s == 330
 
 
 def test_time_scale_accelerates_temperature_and_program_without_sleeping(make_lab):
@@ -268,8 +274,10 @@ def test_time_scale_accelerates_temperature_and_program_without_sleeping(make_la
     assert lab.furnace.get_program_step() == 1
     assert lab.serial.temperature_c == 30
     lab.clock.advance(0.5)
-    assert lab.furnace.get_program_step() == 2
+    assert lab.furnace.get_program_step() == 1
     assert lab.serial.temperature_c == pytest.approx(35 - 5 / math.e)
+    lab.clock.advance(0.1)
+    assert lab.furnace.get_program_step() == 2
 
 
 def test_driver_caps_apply_to_simulated_registers(make_lab):
@@ -376,7 +384,9 @@ def test_program_settings_and_step_elapsed_are_read_without_writes(make_lab):
     assert lab.furnace.program_settings["paf"] == 0x81
     assert lab.furnace.program_settings["ready_function"] is True
     lab.clock.advance(18)
-    assert lab.furnace.read_step_elapsed() == pytest.approx(0.3)
+    assert lab.furnace.read_step_elapsed() == 0
+    lab.clock.advance(16)
+    assert lab.furnace.read_step_elapsed() == pytest.approx(0.1)
     lab.furnace.set_stop()
     assert lab.furnace.step_elapsed_min is None
 

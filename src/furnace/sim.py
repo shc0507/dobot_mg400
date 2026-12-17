@@ -158,6 +158,8 @@ class FurnaceSerial(_Serial):
         self._clock = clock
         self._last_time = _finite(clock(), "Clock")
         self._step_elapsed = 0.0
+        # Seconds of SPr rate limiting left: the controller counts no step time then.
+        self._rate_wait = 0.0
         self._address = slave_address
         self._registers = {
             p.SV_REGISTER: round(self._ambient * self._scale),
@@ -227,6 +229,11 @@ class FurnaceSerial(_Serial):
         self._last_time = now
         state = self._registers[p.SRUN_REGISTER]
         if state == 0 and self._registers[p.PNO_REGISTER] == 2:
+            if self._registers[p.PROGRAM_STEP_REGISTER] == 1 and self._rate_wait > 0:
+                wait = min(seconds, self._rate_wait)
+                self._evolve(wait, heating=True)
+                self._rate_wait -= wait
+                seconds -= wait
             if self._registers[p.PROGRAM_STEP_REGISTER] == 1:
                 remaining = max(
                     0.0, self._registers[p.PROGRAM_T1_REGISTER] * 6 - self._step_elapsed
@@ -266,8 +273,13 @@ class FurnaceSerial(_Serial):
                     self._registers[p.SV_REGISTER] = self._registers[
                         p.PROGRAM_SP1_REGISTER if step == 1 else p.PROGRAM_SP2_REGISTER
                     ]
+                    rise = self._registers[p.SV_REGISTER] / self._scale - self._temperature
+                    rate = self._registers[p.SPR_REGISTER] / self._scale / 60
+                    if previous == 1 and step == 1 and rise > 0 and rate > 0:
+                        self._rate_wait = rise / rate
             elif value == 1:
                 self._step_elapsed = 0
+                self._rate_wait = 0.0
         elif register == p.PNO_REGISTER:
             if value not in (0, 2):
                 return 3

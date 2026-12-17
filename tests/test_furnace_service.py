@@ -267,6 +267,22 @@ def test_hold_timer_waits_for_step2_and_target_tolerance(lab):
     assert result["sequence"]["hold_remaining_seconds"] is None
 
 
+def test_status_shows_program_settings_and_step_1_elapsed_time(lab):
+    # Startup attach reads the settings before any command.
+    assert lab.service.status()["controller_program_settings"]["paf"] == 0
+    lab.service.start_sequence(recipe(target=100), client="operator")
+    lab.clock.advance(30)
+    result = lab.service.poll_once()
+    assert result["controller_program_step"] == 1
+    assert result["controller_program_settings"] == {
+        "paf": 0,
+        "ready_function": False,
+        "deviation_high_c": 5.0,
+        "deviation_low_c": -5.0,
+    }
+    assert result["controller_step_elapsed_min"] == pytest.approx(0.5)
+
+
 @pytest.mark.parametrize("release", [False, True])
 def test_manual_client_loss_grace_stops_and_applies_idle(lab, release):
     service = lab.make(orphan_grace_min=0.1, idle_gas={0: 10})

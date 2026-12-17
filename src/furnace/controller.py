@@ -32,6 +32,8 @@ RUN_TO_HOLD_DELAY_SECONDS = 0.15
 
 # Verified zero-based register addresses
 SV_REGISTER = 0x00
+HDAL_REGISTER = 0x03
+LDAL_REGISTER = 0x04
 DPT_REGISTER = 0x0C
 AMAN_REGISTER = 0x18
 SRUN_REGISTER = 0x1B
@@ -48,6 +50,12 @@ MODEL_ID_REGISTER = 0x15
 PNO_REGISTER = 0x2B
 PAF_REGISTER = 0x2D
 PROGRAM_STEP_REGISTER = 0x2E
+STEP_ELAPSED_REGISTER = 0x2F
+# PAF.A and PAF.H enable the ready (rdy) function: the program timer waits until
+# PV is inside the HdAL/LdAL deviation band (Yudian AI-8 V9.3 manual, section 6).
+PAF_READY_BITS = 0x01 | 0x80
+PAF_HOURS_BIT = 0x04
+PAF_SECONDS_BIT = 0x40
 AI_518P_MODEL_ID = 5187
 AI_808_MODEL_ID = 8080
 # Per Furnac_Communication_Protocol.pdf pp. 4-5, program memory begins
@@ -651,6 +659,7 @@ class Furnace(object):
             disconnect(furnace.controller)
             furnace.controller = None
             raise
+        furnace.read_program_settings()
         return furnace
 
     def _configure(self, port, slave_address, flow_port, config):
@@ -680,6 +689,8 @@ class Furnace(object):
         self._program_bank_supported = False
         self.pending_hold_target = None
         self.controller_program_step = None
+        self.program_settings = None
+        self.step_elapsed_min = None
         self.flow_controller = None
 
     def _connect_controller(self, instrument):
@@ -953,6 +964,7 @@ class Furnace(object):
         confirmed = write_register(self.controller, SRUN_REGISTER, 1)
         self.pending_hold_target = None
         self.controller_program_step = None
+        self.step_elapsed_min = None
         print("Furnace controller is STOPPED.")
         print("Heating is disabled; the furnace can cool naturally.")
         return confirmed
@@ -1059,10 +1071,12 @@ class Furnace(object):
         write_register(self.controller, PROGRAM_STEP_REGISTER, 1)
         write_register(self.controller, SV_REGISTER, raw_temperature)
         self._program_bank_supported = True
+        self.read_program_settings()
         write_register(self.controller, SRUN_REGISTER, 0)
 
         self.pending_hold_target = target
         self.controller_program_step = 1
+        self.step_elapsed_min = None
         return target
 
     def check_ramp_time(self, temp, rate):
@@ -1090,6 +1104,46 @@ class Furnace(object):
         step = read_register(self.controller, PROGRAM_STEP_REGISTER)
         self.controller_program_step = step
         return step
+
+    def read_program_settings(self):
+        """Read PAF, HdAL and LdAL. Read only; a failed read is reported, not raised.
+
+        With the ready function on, the step-1 timer starts only when PV is inside
+        the deviation band, so HOLD begins later than the ramp time.
+        """
+        try:
+            _, _, scale = self.get_temperature_format()
+            paf = read_register(self.controller, PAF_REGISTER)
+            high = read_register(self.controller, HDAL_REGISTER) / scale
+            low = read_register(self.controller, LDAL_REGISTER) / scale
+        except Exception as error:
+            self.program_settings = {"error": str(error)}
+            return self.program_settings
+        self.program_settings = {
+            "paf": paf,
+            "ready_function": bool(paf & PAF_READY_BITS),
+            "deviation_high_c": high,
+            "deviation_low_c": low,
+        }
+        return self.program_settings
+
+    def read_step_elapsed(self):
+        """Read the time run in the current program step, in minutes (None if unknown)."""
+        try:
+            raw = read_register(self.controller, STEP_ELAPSED_REGISTER)
+        except Exception:
+            # Diagnostics only: a failed read must not count as a failed poll.
+            raw = None
+        paf = (self.program_settings or {}).get("paf")
+        if raw is None or paf is None:
+            self.step_elapsed_min = None
+        elif paf & PAF_SECONDS_BIT:
+            self.step_elapsed_min = raw / 10 / 60
+        elif paf & PAF_HOURS_BIT:
+            self.step_elapsed_min = raw / 10 * 60
+        else:
+            self.step_elapsed_min = raw / 10
+        return self.step_elapsed_min
 
     def update_temperature_change(self, current_pv=None, tolerance_c=None):
         """Enter HOLD when the two-target program reaches step 2."""

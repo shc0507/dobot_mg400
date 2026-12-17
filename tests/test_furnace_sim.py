@@ -360,6 +360,46 @@ def test_paf_options_are_preserved_by_driver_programming(make_lab):
     assert lab.serial.registers[p.PAF_REGISTER] == 0xA0
 
 
+def test_program_settings_and_step_elapsed_are_read_without_writes(make_lab):
+    lab = make_lab()
+    before = lab.serial.registers
+    assert lab.furnace.read_program_settings() == {
+        "paf": 0,
+        "ready_function": False,
+        "deviation_high_c": 5.0,
+        "deviation_low_c": -5.0,
+    }
+    assert lab.serial.registers == before
+    write(lab.furnace.controller, p.PAF_REGISTER, 0x81)
+    lab.furnace.set_ramp_rate(30)
+    lab.furnace.set_temperature(40)
+    assert lab.furnace.program_settings["paf"] == 0x81
+    assert lab.furnace.program_settings["ready_function"] is True
+    lab.clock.advance(18)
+    assert lab.furnace.read_step_elapsed() == pytest.approx(0.3)
+    lab.furnace.set_stop()
+    assert lab.furnace.step_elapsed_min is None
+
+
+@pytest.mark.parametrize("paf,raw,minutes", [(0, 52, 5.2), (0x04, 5, 30.0), (0x40, 300, 0.5)])
+def test_step_elapsed_uses_the_paf_time_unit(make_lab, monkeypatch, paf, raw, minutes):
+    lab = make_lab()
+    lab.furnace.program_settings = {"paf": paf}
+    monkeypatch.setattr(p, "read_register", lambda controller, register: raw)
+    assert lab.furnace.read_step_elapsed() == pytest.approx(minutes)
+
+
+def test_failed_diagnostic_reads_are_reported_not_raised(make_lab, monkeypatch):
+    lab = make_lab()
+
+    def fail(controller, register):
+        raise OSError("no answer")
+
+    monkeypatch.setattr(p, "read_register", fail)
+    assert lab.furnace.read_program_settings() == {"error": "no answer"}
+    assert lab.furnace.read_step_elapsed() is None
+
+
 @pytest.mark.parametrize(
     "register,value",
     [

@@ -129,6 +129,9 @@ The gas area shows the measured percent of each gas. A flow controller that does
 **Close** on a gas row stops that channel and does not require control. It is sent 1 time. The result is confirmed, not confirmed, or unknown.
 `set_gas_valve` with `open: true` sends full-scale flow (`100` %). `open: false` is the same as a stop of that channel.
 A missing optional reply means unverified. It does not prove zero flow or a closed valve.
+`flow.gas_box` shows whether the gas relay board replies. `state` is `unknown` (not checked), `answering`, or `silent`. `source` is `probe` or `valve`.
+`connect_flow` and `probe_gas_box` send 1 Modbus FC01 read (coils 0 to 15) to the relay board. The read writes no coil, so it does not open a valve or change a flow. Each valve write also updates `gas_box` from its relay echo.
+A silent box still receives and executes valve commands, but sends no reply. Only a power cycle of the gas box clears this state. The Console shows **Gas box silent: no relay echo. Power cycle the gas box.** A silent box does not lock the service and does not stop gas.
 A transport or invalid-reply failure locks control. **Stop all gas** and `POST /api/stop` remain available.
 A failed controller read in the 1 s poll locks control only when `3` polls in a row fail. While the furnace is locked, the poll still reads PV, SV, and run state.
 After a gas channel gives no flow reply, the service does not read it again after each write. `inspect_gas_flow` reads it again.
@@ -205,7 +208,7 @@ All paths follow the configured base prefix.
 | `GET /api/state` | Furnace, sequence, and gas state |
 | `GET /api/events` | Service events after sequence number `since` |
 | `POST /api/heartbeat`, `POST /api/renew`, `POST /api/release` | Acquire, renew, or release the contract lease |
-| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, or `acknowledge` |
+| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, `probe_gas_box`, or `acknowledge` |
 | `POST /api/stop` | Stop heat and gas, and cancel the sequence. With `gas_channel`, stop only that gas channel |
 
 `POST /api/stop` accepts an optional `wait_s` from `0` to `15`. The furnace service repeats the stop until the stop is confirmed, the service locks, or `wait_s` ends. It returns `stop` and `state`.

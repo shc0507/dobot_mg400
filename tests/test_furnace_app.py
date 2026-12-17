@@ -424,3 +424,17 @@ def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeyp
         assert message == "MFC flow not readable on gas 2 (unverified)"
     elif change:
         assert message.startswith("Gas stop is unconfirmed: ")
+
+
+def test_probe_gas_box_command_reports_a_silent_relay_board(service):
+    client = create_app(service).test_client()
+    assert post(client, "/api/heartbeat").status_code == 200
+    assert "probe_gas_box" in service.describe()["commands"]
+    assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
+    assert client.get("/api/state").get_json()["flow"]["gas_box"]["state"] == "answering"
+    service.lifecycle.flow_controller.serial.echo_solenoids = False
+    assert post(client, "/api/command", {"action": "probe_gas_box"}).status_code == 202
+    state = client.get("/api/state").get_json()
+    assert state["flow"]["gas_box"]["state"] == "silent"
+    assert state["last_command"]["result"] == "ok"
+    assert not state["locked"]

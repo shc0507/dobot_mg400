@@ -62,6 +62,9 @@ FRAME_METADATA_FIELDS = (
 )
 
 
+GAS_BOX_SILENT = "Gas box silent: no relay echo. Power cycle the gas box."
+
+
 def _controlled(method):
     @wraps(method)
     def call(self, *args, client=None, **kwargs):
@@ -228,6 +231,7 @@ class FurnaceService:
             )
             for channel in range(3)
         }
+        self._gas_box = self._gas_box_unknown()
 
     @property
     def connected(self):
@@ -304,10 +308,46 @@ class FurnaceService:
             self._furnace = None
         self._snapshot.update(sv=None, run_state_code=None, run_state="DISCONNECTED")
 
+    @staticmethod
+    def _gas_box_unknown(message=None):
+        # state: "unknown" (not checked), "answering" or "silent" (receives, sends no reply).
+        return dict(state="unknown", source=None, checked_at=None, message=message)
+
+    def _note_gas_box(self, answered, source):
+        """Record whether the relay board answered a probe or a valve write."""
+        before = self._gas_box["state"]
+        self._gas_box = dict(
+            state="answering" if answered else "silent",
+            source=source,
+            checked_at=self.wall_clock(),
+            message=None if answered else GAS_BOX_SILENT,
+        )
+        if not answered and before != "silent":
+            self.events.add("warning", GAS_BOX_SILENT, source=source)
+
+    def _note_valve_echo(self, valve):
+        self._note_gas_box(valve.get("verified") is True, "valve")
+
+    def _probe_gas_box(self):
+        """Send the no-change relay probe. It never fails the service or locks it."""
+        try:
+            answered = self._flow_controller.probe_gas_relay()
+        except Exception as error:
+            self._gas_box = self._gas_box_unknown(f"Gas box probe failed: {error}")
+            return
+        self._note_gas_box(answered, "probe")
+
+    @_controlled
+    def probe_gas_box(self):
+        self._ensure_flow_controller()
+        self._probe_gas_box()
+        return self.flow_status()
+
     def _ensure_flow_controller(self):
         if self._flow_controller is None:
             self.flow_port = serial_port(self.flow_port, "MG400_MFC_SERIAL")
             self._flow_controller = self._flow_factory(port=self.flow_port)
+            self._gas_box = self._gas_box_unknown()
         if not self.flow_connected:
             raise RuntimeError("Flow controller connection was lost")
         return self._flow_controller
@@ -320,6 +360,7 @@ class FurnaceService:
             self.flow_port = serial_port(port, "MG400_MFC_SERIAL")
         self._ensure_flow_controller()
         self._persist_or_fail()
+        self._probe_gas_box()
         return self.flow_status()
 
     def disconnect_flow_controller(self, stop_output=True):
@@ -336,6 +377,7 @@ class FurnaceService:
             if self._flow_controller is not None:
                 self._flow_controller.close(stop_output=False)
                 self._flow_controller = None
+                self._gas_box = self._gas_box_unknown()
         return self.flow_status()
 
     @staticmethod
@@ -409,6 +451,7 @@ class FurnaceService:
             self._gas_targets[channel] = 0.0
         try:
             self._gas_valves[channel] = controller.set_gas_valve(channel, False)
+            self._note_valve_echo(self._gas_valves[channel])
         except Exception as error:
             self._gas_valves[channel].update(open=None, verified=False)
             errors.append(error)
@@ -431,6 +474,7 @@ class FurnaceService:
         controller._send_without_response(unit, "SVN")
         controller._valve_override_units.discard(unit)
         self._gas_valves[channel] = controller.set_gas_solenoid(channel, True)
+        self._note_valve_echo(self._gas_valves[channel])
         self._gas_targets[channel] = percent
         self._flow_channels[("gas", unit)].update(target_percent=percent, setpoint_verified=False)
         # A write-only MFC never answers RFR, and each read costs 4 timeouts under the lock.
@@ -593,6 +637,7 @@ class FurnaceService:
                         value for (kind, _), value in self._flow_channels.items() if kind == "water"
                     ],
                     gas_valves=list(self._gas_valves.values()),
+                    gas_box=self._gas_box,
                 )
             )
 

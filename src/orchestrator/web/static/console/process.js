@@ -48,7 +48,7 @@
       "seq.endGasSlow": "The temperature is still above {until} °C after {hours} h of end gas. The run continues.",
       "seq.needEnd": "Enter an end-gas temperature when a step sets gas.", "seq.invalid": "Step {n}: enter a target, a ramp above 0 and a hold of 0 or more.",
       "seq.none": "Add at least 1 step.",
-      "gas.title": "Gas", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send flow",
+      "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send flow",
       "gas.actual": "actual {value}", "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
       "valve.open": "valve open", "valve.closed": "valve closed", "valve.unknown": "valve unknown", "valve.unverified": "{state} (not confirmed)",
@@ -147,7 +147,7 @@
       "seq.endGasSlow": "结束气体 {hours} h 后温度仍高于 {until} °C。程序继续运行。",
       "seq.needEnd": "步骤设置了气体时，填写结束气体温度。", "seq.invalid": "步骤 {n}：填写目标温度、大于 0 的速率和不小于 0 的保持时间。",
       "seq.none": "至少添加 1 个步骤。",
-      "gas.title": "气体", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送流量",
+      "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送流量",
       "gas.actual": "实际 {value}", "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
       "valve.open": "阀门开", "valve.closed": "阀门关", "valve.unknown": "阀门未知", "valve.unverified": "{state}（未确认）",
@@ -824,6 +824,7 @@
     n.seqState = el("span", { class: "pr-summary-state", "data-role": "seq-state" });
     n.seqProgress = el("p", { class: "lc-muted" });
     n.seqWarning = el("p", { class: "pr-warn", "data-role": "seq-warning", hidden: true });
+    n.gasSilent = el("p", { class: "pr-warn", "data-role": "gas-box-silent", text: t("gas.silent"), hidden: true });
     n.add = button(t("seq.add"), () => { view.rows.push(editorRows(null)[0]); view.dirty = true; buildSequence(); update(); }, { "data-role": "add-step" });
     n.save = button(t("seq.save"), () => sendSequence("set_sequence"), { "data-role": "save-sequence" });
     n.start = button(t("seq.start"), () => ask("start"), { class: "lc-button pr-strong", "data-role": "start-sequence" });
@@ -867,6 +868,7 @@
         el("div", { class: "lc-card-head" }, el("h3", { text: t("gas.title") }),
           el("div", { class: "pr-row" }, n.connectFlow,
             button(t("gas.stopAll"), stopGas, { class: "lc-danger pr-danger", "data-role": "stop-gas" }))),
+        n.gasSilent,
         el("div", { class: "pr-gas-list" }, ...n.gasRows.map(row => row.node))),
       disclosure("sequence", t("seq.title"), n.seqState,
         el("div", { class: "pr-row" }, n.add, n.save, n.start),
@@ -1137,6 +1139,8 @@
     const shownSeq = seq.running === true && JSON.stringify(view.rows) === JSON.stringify(editorRows(seq));
     Array.from(n.sequenceBody.children || []).forEach((row, index) => { row.className = shownSeq && index === seq.current_index ? "pr-current" : ""; });
 
+    // A silent relay board still switches valves; only a power cycle at the box clears it.
+    n.gasSilent.hidden = furnace?.flow?.gas_box?.state !== "silent";
     const channels = furnace?.flow?.gas_channels || [];
     n.gasRows.forEach((row, channel) => {
       const item = channels.find(value => value.channel_index === channel) || {};

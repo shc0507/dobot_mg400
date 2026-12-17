@@ -117,6 +117,7 @@ class FurnaceWebService:
                 "open": parameter("boolean"),
             },
             "inspect_gas_flow": {"channel_index": parameter("integer", minimum=0, maximum=2)},
+            "probe_gas_box": {},
             "acknowledge": {},
         }
         required = {
@@ -241,6 +242,8 @@ class FurnaceWebService:
                 self.lifecycle.acknowledge(client=client)
             elif action == "set_gas_valve":
                 self.lifecycle.set_gas_valve(args["channel_index"], args["open"], client=client)
+            elif action == "probe_gas_box":
+                self.lifecycle.probe_gas_box(client=client)
             else:
                 self.lifecycle.inspect_gas_flow(args["channel_index"], client=client)
         except (ValueError, ServiceError) as error:

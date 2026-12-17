@@ -1479,3 +1479,61 @@ def test_later_step_ramp_rounded_by_the_controller_is_refused_before_writes(lab)
         service.start_sequence(steps, client="operator")
     assert len(writes(lab.serial)) == before
     assert not service.status()["locked"]
+
+
+def test_connect_flow_probes_the_gas_box_without_changing_any_output(lab):
+    assert lab.service.flow_status()["gas_box"]["state"] == "unknown"
+    lab.mfc.echo_solenoids = False
+    lab.mfc.requests.clear()
+    flow = lab.service.connect_flow_controller(client="operator")
+    # The probe is 1 FC01 read on the relay board: no coil write and no MFC command.
+    assert list(lab.mfc.requests) == [bytes.fromhex("04 01 00 00 00 10 3D 93")]
+    assert all(lab.mfc.channel_state(unit)["solenoid_open"] is False for unit in GAS_UNITS)
+    assert flow["gas_box"]["state"] == "silent"
+    assert flow["gas_box"]["source"] == "probe"
+    assert flow["gas_box"]["message"] == "Gas box silent: no relay echo. Power cycle the gas box."
+    assert [valve["open"] for valve in flow["gas_valves"]] == [None, None, None]
+    assert not lab.service.status()["locked"]
+    events = lab.service.events.since()["events"]
+    assert [event["message"] for event in events].count(flow["gas_box"]["message"]) == 1
+    lab.mfc.echo_solenoids = True
+    flow = lab.service.probe_gas_box(client="operator")
+    assert flow["gas_box"]["state"] == "answering"
+    assert flow["gas_box"]["message"] is None
+
+
+def test_valve_echo_updates_the_gas_box_state(lab):
+    lab.service.set_gas_flow(0, 20, client="operator")
+    assert lab.service.flow_status()["gas_box"]["state"] == "answering"
+    lab.mfc.echo_solenoids = False
+    flow = lab.service.set_gas_flow(0, 0, client="operator")
+    assert flow["gas_box"] == dict(
+        state="silent",
+        source="valve",
+        checked_at=lab.clock.wall(),
+        message="Gas box silent: no relay echo. Power cycle the gas box.",
+    )
+    assert flow["gas_valves"][0]["verified"] is False
+
+
+def test_gas_box_probe_failure_is_unknown_and_does_not_lock(lab, monkeypatch):
+    lab.service.connect_flow_controller(client="operator")
+    monkeypatch.setattr(
+        lab.service.flow_controller,
+        "probe_gas_relay",
+        lambda: (_ for _ in ()).throw(RuntimeError("Gas relay returned an invalid probe reply")),
+    )
+    flow = lab.service.probe_gas_box(client="operator")
+    assert flow["gas_box"]["state"] == "unknown"
+    assert flow["gas_box"]["message"] == (
+        "Gas box probe failed: Gas relay returned an invalid probe reply"
+    )
+    assert not lab.service.status()["locked"]
+    lab.service.disconnect_flow_controller()
+    assert lab.service.flow_status()["gas_box"]["state"] == "unknown"
+
+
+def test_gas_box_probe_requires_the_lease(lab):
+    lab.service.lease.release("operator")
+    with pytest.raises(ServiceError):
+        lab.service.probe_gas_box(client="other")

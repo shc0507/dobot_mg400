@@ -129,6 +129,9 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 每路气体的 **Close** 停止该通道，不要求控制权。它只发送 1 次，结果为已确认、未确认或未知。
 `set_gas_valve` 的 `open: true` 以满量程（`100` %）供气。`open: false` 等同于停止该通道。
 缺少可选回复表示未验证，不证明流量为零或阀门已关。
+`flow.gas_box` 显示气体继电器板是否回复。`state` 为 `unknown`（未检查）、`answering`（有回复）或 `silent`（无回复）。`source` 为 `probe` 或 `valve`。
+`connect_flow` 和 `probe_gas_box` 向继电器板发送 1 次 Modbus FC01 读取（线圈 0 至 15）。读取不写任何线圈，不会打开阀门，也不改变流量。每次阀门写入也根据继电器回显更新 `gas_box`。
+无回复的气体箱仍接收并执行阀门命令，但不发送回复。只有给气体箱断电重启才能清除该状态。控制台显示 **Gas box silent: no relay echo. Power cycle the gas box.** 气体箱无回复不会锁定服务，也不会停止气体。
 通信失败或回复无效会锁定控制。**Stop all gas** 和 `POST /api/stop` 仍然可用。
 每 1 s 轮询读取控制器。连续 `3` 次读取失败才锁定控制。炉子锁定时，轮询仍读取 PV、SV 和运行状态。
 某路气体没有流量回复后，服务在每次写入后不再读取该路。`inspect_gas_flow` 会重新读取。
@@ -205,7 +208,7 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 | `GET /api/state` | 炉控、序列和气体状态 |
 | `GET /api/events` | 序号 `since` 之后的服务事件 |
 | `POST /api/heartbeat`、`POST /api/renew`、`POST /api/release` | 取得、续期或释放契约租约 |
-| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow` 或 `acknowledge` |
+| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box` 或 `acknowledge` |
 | `POST /api/stop` | 停止加热和气体，取消序列。带 `gas_channel` 时只停止该路气体 |
 
 `POST /api/stop` 可带 `wait_s`，范围为 `0` 至 `15`。炉控服务重复停止，直到停止确认、服务锁定或 `wait_s` 用完。它返回 `stop` 和 `state`。

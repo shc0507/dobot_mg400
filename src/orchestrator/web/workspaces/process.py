@@ -118,6 +118,7 @@ def furnace_view(raw):
         "error": flow.get("error") if isinstance(flow.get("error"), str) else None,
         "gas_channels": [_pick(item, CHANNEL_KEYS) for item in channels[:3]],
         "gas_valves": [_pick(item, VALVE_KEYS) for item in valves[:3]],
+        "gas_box": _pick(flow.get("gas_box"), ("state", "checked_at")),
     }
     return value
 

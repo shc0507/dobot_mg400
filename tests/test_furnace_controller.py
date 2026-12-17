@@ -900,3 +900,22 @@ def test_attach_closes_transport_after_failed_identity_or_model_read(failed_regi
         Furnace.attach(port=instrument.serial.port, instrument=instrument)
     assert instrument.writes == []
     assert not instrument.serial.is_open
+
+
+def test_gas_relay_probe_reads_coils_and_writes_none():
+    reply = bytes((4, 1, 2, 0, 0))
+    serial = FakeSerial([reply + MFCFlowController._modbus_crc(reply), b""])
+    flow = MFCFlowController(serial_connection=serial)
+    assert flow.probe_gas_relay() is True
+    # FC01 (read coils 0 to 15) on the relay board: no FC05 coil write, no MFC command.
+    assert serial.writes == [bytes.fromhex("04 01 00 00 00 10 3D 93")]
+    assert flow.probe_gas_relay() is False
+
+
+@pytest.mark.parametrize(
+    "reply", [b"\x04\x01", b"\x04\x81\x01\x82\xc0\x00\x00", b"\x04\x01\x02\x00\x00\x00\x00"]
+)
+def test_gas_relay_probe_refuses_an_invalid_reply(reply):
+    flow = MFCFlowController(serial_connection=FakeSerial([reply]))
+    with pytest.raises(RuntimeError, match="invalid probe reply"):
+        flow.probe_gas_relay()

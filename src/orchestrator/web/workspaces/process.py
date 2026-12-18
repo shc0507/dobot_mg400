@@ -62,10 +62,13 @@ SEQUENCE_KEYS = (
 CHANNEL_KEYS = (
     "channel_index",
     "gas_name",
+    "mfc_gas_name",
     "target_percent",
     "actual_percent",
     "available",
     "readback",
+    "controller_status",
+    "measured_at",
 )
 VALVE_KEYS = ("channel_index", "open", "verified")
 MICROSCOPE_KEYS = (

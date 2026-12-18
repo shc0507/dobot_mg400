@@ -516,7 +516,8 @@ def test_furnace_controls_fixed_gas_channel_and_reads_actual_flow(make_lab, chan
     state = lab.mfc.channel_state(unit)
     assert state["target_percent"] == percent
     assert state["solenoid_open"]
-    assert flow.read_gas_name(unit) == f"SIM GAS {channel + 1}"
+    # The bench box's RGN replies.
+    assert flow.read_gas_name(unit) == ("O2", "H2", "AR")[channel]
     assert list(lab.mfc.requests)[:2] == [
         f"\x02{unit:02X}SFR${round(percent * 100):X}\r".encode(),
         frame(bytes((4, 5, 0, channel, 255, 0))),
@@ -545,6 +546,18 @@ def test_mfc_setpoint_override_and_external_solenoid_are_independent():
     assert flow.read_flow_percent(7) == 0
 
 
+def test_rfr_replies_are_signed_four_digit_hex_with_a_zero_offset():
+    transport = MFCSerial(flow_offsets={7: -110, 8: 39})
+    flow = MFCFlowController(serial_connection=transport)
+    transport.write(b"\x0207RFR\r")
+    assert transport.read_until(b"\r") == b"NFF92\r"
+    assert flow.read_flow_percent(7) == -1.1
+    assert flow.read_flow_percent(8) == 0.39
+    assert flow.read_flow_percent(9) == 0
+    with pytest.raises(ValueError, match="7, 8, or 9"):
+        MFCSerial(flow_offsets={4: 1})
+
+
 def test_write_only_mfc_and_optional_solenoid_echo_keep_unverified_commands():
     transport = MFCSerial(reply_ascii=False, echo_solenoids=False)
     flow = MFCFlowController(serial_connection=transport)
@@ -554,7 +567,7 @@ def test_write_only_mfc_and_optional_solenoid_echo_keep_unverified_commands():
     assert transport.channel_state(9)["actual_percent"] == 60
     with pytest.raises(RuntimeError, match="empty response"):
         flow.read_flow_percent(9)
-    assert list(transport.requests)[-4:] == [b"\x0209RFR\r"] * 4
+    assert list(transport.requests)[-3:] == [b"\x0209RFR\r"] * 3
     flow.close()
     assert not transport.is_open
     assert transport.channel_state(9)["actual_percent"] == 0
@@ -631,9 +644,9 @@ def test_unknown_mfc_unit_and_bad_solenoid_packets_have_no_effect():
 def test_serial_buffer_reads_reset_close_and_reopen_are_in_memory():
     transport = MFCSerial()
     assert transport.write(b"\x0207RGN\r") == 7
-    assert transport.in_waiting == len(b"NSIM GAS 1\r")
-    assert transport.read(2) == b"NS"
-    assert transport.read_until(b"\r") == b"IM GAS 1\r"
+    assert transport.in_waiting == len(b"NO2\r")
+    assert transport.read(2) == b"NO"
+    assert transport.read_until(b"\r") == b"2\r"
     assert transport.read(1) == b""
     transport.write(b"\x0207RGN\r")
     transport.reset_input_buffer()
@@ -644,7 +657,7 @@ def test_serial_buffer_reads_reset_close_and_reopen_are_in_memory():
             operation()
     transport.open()
     transport.write(b"\x0207RFR\r")
-    assert transport.read_until(b"\r") == b"N0\r"
+    assert transport.read_until(b"\r") == b"N0000\r"
 
 
 @pytest.mark.parametrize("names", [{10: "SIM"}, {7: ""}, {8: "bad\rname"}, {9: "气"}])

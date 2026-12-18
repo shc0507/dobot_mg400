@@ -49,7 +49,10 @@
       "seq.needEnd": "Enter an end-gas temperature when a step sets gas.", "seq.invalid": "Step {n}: enter a target, a ramp above 0 and a hold of 0 or more.",
       "seq.none": "Add at least 1 step.",
       "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send flow",
-      "gas.actual": "actual {value}", "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
+      "gas.measured": "measured {value} ({status}, {time})", "gas.unmeasured": "flow {value}", "gas.setpoint": "setpoint {value}",
+      "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
+      "gas.named": "Gas {n} · {gas}", "gasName.O2": "O2 oxygen", "gasName.H2": "H2 hydrogen (flammable)", "gasName.AR": "Ar argon",
+      "mfcStatus.N": "normal", "mfcStatus.Z": "zero calibration", "mfcStatus.A": "alarm",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
       "valve.open": "valve open", "valve.closed": "valve closed", "valve.unknown": "valve unknown", "valve.unverified": "{state} (not confirmed)",
       "tile.ramp": "Ramp °C/min",
@@ -148,7 +151,10 @@
       "seq.needEnd": "步骤设置了气体时，填写结束气体温度。", "seq.invalid": "步骤 {n}：填写目标温度、大于 0 的速率和不小于 0 的保持时间。",
       "seq.none": "至少添加 1 个步骤。",
       "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送流量",
-      "gas.actual": "实际 {value}", "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
+      "gas.measured": "实测 {value}（{status}，{time}）", "gas.unmeasured": "流量 {value}", "gas.setpoint": "设定 {value}",
+      "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
+      "gas.named": "气体 {n} · {gas}", "gasName.O2": "O2 氧气", "gasName.H2": "H2 氢气（易燃）", "gasName.AR": "Ar 氩气",
+      "mfcStatus.N": "正常", "mfcStatus.Z": "零点校准", "mfcStatus.A": "报警",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
       "valve.open": "阀门开", "valve.closed": "阀门关", "valve.unknown": "阀门未知", "valve.unverified": "{state}（未确认）",
       "tile.ramp": "速率 °C/min",
@@ -1018,7 +1024,31 @@
 
   function gasNames() {
     const channels = view.status?.furnace?.flow?.gas_channels || [];
-    return [0, 1, 2].map(channel => channels.find(item => item.channel_index === channel)?.gas_name || `Gas ${channel + 1}`);
+    return [0, 1, 2].map(channel => gasLabel(channels.find(item => item.channel_index === channel), channel));
+  }
+
+  /** The name the MFC reports (RGN) wins over the configured label. */
+  function gasLabel(item, channel) {
+    const { t } = view.api;
+    const mfc = typeof item?.mfc_gas_name === "string" ? item.mfc_gas_name.trim() : "";
+    if (!mfc) return item?.gas_name || `Gas ${channel + 1}`;
+    const key = "gasName." + mfc.toUpperCase();
+    return t("gas.named", { n: channel + 1, gas: i18n.en[key] ? t(key) : mfc });
+  }
+
+  /** Measured flow (RFR reply) apart from a flow not read yet and an MFC that does not answer. */
+  function gasFlowText(item) {
+    const { t } = view.api;
+    if (item.readback === "measured" && finite(item.actual_percent) !== null) {
+      const status = String(item.controller_status || "?");
+      const stamp = finite(item.measured_at);
+      return t("gas.measured", {
+        value: fmt(item.actual_percent, 2) + " %",
+        status: i18n.en["mfcStatus." + status] ? t("mfcStatus." + status) : status,
+        time: stamp === null ? "—" : new Date(stamp * 1000).toTimeString().slice(0, 8),
+      });
+    }
+    return t("gas.unmeasured", { value: t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified") });
   }
 
   function chartNode() {
@@ -1144,15 +1174,13 @@
     const channels = furnace?.flow?.gas_channels || [];
     n.gasRows.forEach((row, channel) => {
       const item = channels.find(value => value.channel_index === channel) || {};
-      setText(row.name, item.gas_name || `Gas ${channel + 1}`);
+      setText(row.name, gasLabel(item, channel));
       const valve = valveState((furnace?.flow?.gas_valves || []).find(value => value.channel_index === channel));
-      // A write-only MFC does not report flow: show it as not readable, not as unknown.
-      const flowText = finite(item.actual_percent) !== null ? fmt(item.actual_percent) + " %"
-        : t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified");
-      setText(row.state, t("gas.actual", { value: flowText })
+      const setpoint = finite(item.target_percent) !== null ? " · " + t("gas.setpoint", { value: fmt(item.target_percent) + " %" }) : "";
+      setText(row.state, gasFlowText(item) + setpoint
         + " · " + t(valve.key, { state: valve.state ? t(valve.state) : "" }));
-      // Amber only when the flow or the valve is not confirmed.
-      const doubt = finite(item.actual_percent) === null || !["valve.open", "valve.closed"].includes(valve.key);
+      // Amber only when the flow is not measured or the valve is not confirmed.
+      const doubt = item.readback !== "measured" || finite(item.actual_percent) === null || !["valve.open", "valve.closed"].includes(valve.key);
       row.state.className = "pr-gas-state" + (doubt ? " pr-doubt" : "");
       row.send.disabled = !fMine || !furnace?.flow?.connected || busy("flow-" + channel);
       row.close.disabled = busy("close-gas-" + channel);

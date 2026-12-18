@@ -376,7 +376,9 @@ def test_stop_repeats_until_confirmed_within_wait_s(service, monkeypatch):
         "locked",
         "fault",
         "flow-unread",
+        "flow-silent",
         "flow-nonzero",
+        "flow-offset",
         "target-unset",
         "flow-error",
         "valve-open",
@@ -395,6 +397,7 @@ def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeyp
                 "channel_index": 1,
                 "available": True,
                 "actual_percent": 0,
+                "readback": "measured",
                 "target_percent": 0.0,
                 "error": None,
             }
@@ -406,7 +409,10 @@ def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeyp
         "locked": lambda: flow.update(locked=True),
         "fault": lambda: flow.update(fault={"code": "unknown"}),
         "flow-unread": lambda: flow["gas_channels"][0].update(available=False, actual_percent=None),
-        "flow-nonzero": lambda: flow["gas_channels"][0].update(actual_percent=2),
+        "flow-silent": lambda: flow["gas_channels"][0].update(readback="unverified"),
+        "flow-nonzero": lambda: flow["gas_channels"][0].update(actual_percent=2.5),
+        # A closed MFC reads a small signed zero offset: inside the zero band.
+        "flow-offset": lambda: flow["gas_channels"][0].update(actual_percent=-1.1),
         "target-unset": lambda: flow["gas_channels"][0].update(target_percent=None),
         "flow-error": lambda: flow["gas_channels"][0].update(error="bad reply"),
         "valve-open": lambda: flow["gas_valves"][0].update(open=True),
@@ -417,11 +423,17 @@ def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeyp
         edits[change]()
     monkeypatch.setattr(service.lifecycle, "stop_gas_flow", lambda channel: flow)
     # A flow that the write-only MFC does not report stays unverified: it is no failed stop.
-    confirmed = change in (None, "flow-unread")
+    confirmed = change in (None, "flow-unread", "flow-silent", "flow-offset")
     assert service.stop("other", 0, gas_channel=1) == ("confirmed" if confirmed else "unconfirmed")
     message = service.snapshot()["last_command"]["message"]
-    if change == "flow-unread":
+    if change in ("flow-unread", "flow-silent"):
         assert message == "MFC flow not readable on gas 2 (unverified)"
+    elif change == "flow-offset":
+        assert message == "MFC flow measured on gas 2: -1.10 %"
+    elif change == "flow-nonzero":
+        assert message == "Gas stop is unconfirmed: gas 2 measured flow 2.50 %"
+    elif change is None:
+        assert message == "MFC flow measured on gas 2: 0.00 %"
     elif change:
         assert message.startswith("Gas stop is unconfirmed: ")
 

@@ -972,8 +972,8 @@ class Agent:
             report["error"] = {
                 "code": "unknown",
                 "status": None,
-                "message": "A gas stop is unconfirmed. A write-only flow controller "
-                "takes the zero but cannot report the flow, so its stop stays unconfirmed.",
+                "message": "A gas stop is unconfirmed: no relay echo of the close, no accepted "
+                "zero setpoint, or a measured flow outside -2 % to 2 %.",
             }
             report["hint"] = "labctl furnace state"
         return report

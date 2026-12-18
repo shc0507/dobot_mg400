@@ -282,7 +282,9 @@ def test_furnace_demo_heats_and_sends_gas_only_through_the_relay(demos):
     demos.service.devices.fresh("furnace")
     body = status(demos)
     assert body["furnace"]["sv"] == 120
-    assert body["furnace"]["flow"]["gas_channels"][0]["gas_name"] == "Demo gas 1"
+    # The simulated MFC reports its gas name (RGN), which replaces the configured label.
+    row = body["furnace"]["flow"]["gas_channels"][0]
+    assert (row["gas_name"], row["mfc_gas_name"], row["readback"]) == ("O2", "O2", "measured")
     stopped = post(demos, "stop/furnace", page="console-page-b")
     assert stopped.get_json()["outcome"] == "confirmed"
     assert demos.furnace.status()["control_mode"] == "STOPPED"

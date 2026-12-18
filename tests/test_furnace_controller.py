@@ -230,13 +230,17 @@ class MFCFlowControllerTests(unittest.TestCase):
         )
 
     def test_fixed_gas_status_reports_only_live_percentage(self):
-        serial = FakeSerial([b"N1388\r"])
+        serial = FakeSerial([b"NO2\r", b"N1388\r", b"NFF92\r"])
         controller = MFCFlowController(serial_connection=serial)
 
         status = controller.gas_channel_status(0)
 
-        self.assertEqual(serial.writes, [b"\x0207RFR\r"])
+        self.assertEqual(serial.writes, [b"\x0207RGN\r", b"\x0207RFR\r"])
         self.assertEqual(status["actual_percent"], 50.0)
+        self.assertEqual((status["gas_name"], status["mfc_gas_name"]), ("O2", "O2"))
+        # RGN is read once per connection; later reads send only RFR.
+        self.assertEqual(controller.gas_channel_status(0)["actual_percent"], -1.1)
+        self.assertEqual(serial.writes[2:], [b"\x0207RFR\r"])
         self.assertEqual(
             set(status),
             {
@@ -244,6 +248,7 @@ class MFCFlowControllerTests(unittest.TestCase):
                 "channel_number",
                 "unit_id",
                 "gas_name",
+                "mfc_gas_name",
                 "actual_percent",
                 "controller_status",
                 "available",
@@ -290,6 +295,43 @@ class MFCFlowControllerTests(unittest.TestCase):
 
         self.assertEqual(controller.read_flow_percent(7), 50.0)
         self.assertEqual(controller._last_status[7], "A")
+
+    def test_flow_reading_is_signed_hundredths_of_a_percent(self):
+        # Replies of the bench MFCs with closed cylinders: zero offsets, one of them negative.
+        replies = {b"NFF92\r": -1.1, b"N0027\r": 0.39, b"N0030\r": 0.48, b"N8000\r": -327.68}
+        for reply, percent in replies.items():
+            controller = MFCFlowController(serial_connection=FakeSerial([reply]))
+            self.assertEqual(controller.read_flow_percent(7), percent)
+        for reply in (b"N12345\r", b"NZZ\r", b"N-1\r"):
+            controller = MFCFlowController(serial_connection=FakeSerial([reply]))
+            with self.assertRaisesRegex(RuntimeError, "invalid flow data"):
+                controller.read_flow_percent(7)
+
+    def test_reads_wait_longer_but_stay_bounded(self):
+        timeouts = []
+
+        class Recording(FakeSerial):
+            def read_until(self, delimiter):
+                timeouts.append(self.timeout)
+                return super().read_until(delimiter)
+
+        serial = Recording([b""] * 5)
+        serial.timeout = 0.2
+        controller = MFCFlowController(serial_connection=serial)
+        with self.assertRaisesRegex(RuntimeError, "empty response"):
+            controller.read_flow_percent(7)
+        self.assertEqual(timeouts, [1.0] * 3)
+        self.assertEqual(len(serial.writes), 3)
+        # Writes keep the port timeout.
+        self.assertEqual(serial.timeout, 0.2)
+
+    def test_zero_calibration_status_still_allows_a_flow_reading(self):
+        controller = MFCFlowController(serial_connection=FakeSerial([b"Z0027\r", b"E0027\r"]))
+
+        self.assertEqual(controller.read_flow_percent(8), 0.39)
+        self.assertEqual(controller._last_status[8], "Z")
+        with self.assertRaisesRegex(RuntimeError, "sensor electronics error"):
+            controller.read_flow_percent(8)
 
     def test_ascii_read_retries_a_silent_first_attempt(self):
         serial = FakeSerial([b"", b"N1388\r"])

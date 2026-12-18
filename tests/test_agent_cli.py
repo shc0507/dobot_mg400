@@ -1048,7 +1048,7 @@ def test_gas_off_keeps_the_console_answer_when_the_direct_stop_times_out(monkeyp
     )
     code, result = run_cli(["furnace", "gas-off", "1"], agent)
     assert code == 3 and result["results"] == {"1": "unconfirmed"}
-    assert "write-only" in result["error"]["message"]
+    assert "no relay echo" in result["error"]["message"]
     assert calls == [("furnace", {"timeout": agent_module.GAS_STOP_TIMEOUT_S, "gas_channel": 1})]
 
 

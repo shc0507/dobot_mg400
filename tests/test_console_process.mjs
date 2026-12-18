@@ -445,7 +445,8 @@ test("a confirmation takes the focus, has a coral Confirm, and Esc gives the foc
 
 test("gas text is amber only when the flow or the valve is not confirmed", async () => {
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "Ar", actual_percent: 10 }, { channel_index: 1, gas_name: "H2" }, { channel_index: 2, gas_name: "N2", actual_percent: 0 } ],
+    { channel_index: 0, gas_name: "Ar", actual_percent: 10, readback: "measured" }, { channel_index: 1, gas_name: "H2" },
+    { channel_index: 2, gas_name: "N2", actual_percent: 0, readback: "measured" } ],
     gas_valves: [{ channel_index: 0, open: true, verified: true }, { channel_index: 1, open: false, verified: true }, { channel_index: 2, open: false, verified: false }] };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
@@ -453,16 +454,30 @@ test("gas text is amber only when the flow or the valve is not confirmed", async
   assert.deepEqual(states.map(node => node.className), ["pr-gas-state", "pr-gas-state pr-doubt", "pr-gas-state pr-doubt"]);
 });
 
-test("a write-only MFC shows its flow as not readable, apart from a flow not read yet", async () => {
+test("a silent MFC shows its flow as not readable, apart from a flow not read yet and a measured flow", async () => {
+  const at = 1766190577;
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "Ar", readback: "unverified" }, { channel_index: 1, gas_name: "H2", readback: null },
-    { channel_index: 2, gas_name: "N2", actual_percent: 0, readback: "verified" } ],
+    { channel_index: 0, gas_name: "Ar", readback: "unverified", target_percent: 20 }, { channel_index: 1, gas_name: "H2", readback: null },
+    { channel_index: 2, gas_name: "N2", actual_percent: -1.1, readback: "measured", controller_status: "N", measured_at: at, target_percent: 0 } ],
     gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
   const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
+  const time = new Date(at * 1000).toTimeString().slice(0, 8);
   assert.deepEqual(states, [
-    "actual not readable (unverified) · valve closed", "actual unverified · valve closed", "actual 0.0 % · valve closed"]);
+    "flow not readable (unverified) · setpoint 20.0 % · valve closed", "flow unverified · valve closed",
+    `measured -1.10 % (normal, ${time}) · setpoint 0.0 % · valve closed`]);
+});
+
+test("gas names come from the MFC when it reports them, and H2 is named as flammable hydrogen", async () => {
+  const flow = { connected: true, gas_channels: [
+    { channel_index: 0, gas_name: "O2", mfc_gas_name: "O2" }, { channel_index: 1, gas_name: "H2", mfc_gas_name: "H2" },
+    { channel_index: 2, gas_name: "Gas 3", mfc_gas_name: null } ],
+    gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
+  const base = statusBody();
+  const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
+  const names = walk(root).filter(node => node.className === "pr-gas-name").map(node => node.ownText);
+  assert.deepEqual(names, ["Gas 1 · O2 oxygen", "Gas 2 · H2 hydrogen (flammable)", "Gas 3"]);
 });
 
 test("a silent gas box shows a loud power-cycle warning in the gas area", async () => {

@@ -9,6 +9,7 @@ Non-stop commands require completed recovery through start() or connect().
 
 Gas map and idle gas settings are JSON objects keyed by channel 0, 1, or 2.
 MG400_FURNACE_GAS_MAP maps channels to labels. Unlabelled channels show Gas 1 to Gas 3.
+A gas name that the MFC reports (RGN) replaces the label once it is read.
 MG400_FURNACE_IDLE_GAS maps channels to percent (unspecified channels are off).
 The orphan grace is fixed at 15 minutes.
 Signal handlers belong to the application: SIGTERM must call close().
@@ -213,14 +214,20 @@ class FurnaceService:
                 channel_number=channel + 1,
                 unit_id=unit,
                 gas_name=self.gas_map.get(channel, f"Gas {channel + 1}"),
+                # The name the MFC reports (RGN), read once per connection; None until read.
+                mfc_gas_name=None,
                 actual_percent=None,
+                # Reply status character of the last measured RFR ("N" normal).
                 controller_status=None,
+                # Wall-clock time of the last measured RFR reply.
+                measured_at=None,
                 target_percent=None,
                 available=False,
                 error=None,
                 write_only=True,
                 setpoint_verified=False,
-                # None: not read yet; "verified": measured; "unverified": the MFC did not answer.
+                # None: not read yet; "measured": the MFC answered RFR;
+                # "unverified": the MFC did not answer (or not read since a stop).
                 readback=None,
             )
             for channel, unit in enumerate(GAS_UNIT_IDS)
@@ -343,11 +350,25 @@ class FurnaceService:
         self._probe_gas_box()
         return self.flow_status()
 
+    def _forget_mfc_readings(self):
+        """A new connection may reach other MFCs: drop names and flows read before it."""
+        for channel, unit in enumerate(GAS_UNIT_IDS):
+            self._flow_channels[("gas", unit)].update(
+                gas_name=self.gas_map.get(channel, f"Gas {channel + 1}"),
+                mfc_gas_name=None,
+                actual_percent=None,
+                controller_status=None,
+                measured_at=None,
+                available=False,
+                readback=None,
+            )
+
     def _ensure_flow_controller(self):
         if self._flow_controller is None:
             self.flow_port = serial_port(self.flow_port, "MG400_MFC_SERIAL")
             self._flow_controller = self._flow_factory(port=self.flow_port)
             self._gas_box = self._gas_box_unknown()
+            self._forget_mfc_readings()
         if not self.flow_connected:
             raise RuntimeError("Flow controller connection was lost")
         return self._flow_controller
@@ -415,17 +436,21 @@ class FurnaceService:
                 actual_percent=None,
                 available=False,
                 readback="unverified",
+                measured_at=None,
                 error=None,
                 write_only=True,
                 setpoint_verified=False,
             )
         else:
-            # An MFC can overshoot above 100 % for a moment: only refuse invalid numbers.
-            self._number(current["actual_percent"], "Flow readback", minimum=0)
+            # A closed MFC reads a small signed zero offset, and flow can overshoot above
+            # 100 % for a moment: only refuse invalid numbers.
+            self._number(current["actual_percent"], "Flow readback")
             snapshot.update(current)
+            mfc_name = current.get("mfc_gas_name")
             snapshot.update(
-                gas_name=self.gas_map.get(channel, snapshot["gas_name"]),
-                readback="verified",
+                gas_name=mfc_name or self.gas_map.get(channel, f"Gas {channel + 1}"),
+                readback="measured",
+                measured_at=self.wall_clock(),
                 setpoint_verified=False,
             )
         return snapshot
@@ -438,7 +463,11 @@ class FurnaceService:
         snapshot = self._flow_channels[("gas", unit)]
         silent = snapshot.get("readback") == "unverified"
         snapshot.update(
-            actual_percent=None, available=False, setpoint_verified=False, readback="unverified"
+            actual_percent=None,
+            available=False,
+            setpoint_verified=False,
+            readback="unverified",
+            measured_at=None,
         )
         try:
             controller._send_without_response(unit, "SFR", "0")
@@ -477,7 +506,7 @@ class FurnaceService:
         self._note_valve_echo(self._gas_valves[channel])
         self._gas_targets[channel] = percent
         self._flow_channels[("gas", unit)].update(target_percent=percent, setpoint_verified=False)
-        # A write-only MFC never answers RFR, and each read costs 4 timeouts under the lock.
+        # A silent MFC costs up to 3 read timeouts of 1 s under the lock: skip it here.
         # inspect_gas_flow still reads a silent channel.
         if not silent:
             self._read_flow(channel)

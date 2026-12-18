@@ -42,6 +42,7 @@ The installer creates `/var/lib/mg400/furnace` with owner `1000:1000` and mode `
 | `MG400_FURNACE_IDLE_GAS` | All off | JSON map from channel to percent for orphan expiry, cooling completion, or uncertain recovery |
 
 The gas map uses channel keys `0`, `1`, and `2`, which address MFC units `7`, `8`, and `9`.
+A gas name that the MFC reports (`RGN`) replaces the label after the first flow read of a connection.
 Percent means percent of that controller's full-scale flow. Do not interpret it as a generic volumetric flow rate.
 These values are fixed in code: the temperature cap `1000` °C, the ramp cap `100` °C/min, and the orphan grace `15` minutes.
 By default, the service listens on `127.0.0.1:8769` with the base path `/`. `--bind`, `--port`, and `--base-path` override these defaults. The `labctl` shutdown check reads `127.0.0.1:8769`.
@@ -126,7 +127,9 @@ Changing the active target or ramp reapplies that step and resets its hold timer
 Changing only its hold duration or later steps preserves the current output settings.
 Accepted edits are persisted, including future gas plans.
 
-The gas area shows the measured percent of each gas. A flow controller that does not answer shows not readable (unverified). A channel that was not read yet shows unverified.
+The gas area names each gas as its MFC reports it: O2 (oxygen), H2 (hydrogen, flammable), or Ar (argon). Until the MFC answers, the row shows the configured label.
+Each row shows the setpoint apart from the measured flow. A measured flow shows the percent, the MFC reply status, and the reply time. A flow controller that does not answer shows not readable (unverified). A channel that was not read yet shows unverified.
+In `flow.gas_channels[]`, `readback` is `null` (not read yet), `measured` (the MFC answered), or `unverified` (the MFC did not answer, or no read since a stop). A measurement sets `actual_percent`, `controller_status`, and `measured_at` (Unix time). `mfc_gas_name` is the name from `RGN`. `target_percent` is the setpoint.
 **Send flow** applies the entered percent.
 **Stop all gas** sends `POST /api/stop` `{"gas_channel": N}` for each channel. It stops all gas channels and does not require control.
 **Close** on a gas row stops that channel and does not require control. It is sent 1 time. The result is confirmed, not confirmed, or unknown.
@@ -181,8 +184,9 @@ If all persistent writes and invalidation fail, the service cannot guarantee a d
 
 **Stop heat and gas** in the console, and `POST /api/stop` cancel remaining steps and attempt both output stops.
 A confirmed response requires verified stopped heat and gas. Otherwise the response remains unconfirmed and `last_command.message` gives the reason.
-A gas channel is stopped when the gas relay echoes the valve close (`gas_valves[].verified`) and the zero setpoint is accepted (`target_percent` `0`, service not locked). A measured flow above `0` keeps the stop unconfirmed.
-The flow controllers of units 7, 8 and 9 are write-only. Their flow is not readable: `readback` is `unverified` and `actual_percent` is `null`. This does not make a stop unconfirmed. `last_command.message` names these channels.
+A gas channel is stopped when the gas relay echoes the valve close (`gas_valves[].verified`) and the zero setpoint is accepted (`target_percent` `0`, service not locked).
+When the MFC answers the flow read after the stop (`readback` `measured`), the measured flow must be from `-2` % to `2` %. A closed MFC reads a small signed zero offset. A larger measured flow keeps the stop unconfirmed.
+When the MFC does not answer, `readback` is `unverified` and `actual_percent` is `null`. This does not make a stop unconfirmed. `last_command.message` names these channels and gives each measured flow.
 Without a gas controller, or without the relay echo, a stop remains unconfirmed. A missing echo does not show that the valve stayed open.
 If a stop command fails on an open port, the service closes the port, opens it again, and sends the stop 1 more time. This covers a USB adapter reset. Automatic stops after a fault also do this.
 If the stop still fails, the furnace stays locked and the service repeats the stop every 5 s until heat and gas stop, for example when a removed adapter returns. Acknowledgement ends the repeats.
@@ -215,11 +219,17 @@ All paths follow the configured base prefix.
 | `POST /api/stop` | Stop heat and gas, and cancel the sequence. With `gas_channel`, stop only that gas channel |
 
 `POST /api/stop` accepts an optional `wait_s` from `0` to `15`. The furnace service repeats the stop until the stop is confirmed, the service locks, or `wait_s` ends. It returns `stop` and `state`.
-With `gas_channel` (`0`, `1`, or `2`), `POST /api/stop` stops only that gas channel. Heat and the other gas channels do not change. `stop` is `confirmed` only when the relay echoes the valve close and the zero setpoint is accepted. A measured flow of that channel must be zero. A flow that is not readable stays unverified and does not make the stop unconfirmed.
+With `gas_channel` (`0`, `1`, or `2`), `POST /api/stop` stops only that gas channel. Heat and the other gas channels do not change. `stop` is `confirmed` only when the relay echoes the valve close and the zero setpoint is accepted. A measured flow of that channel must be from `-2` % to `2` %. A flow that is not readable stays unverified and does not make the stop unconfirmed.
 
 If connection fails, check the configured stable device paths and access permissions.
 The furnace uses `9600` baud, `8` data bits, no parity, and `1` stop bit. Match its configured slave address. The driver supports the AI-808 and AI-518P controllers.
 The gas line uses `9600` baud, `8` data bits, no parity, and `1` stop bit. The MFC addresses are `7`, `8`, and `9`. A Modbus relay at address `4` on the same line controls the gas solenoids.
+On the bench gas box, unit `7` reports O2, unit `8` reports H2, and unit `9` reports Ar.
+The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow.
+A reply is a status character, the data, and CR. Status `N` (normal), `Z` (zero calibration), and `A` (alarm) carry valid data. `E` and `X` are errors.
+`RFR` data is signed 16-bit hexadecimal of percent × `100`: `FF92` is `-1.10` %.
+Each read waits up to `1` s for a reply and sends the request at most `3` times. The first request after a power-up can need a second send.
+The MFCs do not answer `RFX`, `RAS`, or `RER`.
 If control is refused, check the lease holder, caps, and fault before retrying explicitly.
 If a stop is unconfirmed, inspect the device and use physical protection. Do not treat a successful HTTP response as physical confirmation.
 After a configuration error, the service exits with status `2` and systemd does not restart it.

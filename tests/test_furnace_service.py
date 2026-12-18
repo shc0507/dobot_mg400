@@ -388,7 +388,8 @@ def test_unset_map_allows_gas_with_default_labels_and_stop(lab):
     service.lease.acquire("operator")
     service.set_gas_flow(0, 1, client="operator")
     assert lab.mfc.requests
-    assert service.flow_status()["gas_channels"][0]["gas_name"] == "Gas 1"
+    # The name that the MFC reports replaces the default label.
+    assert service.flow_status()["gas_channels"][0]["gas_name"] == "O2"
     assert service.stop_furnace()["run_state_code"] == 1
 
 
@@ -666,6 +667,37 @@ def test_flow_readback_above_100_percent_does_not_fault(lab, monkeypatch):
     result = lab.service.inspect_gas_flow(0, client="operator")
     assert result["gas_channels"][0]["actual_percent"] == 100.4
     assert not lab.service.status()["locked"]
+
+
+def test_measured_flow_shows_reply_status_time_and_mfc_gas_name(lab):
+    # Zero offsets of the bench MFCs with closed cylinders, one of them negative.
+    lab.mfc.flow_offsets.update({7: -110, 8: 39})
+    for channel in (0, 1):
+        lab.service.inspect_gas_flow(channel, client="operator")
+    rows = lab.service.flow_status()["gas_channels"]
+    assert not lab.service.status()["locked"]
+    assert [row["actual_percent"] for row in rows[:2]] == [-1.1, 0.39]
+    assert [row["mfc_gas_name"] for row in rows] == ["O2", "H2", None]
+    # The MFC name replaces the configured label; an unread channel keeps the label.
+    assert [row["gas_name"] for row in rows] == ["O2", "H2", "test gas C"]
+    assert [row["readback"] for row in rows] == ["measured", "measured", None]
+    assert rows[0]["controller_status"] == "N"
+    assert rows[0]["measured_at"] == lab.clock.wall()
+    assert rows[2]["measured_at"] is None
+    # A stop clears the measurement until the MFC answers again.
+    lab.mfc.reply_ascii = False
+    row = lab.service.stop_gas_flow(1)["gas_channels"][1]
+    assert (row["readback"], row["actual_percent"], row["measured_at"]) == (
+        "unverified",
+        None,
+        None,
+    )
+    # A new connection forgets names and flows read before it.
+    lab.service.disconnect_flow_controller()
+    lab.service.connect_flow_controller(client="operator")
+    rows = lab.service.flow_status()["gas_channels"]
+    assert [row["gas_name"] for row in rows] == ["test gas A", "test gas B", "test gas C"]
+    assert all(row["readback"] is None and row["mfc_gas_name"] is None for row in rows)
 
 
 def test_fault_lock_survives_stop_and_restart(lab):
@@ -1397,19 +1429,19 @@ def test_stop_skips_flow_readback_on_a_silent_mfc(lab):
     lab.service.set_gas_flow(0, 20, client="operator")
 
     def reads():
-        return sum(b"RFR" in packet for packet in lab.mfc.requests)
+        return sum(b"RFR" in packet or b"RGN" in packet for packet in lab.mfc.requests)
 
     before = reads()
     lab.service.stop_gas_flow(0)
     assert reads() == before
-    # Channels 1 and 2 were never read: 1 read each (4 attempts), then none.
+    # Channels 1 and 2 were never read: 1 read each (RGN, 3 attempts), then none.
     lab.service.stop_sequence()
-    assert reads() == before + 8
+    assert reads() == before + 6
     lab.service.stop_sequence()
     lab.service.set_gas_flow(1, 20, client="operator")
-    assert reads() == before + 8
+    assert reads() == before + 6
     lab.service.inspect_gas_flow(0, client="operator")
-    assert reads() == before + 12
+    assert reads() == before + 9
     assert lab.mfc.channel_state(7)["target_percent"] == 0
 
 

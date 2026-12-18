@@ -16,7 +16,9 @@ time_scale control elapsed simulation time. No background polling is needed.
 This model is deterministic, not a calibrated model of the lab furnace.
 
 MFC readback is instantaneous. The external solenoid and the MFC override
-both affect flow. Gas names are simulation labels. Missing replies can be
+both affect flow. Gas names default to the bench box's RGN replies (O2, H2, AR).
+RFR replies are signed 4-digit hex of percent x 100; flow_offsets adds a zero
+offset in hundredths of a percent, like a real MFC with its cylinder closed. Missing replies can be
 modeled without undoing accepted commands, which preserves unknown outcomes.
 """
 
@@ -343,7 +345,7 @@ class _Channel:
 class MFCSerial(_Serial):
     """Simulate CAP units 7/8/9 and the three coils on valve unit 4.
 
-    reply_ascii=False simulates a write-only CAP link. echo_solenoids=False
+    reply_ascii=False simulates MFCs that do not answer (a silent box). echo_solenoids=False
     simulates a silent relay board: no FC05 echo and no FC01 reply. Both still
     apply valid commands.
     respond=False suppresses every reply on either transport.
@@ -355,9 +357,10 @@ class MFCSerial(_Serial):
         gas_names: Mapping[int, str] | None = None,
         reply_ascii: bool = True,
         echo_solenoids: bool = True,
+        flow_offsets: Mapping[int, int] | None = None,
     ):
         super().__init__("sim://mfc")
-        names = {unit: f"SIM GAS {index + 1}" for index, unit in enumerate(p.GAS_UNIT_IDS)}
+        names = dict(zip(p.GAS_UNIT_IDS, ("O2", "H2", "AR"), strict=True))
         if gas_names is not None:
             if any(unit not in names for unit in gas_names):
                 raise ValueError("MFC units must be 7, 8, or 9")
@@ -368,6 +371,9 @@ class MFCSerial(_Serial):
         ):
             raise ValueError("Simulated gas names must contain printable ASCII")
         self._channels = {unit: _Channel(name) for unit, name in names.items()}
+        self.flow_offsets = dict(flow_offsets or {})
+        if any(unit not in names for unit in self.flow_offsets):
+            raise ValueError("MFC units must be 7, 8, or 9")
         self.reply_ascii = reply_ascii
         self.echo_solenoids = echo_solenoids
 
@@ -402,7 +408,8 @@ class MFCSerial(_Serial):
         elif command in (b"SVC", b"SVO", b"SVN") and data is None:
             channel.override = {b"SVC": "closed", b"SVO": "open", b"SVN": "normal"}[command]
         elif command == b"RFR" and data is None:
-            return f"N{channel.flow:X}\r".encode("ascii")
+            measured = channel.flow + self.flow_offsets.get(unit, 0)
+            return f"N{measured & 0xFFFF:04X}\r".encode("ascii")
         elif command == b"RGN" and data is None:
             return b"N" + channel.name.encode("ascii") + b"\r"
         else:

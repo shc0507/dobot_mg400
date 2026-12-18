@@ -9,6 +9,7 @@ live values and supported active program banks against the configured caps.
 
 import math
 import queue
+import re
 import threading
 import time
 from dataclasses import replace
@@ -22,6 +23,10 @@ from .config import FurnaceConfig, resolve_slave_address, serial_port
 FLOW_BAUDRATE = 9600
 FLOW_TIMEOUT_SECONDS = 0.2
 FLOW_RESPONSE_ATTEMPTS = 4
+# Reads (RGN, RFR) on the bench box answered within a 1 s listen, except the first frame after
+# power-up, which needed a resend. Wait up to 1 s per try, 3 tries: at most 3 s under the bus lock.
+FLOW_READ_TIMEOUT_SECONDS = 1.0
+FLOW_READ_ATTEMPTS = 3
 # CAP's SetGas waits 80 ms after each ASCII write before another bus command.
 FLOW_WRITE_SETTLE_SECONDS = 0.08
 FLOW_VALVE_SLAVE_ADDRESS = 4
@@ -193,6 +198,7 @@ class MFCFlowController:
         # command can return the MFC to normal closed-loop regulation (SVN).
         self._valve_override_units = set()
         self._last_status = {}
+        self._gas_names = {}
         self.serial = serial_connection
         if self.serial is None:
             # Match System.IO.Ports.SerialPort defaults used by CAP: open the
@@ -247,8 +253,12 @@ class MFCFlowController:
             raise ValueError(f"{name} must be at most {maximum}")
         return number
 
-    def _exchange(self, unit_id, command, data=None):
-        """Send one manual-defined ASCII packet and return its response body."""
+    def _exchange(self, unit_id, command, data=None, *, timeout=None, attempts=None):
+        """Send one manual-defined ASCII packet and return its response body.
+
+        Each try waits ``timeout`` seconds (default: the port timeout) for the CR-terminated
+        reply; the packet is sent at most ``attempts`` times. An empty body means no reply.
+        """
         unit_id = self._unit_id(unit_id)
         if not self.connected:
             raise RuntimeError("Flow controller is not connected")
@@ -262,14 +272,20 @@ class MFCFlowController:
         with self._io_lock:
             self.serial.reset_output_buffer()
             response = b""
-            for _ in range(FLOW_RESPONSE_ATTEMPTS):
-                # Drop the tail of a late reply so it cannot read as the next reply.
-                self.serial.reset_input_buffer()
-                self.serial.write(packet)
-                self.serial.flush()
-                response = self.serial.read_until(b"\r")
-                if response.endswith(b"\r"):
-                    break
+            saved_timeout = self.serial.timeout
+            if timeout is not None:
+                self.serial.timeout = timeout
+            try:
+                for _ in range(attempts or FLOW_RESPONSE_ATTEMPTS):
+                    # Drop the tail of a late reply so it cannot read as the next reply.
+                    self.serial.reset_input_buffer()
+                    self.serial.write(packet)
+                    self.serial.flush()
+                    response = self.serial.read_until(b"\r")
+                    if response.endswith(b"\r"):
+                        break
+            finally:
+                self.serial.timeout = saved_timeout
         if response and not response.endswith(b"\r"):
             raise RuntimeError(f"MFC unit {unit_id} returned an incomplete response")
 
@@ -397,8 +413,8 @@ class MFCFlowController:
         The enclosure has two valves in series: the MFC's proportional valve
         and a separate Modbus solenoid.  The old CAP application controls the
         MFC valve with SVO/SVC; sending only the Modbus coil command therefore
-        produces an audible click without any gas flow.  The MFC installation
-        is write-only in this enclosure, so transmit the command without
+        produces an audible click without any gas flow.  The MFCs do not
+        acknowledge valve commands reliably, so transmit the command without
         waiting for the optional ASCII acknowledgement.
         """
         unit_id = self._unit_id(unit_id)
@@ -470,11 +486,14 @@ class MFCFlowController:
         self._exchange(unit_id, command, data)
 
     def _read_command(self, unit_id, command):
-        response = self._exchange(unit_id, command)
+        response = self._exchange(
+            unit_id, command, timeout=FLOW_READ_TIMEOUT_SECONDS, attempts=FLOW_READ_ATTEMPTS
+        )
         if not response:
             raise RuntimeError(f"MFC unit {unit_id} returned an empty response")
         status, data = response[0], response[1:]
-        if status not in ("N", "A"):
+        # N normal, Z zero calibration, A alarm: each reply still carries valid data.
+        if status not in ("N", "Z", "A"):
             status_names = {
                 "A": "power or flow alarm",
                 "E": "sensor electronics error",
@@ -494,12 +513,18 @@ class MFCFlowController:
         return self._read_command(unit_id, "RGN").strip()
 
     def read_flow_percent(self, unit_id):
-        """Read actual flow as a percentage of the configured full scale."""
+        """Read actual flow as a percentage of the configured full scale.
+
+        RFR data is a signed 16-bit hexadecimal value of percent x 100: ``FF92`` is -1.10 %
+        (a zero offset with the cylinder closed), ``0027`` is 0.39 %.
+        """
         raw = self._read_command(unit_id, "RFR")
-        try:
-            return int(raw, 16) / 100.0
-        except ValueError as exc:
-            raise RuntimeError(f"MFC unit {unit_id} returned invalid flow data {raw!r}") from exc
+        if not re.fullmatch(r"[0-9A-Fa-f]{1,4}", raw):
+            raise RuntimeError(f"MFC unit {unit_id} returned invalid flow data {raw!r}")
+        value = int(raw, 16)
+        if len(raw) == 4 and value >= 0x8000:
+            value -= 0x10000
+        return value / 100.0
 
     def set_flow_percent(self, unit_id, percent):
         """Safely select digital control and set 0.00 to 100.00 percent flow."""
@@ -548,12 +573,18 @@ class MFCFlowController:
         """Read one of the three fixed gas channels without discovery."""
         channel = self._gas_channel(channel)
         unit_id = self.gas_unit_id(channel)
+        mfc_gas_name = self._gas_names.get(unit_id)
+        if mfc_gas_name is None:
+            # RGN is read once per connection: the stored name does not change while connected.
+            mfc_gas_name = self.read_gas_name(unit_id) or None
+            self._gas_names[unit_id] = mfc_gas_name
         percent = self.read_flow_percent(unit_id)
         return {
             "channel_index": channel,
             "channel_number": channel + 1,
             "unit_id": unit_id,
-            "gas_name": f"Gas {channel + 1}",
+            "gas_name": mfc_gas_name or f"Gas {channel + 1}",
+            "mfc_gas_name": mfc_gas_name,
             "actual_percent": percent,
             "controller_status": self._last_status.get(unit_id, "N"),
             "available": True,

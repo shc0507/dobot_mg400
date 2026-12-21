@@ -361,7 +361,8 @@ class MFCSerial(_Serial):
     loses the first ASCII reply after each relay (Modbus) frame, as on the bench box: the MFC
     still executes the command, and the resend gets the reply. echo_solenoids=False
     simulates a silent relay board: no FC05 echo and no FC01 reply. Both still
-    apply valid commands.
+    apply valid commands. lose_relay_replies=N loses the next N relay replies of a working
+    board (the board still applies the command); lost_relay_replies counts them.
     respond=False suppresses every reply on either transport.
     """
 
@@ -374,6 +375,7 @@ class MFCSerial(_Serial):
         flow_offsets: Mapping[int, int] | None = None,
         read_replies: Mapping[int, Mapping[str, str]] | None = None,
         lose_reply_after_relay: bool = False,
+        lose_relay_replies: int = 0,
     ):
         super().__init__("sim://mfc")
         names = dict(zip(p.GAS_UNIT_IDS, ("O2", "H2", "AR"), strict=True))
@@ -404,6 +406,8 @@ class MFCSerial(_Serial):
         self.lose_reply_after_relay = lose_reply_after_relay
         self._relay_since_ascii = False
         self.lost_replies = 0
+        self.lose_relay_replies = lose_relay_replies
+        self.lost_relay_replies = 0
 
     def channel_state(self, unit: int) -> dict:
         """Return a snapshot. The setpoint is separate from the effective flow."""
@@ -448,6 +452,14 @@ class MFCSerial(_Serial):
         return b"OK\r"
 
     def _respond(self, packet: bytes) -> bytes:
+        response = self._respond_once(packet)
+        if response and not packet.startswith(b"\x02") and self.lose_relay_replies > 0:
+            self.lose_relay_replies -= 1
+            self.lost_relay_replies += 1
+            return b""
+        return response
+
+    def _respond_once(self, packet: bytes) -> bytes:
         if packet.startswith(b"\x02"):
             response = self._ascii(packet)
             lose = self.lose_reply_after_relay and self._relay_since_ascii

@@ -76,6 +76,11 @@ RAW_READ_TIMEOUT_SECONDS = (0.3, 2.0)
 RAW_READ_ATTEMPTS = (1, 2)
 # CAP's SetGas waits 80 ms after each ASCII write before another bus command.
 FLOW_WRITE_SETTLE_SECONDS = 0.08
+# A relay echo (Modbus FC05) or probe reply (FC01) is sometimes lost on a working box. A lost
+# reply is sent again 1 time after this spacing. FC05 writes an absolute coil state, so the
+# second send cannot change more than the first. FC01 writes nothing.
+RELAY_RESEND_SPACING_SECONDS = 0.05
+RELAY_ATTEMPTS = 2
 FLOW_VALVE_SLAVE_ADDRESS = 4
 GAS_CHANNEL_COUNT = 3
 GAS_UNIT_IDS = (7, 8, 9)
@@ -238,6 +243,13 @@ class MFCFlowController:
         self.baudrate = int(baudrate)
         self.timeout = float(timeout)
         self._io_lock = threading.RLock()
+        # Per link ("mfc", "relay"): exchanges, tries sent and tries without a complete reply.
+        self.link_counts = {
+            kind: {"exchanges": 0, "tries": 0, "lost": 0} for kind in ("mfc", "relay")
+        }
+        # Optional callback(kind, command, tries, lost, answered) for an exchange that lost a
+        # reply. The service records it as an event. Called under the bus lock: keep it short.
+        self.on_lost_reply = None
         self._controlled_unit_ids = set()
         self._controlled_solenoid_channels = set()
         # MFC valve overrides are separate from the enclosure's external
@@ -326,17 +338,21 @@ class MFCFlowController:
             response = b""
             saved_timeout = self.serial.timeout
             self.serial.timeout = FLOW_TRY_SECONDS if timeout is None else timeout
+            tries = 0
             try:
                 for _ in range(attempts or FLOW_RESPONSE_ATTEMPTS):
                     # Drop the tail of a late reply so it cannot read as the next reply.
                     self.serial.reset_input_buffer()
                     self.serial.write(packet)
                     self.serial.flush()
+                    tries += 1
                     response = self.serial.read_until(b"\r")
                     if response.endswith(b"\r"):
                         break
             finally:
                 self.serial.timeout = saved_timeout
+                answered = response.endswith(b"\r")
+                self._count("mfc", command, tries, tries - answered, answered)
         if response and not response.endswith(b"\r"):
             raise RuntimeError(f"MFC unit {unit_id} returned an incomplete response")
 
@@ -424,12 +440,7 @@ class MFCFlowController:
         value = b"\xff\x00" if opened else b"\x00\x00"
         body = bytes((FLOW_VALVE_SLAVE_ADDRESS, 0x05, 0x00, channel)) + value
         packet = body + self._modbus_crc(body)
-        with self._io_lock:
-            self.serial.reset_input_buffer()
-            self.serial.reset_output_buffer()
-            self.serial.write(packet)
-            self.serial.flush()
-            response = self.serial.read(len(packet))
+        response = self._relay_exchange(packet, len(packet), f"FC05 coil {channel}")
         self._controlled_solenoid_channels.add(channel)
         if response and response != packet:
             if len(response) < len(packet):
@@ -447,24 +458,50 @@ class MFCFlowController:
             "packet_hex": packet.hex(" ").upper(),
         }
 
+    def _count(self, kind, command, tries, lost, answered):
+        counts = self.link_counts[kind]
+        counts["exchanges"] += 1
+        counts["tries"] += tries
+        counts["lost"] += lost
+        if lost and self.on_lost_reply is not None:
+            self.on_lost_reply(kind, command, tries, lost, answered)
+
+    def _relay_exchange(self, packet, size, command, attempts=RELAY_ATTEMPTS):
+        """Send 1 relay frame; send it again only while no byte came back.
+
+        A partial or wrong reply ends the tries (the caller checks it). Only FC05 (absolute
+        coil state) and FC01 (read) frames come here: a second send is safe.
+        """
+        response = b""
+        tries = 0
+        with self._io_lock:
+            for _ in range(attempts):
+                if tries:
+                    time.sleep(RELAY_RESEND_SPACING_SECONDS)
+                self.serial.reset_input_buffer()
+                self.serial.reset_output_buffer()
+                self.serial.write(packet)
+                self.serial.flush()
+                tries += 1
+                response = self.serial.read(size)
+                if response:
+                    break
+            self._count("relay", command, tries, tries - bool(response), bool(response))
+        return response
+
     def probe_gas_relay(self):
         """Ask the gas relay board for a reply without changing any output.
 
         Send Modbus FC01 (read coils 0 to 15) to the relay board. A read writes no
         coil, so it cannot open a valve or change a flow. A healthy board replies in
         about 40 ms. A silent board receives and executes commands but sends no byte.
-        Return True when the board replied and False when no byte came.
+        Return True when the board replied and False when no byte came in 2 tries.
         """
         if not self.connected:
             raise RuntimeError("Flow controller is not connected")
         body = bytes((FLOW_VALVE_SLAVE_ADDRESS, 0x01, 0x00, 0x00, 0x00, 0x10))
         packet = body + self._modbus_crc(body)
-        with self._io_lock:
-            self.serial.reset_input_buffer()
-            self.serial.reset_output_buffer()
-            self.serial.write(packet)
-            self.serial.flush()
-            response = self.serial.read(7)
+        response = self._relay_exchange(packet, 7, "FC01")
         if not response:
             return False
         if (

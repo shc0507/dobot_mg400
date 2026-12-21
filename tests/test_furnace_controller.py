@@ -113,10 +113,22 @@ class MFCFlowControllerTests(unittest.TestCase):
         serial = FakeSerial([b""])
         controller = MFCFlowController(serial_connection=serial)
 
-        result = controller.set_gas_solenoid(2, False)
+        with patch("furnace.controller.time.sleep") as sleep:
+            result = controller.set_gas_solenoid(2, False)
 
-        self.assertEqual(serial.writes, [expected])
+        # No echo: the same coil write is sent 1 more time (FC05 is idempotent).
+        self.assertEqual(serial.writes, [expected] * 2)
+        sleep.assert_called_once_with(driver.RELAY_RESEND_SPACING_SECONDS)
+        self.assertEqual(controller.link_counts["relay"], {"exchanges": 1, "tries": 2, "lost": 2})
         self.assertFalse(result["verified"])
+
+    def test_partial_relay_echo_is_not_resent(self):
+        packet = bytes.fromhex("04 05 00 02 00 00 6C 5F")
+        serial = FakeSerial([packet[:3], packet])
+        controller = MFCFlowController(serial_connection=serial)
+        with self.assertRaisesRegex(RuntimeError, "incomplete valve response"):
+            controller.set_gas_solenoid(2, False)
+        self.assertEqual(serial.writes, [packet])
 
     def test_open_valve_controls_mfc_override_before_external_solenoid(self):
         solenoid = bytes.fromhex("04 05 00 00 FF 00 8C 6F")
@@ -131,7 +143,7 @@ class MFCFlowControllerTests(unittest.TestCase):
 
     def test_flow_target_restores_normal_mfc_valve_after_manual_open(self):
         solenoid = bytes.fromhex("04 05 00 00 FF 00 8C 6F")
-        serial = FakeSerial([b"", solenoid, b""])
+        serial = FakeSerial([solenoid])
         controller = MFCFlowController(serial_connection=serial)
 
         controller.set_gas_valve(0, True)

@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import minimalmodbus
 import pytest
@@ -713,3 +714,17 @@ def test_first_reply_after_relay_traffic_is_lost_and_the_resend_answers():
     flow.set_gas_solenoid(1, False)
     assert flow.read_flow_percent(8) == 0
     assert transport.lost_replies == 2
+
+
+def test_lost_relay_echo_is_resent_and_the_board_answers():
+    transport = MFCSerial(lose_relay_replies=1)
+    flow = MFCFlowController(serial_connection=transport)
+    with patch("furnace.controller.time.sleep"):
+        valve = flow.set_gas_solenoid(1, True)
+    # The board applied the first write; the second (same coil state) got the echo.
+    assert valve["verified"] is True
+    assert transport.lost_relay_replies == 1
+    assert transport.channel_state(8)["solenoid_open"] is True
+    assert flow.link_counts["relay"] == {"exchanges": 1, "tries": 2, "lost": 1}
+    assert flow.probe_gas_relay() is True
+    assert flow.link_counts["relay"] == {"exchanges": 2, "tries": 3, "lost": 1}

@@ -87,6 +87,17 @@ test("the Overview updates in place, so a state update keeps every button", asyn
   assert.match(page.root.textContent, /Robotwarning.*Hot/);
 });
 
+test("a device held by an agent session names the agent holder", () => {
+  const holder = "agent-chip-transfer-olares@olares-0123456789ab";
+  const snapshot = { value: { services: [{ id: "robot", phase: "ready" }], control: [{ device: "robot", mine: false, state: "held", holder }] } };
+  const page = mount(snapshot);
+  const robotRow = () => page.root.all().find(node => node.className === "lc-row" && node.textContent.startsWith("Robot"));
+  assert.equal(robotRow().children[1].textContent, holder);
+  snapshot.value = { ...snapshot.value, control: [{ device: "robot", mine: false, state: "held", holder: "console-control-ab" }] };
+  page.refresh();
+  assert.equal(robotRow().children[1].textContent, "Console (other page)");
+});
+
 test("empty cards, free holders and info levels are hidden", async () => {
   const snapshot = { value: { services: [{ id: "robot", phase: "ready" }], control: [] } };
   const page = mount(snapshot);

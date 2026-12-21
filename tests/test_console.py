@@ -748,6 +748,26 @@ def test_an_unconfigured_service_stays_not_configured_across_refreshes():
 AGENT = "agent-bench"
 
 
+def test_agent_holder_names_the_user_and_host_when_the_take_sends_them(rig):
+    response = rig.client.post(
+        "/lab/api/console/control/stage/take",
+        json={},
+        headers={**headers(AGENT), "X-MG400-Agent-User": "bruce@olares"},
+    )
+    holder = response.get_json()["control"]["holder"]
+    assert re.fullmatch(r"agent-bench-bruce@olares-[0-9a-f]{12}", holder)
+    assert rig.devices["stage"].holder == holder
+    post(rig, "control/stage/release", page=AGENT)
+    # An invalid label is left out: the old identity form still works.
+    response = rig.client.post(
+        "/lab/api/console/control/stage/take",
+        json={},
+        headers={**headers(AGENT), "X-MG400-Agent-User": "a b@c"},
+    )
+    assert re.fullmatch(r"agent-bench-[0-9a-f]{12}", response.get_json()["control"]["holder"])
+    post(rig, "control/stage/release", page=AGENT)
+
+
 def test_agent_page_idles_after_10_min_and_the_console_renews_its_leases(rig, monkeypatch):
     monkeypatch.setattr(console_module, "WATCH_INTERVAL_S", 0.01)
     stage = rig.devices["stage"]

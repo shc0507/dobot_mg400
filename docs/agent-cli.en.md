@@ -12,8 +12,10 @@ Services retain Stop, 1 controller per device, furnace caps, robot speed and ala
 
 ## Sessions and control
 
-- `--session NAME` selects the agent session. The default is `main`. The console page is `agent-NAME`, and the holder on the Overview **Control** card is `agent-NAME-<12 hex>`.
-- Use 1 session for each agent. Calls with the same session share control.
+- `--session NAME` selects the agent session. Without `--session`, the CLI uses the environment variable `MG400_AGENT_SESSION`. Without that variable, the session is `USER.HOST`: the operating-system user and the short host name. The console page is `agent-NAME`.
+- Under `sudo labctl`, `USER` is the user who ran `sudo` (`SUDO_USER`). `sudo` usually removes `MG400_AGENT_SESSION`, so give `--session` with `sudo`.
+- The lease holder is `agent-NAME-USER@HOST-<12 hex>`. The Overview **Control** card, `labctl all session` and the services show this holder. Without the label (an older `labctl` or Console), the holder is `agent-NAME-<12 hex>`. `USER@HOST` is a label only. It does not change who can take or release a device.
+- Use 1 session for each agent. Calls with the same session share control, also from different users. Give each agent a distinct name, for example `--session chip-transfer-mark`. Agents of 1 user on 1 computer share the default session.
 - `labctl <device> take` takes control through the AI Chemistry Console. The console holds the lease between calls and renews it every 1 second.
 - The console releases the session's devices after 10 minutes without a call from the session. A release of the robot disables the arm first. A release of the stage stops the stage first.
 - `labctl <device> release` releases 1 device. `labctl all release` releases every device of the session.

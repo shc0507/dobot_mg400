@@ -209,7 +209,9 @@
       const configured = (card && card.phase !== "unconfigured") || (snapshot?.console?.demo === true && row.device !== "microscope");
       // A free device shows no holder line.
       let holder = configured ? card?.lease_holder || "" : t("chip.unconfigured");
-      if (session) holder = session.mine ? t("control.thisPage") : t("control.console");
+      // An agent session names its holder: agent-<session>[-<user>@<host>]-<12 hex>.
+      const agent = typeof session?.holder === "string" && session.holder.startsWith("agent-");
+      if (session) holder = session.mine ? t("control.thisPage") : agent ? session.holder : t("control.console");
       row.mine = Boolean(session?.mine && session.state === "held");
       setText(row.holder, holder);
       row.holder.hidden = !holder;

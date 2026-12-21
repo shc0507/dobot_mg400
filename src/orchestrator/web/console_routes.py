@@ -136,7 +136,8 @@ def console_blueprints(service, prefix):
     @blueprint.post("/api/console/control/<name>/take")
     def take(name):
         _empty()
-        return jsonify(control=console().take(_device(name), _page()))
+        owner = request.headers.get("X-MG400-Agent-User")
+        return jsonify(control=console().take(_device(name), _page(), owner))
 
     @blueprint.post("/api/console/control/<name>/release")
     def release(name):

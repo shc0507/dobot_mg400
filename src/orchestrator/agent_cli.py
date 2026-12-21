@@ -18,6 +18,7 @@ from .agent import (
     DO_TIMEOUT_S,
     Agent,
     Unreachable,
+    default_session,
     exit_code,
     failure,
     parse_params,
@@ -73,8 +74,9 @@ def _parser():
     for item, default in ((common, None), (late, argparse.SUPPRESS)):
         item.add_argument(
             "--session",
-            default="main" if default is None else default,
-            help="Agent session name (page agent-NAME)",
+            default=default,
+            help="Agent session name (page agent-NAME). Default: MG400_AGENT_SESSION, "
+            "else USER.HOST",
         )
         item.add_argument("--url", default=DEFAULT_URL if default is None else default)
     send = _Parser(add_help=False)
@@ -453,7 +455,7 @@ def main(argv=None, *, out=None, agent_factory=Agent):
     out = sys.stdout if out is None else out
     try:
         args = _parser().parse_args(argv)
-        agent = agent_factory(args.url, args.session)
+        agent = agent_factory(args.url, args.session or default_session())
         with _interrupts():
             result = dispatch(agent, args)
     except UsageError as error:

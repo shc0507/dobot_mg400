@@ -1481,3 +1481,15 @@ def test_other_agent_commands_still_need_valid_settings(ctl, capsys):
     assert ctl.call("robot", "state") == 1
     assert "Cannot start recipe command" in capsys.readouterr().err
     ctl.execvpe.assert_not_called()
+
+
+def test_sudo_agent_commands_name_the_sudo_user_and_session(ctl, monkeypatch):
+    monkeypatch.setenv("SUDO_USER", "alice")
+    monkeypatch.setenv("MG400_AGENT_SESSION", "chip-transfer")
+    assert ctl.call("robot", "state") == 0
+    environment = ctl.execvpe.call_args.args[2]
+    assert environment["MG400_AGENT_USER"] == "alice"
+    assert environment["MG400_AGENT_SESSION"] == "chip-transfer"
+    # Recipe commands do not get the agent labels.
+    assert ctl.call("runs") == 0
+    assert "MG400_AGENT_USER" not in ctl.execvpe.call_args.args[2]

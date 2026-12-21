@@ -5,7 +5,9 @@ import io
 import json
 import os
 import threading
+import urllib.error
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from werkzeug.serving import make_server
@@ -895,6 +897,47 @@ def test_sessions_are_checked():
     with pytest.raises(ValueError):
         Agent(session="a b", settings={})
     assert Agent(session="bench-1", settings={}).page == "agent-bench-1"
+
+
+def test_owner_and_default_session_name_the_user_and_short_host(monkeypatch):
+    monkeypatch.setattr(agent_module.socket, "gethostname", lambda: "olares.lab.example")
+    monkeypatch.setattr(agent_module.getpass, "getuser", lambda: "bruce")
+    assert agent_module.owner({}) == "bruce@olares"
+    # sudo labctl names the person who ran sudo; unsafe characters become _.
+    assert agent_module.owner({"MG400_AGENT_USER": "a b/c" + "x" * 20}) == "a_b_cxxxxxxxxxxx@olares"
+    assert agent_module.default_session({}) == "bruce.olares"
+    assert agent_module.default_session({"MG400_AGENT_SESSION": "bench"}) == "bench"
+    monkeypatch.setattr(agent_module.getpass, "getuser", Mock(side_effect=KeyError("uid")))
+    assert agent_module.owner({}) == "unknown@olares"
+
+
+def test_requests_send_the_owner_label(monkeypatch):
+    seen = {}
+
+    class Opener:
+        def open(self, request, timeout):
+            seen.update(request.headers)
+            raise urllib.error.URLError("offline")
+
+    http = agent_module.Http("http://console.invalid/lab/", "agent-t", owner="bruce@olares")
+    http.opener = Opener()
+    with pytest.raises(agent_module.Unreachable):
+        http.request("api/console/heartbeat", {})
+    assert seen["X-mg400-client"] == "agent-t"
+    assert seen["X-mg400-agent-user"] == "bruce@olares"
+
+
+def test_cli_session_defaults_to_the_environment_then_user_and_host(monkeypatch):
+    sessions = []
+
+    def factory(url, session):
+        sessions.append(session)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(agent_cli, "default_session", lambda: "bruce.olares")
+    agent_cli.main(["robot", "state"], out=io.StringIO(), agent_factory=factory)
+    agent_cli.main(["robot", "state", "--session", "x"], out=io.StringIO(), agent_factory=factory)
+    assert sessions == ["bruce.olares", "x"]
 
 
 def test_unreachable_console_read_exits_1():

@@ -35,6 +35,29 @@ IDENTITY_READ_TIMEOUT_SECONDS = 1.0
 IDENTITY_READ_TOTAL_SECONDS = 6.0
 # Do not start a read with less listening time than this left before the total cap.
 IDENTITY_READ_MIN_SECONDS = 0.2
+# Raw reads search the MFCW dialect for more read commands. Only "R" plus 2 capital letters,
+# never with data, and never a name that could mean reset, defaults, calibration, zero or run.
+RAW_READ_COMMAND = re.compile(r"R[A-Z]{2}")
+RAW_READ_DENYLIST = frozenset(
+    {
+        "RST",
+        "RES",
+        "RSE",
+        "RSS",
+        "REB",
+        "RBT",
+        "RDF",
+        "RDE",
+        "RCL",
+        "RCA",
+        "RZP",
+        "RZR",
+        "RZE",
+        "RUN",
+    }
+)
+RAW_READ_TIMEOUT_SECONDS = (0.3, 2.0)
+RAW_READ_ATTEMPTS = (1, 2)
 # CAP's SetGas waits 80 ms after each ASCII write before another bus command.
 FLOW_WRITE_SETTLE_SECONDS = 0.08
 FLOW_VALVE_SLAVE_ADDRESS = 4
@@ -544,9 +567,41 @@ class MFCFlowController:
         unit_id = self._unit_id(unit_id)
         if command not in IDENTITY_COMMANDS:
             raise ValueError(f"Identity reads are {', '.join(IDENTITY_COMMANDS)}")
+        return self._raw_read(unit_id, command, timeout, 1)
+
+    @staticmethod
+    def check_raw_read(command, timeout, attempts):
+        """Refuse a raw read that is not R + 2 capital letters, is denylisted, or is unbounded."""
+        if not isinstance(command, str) or not RAW_READ_COMMAND.fullmatch(command):
+            raise ValueError(f"Raw read {command!r} must be R and 2 capital letters, without data")
+        if command in RAW_READ_DENYLIST:
+            raise ValueError(f"Raw read {command} is on the denylist")
+        low, high = RAW_READ_TIMEOUT_SECONDS
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+            raise ValueError("Raw read timeout must be a number")
+        if not low <= timeout <= high:
+            raise ValueError(f"Raw read timeout must be {low} to {high} s")
+        low, high = RAW_READ_ATTEMPTS
+        if (
+            isinstance(attempts, bool)
+            or not isinstance(attempts, int)
+            or not low <= attempts <= high
+        ):
+            raise ValueError(f"Raw read attempts must be {low} to {high}")
+
+    def read_raw_command(self, unit_id, command, timeout=0.6, attempts=1):
+        """Send one whitelisted read (``^R[A-Z]{2}$``, no data) and return the raw reply.
+
+        The result has the same fields as ``read_identity_command``. Never sends data.
+        """
+        unit_id = self._unit_id(unit_id)
+        self.check_raw_read(command, timeout, attempts)
+        return self._raw_read(unit_id, command, float(timeout), attempts)
+
+    def _raw_read(self, unit_id, command, timeout, attempts):
         result = dict(command=command, reply=None, raw=None, status=None, data=None, error=None)
         try:
-            body = self._exchange(unit_id, command, timeout=timeout, attempts=1)
+            body = self._exchange(unit_id, command, timeout=timeout, attempts=attempts)
         except RuntimeError as error:
             rejected = str(error).endswith("(NG response)")
             result.update(reply="rejected" if rejected else "error", error=str(error))

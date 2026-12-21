@@ -26,7 +26,7 @@ from labkit.lease import validate_client
 
 from .config import FurnaceConfig
 from .controller import Furnace, MFCFlowController
-from .service import FurnaceService
+from .service import MFC_RAW_READ_MAX_COMMANDS, FurnaceService
 from .sim import FurnaceSerial, MFCSerial
 from .state import StateStore
 
@@ -62,8 +62,8 @@ class FurnaceWebService:
         self._background = True
         self._started = False
         self._start_attempted = False
-        self._identity_lock = threading.Lock()
-        self._identity_thread = None
+        self._read_lock = threading.Lock()
+        self._read_thread = None
 
     def start(self, *, background=True):
         self._background = background
@@ -128,6 +128,17 @@ class FurnaceWebService:
             "inspect_gas_flow": {"channel_index": parameter("integer", minimum=0, maximum=2)},
             "probe_gas_box": {},
             "read_mfc_identity": {"channel_index": parameter("integer", minimum=0, maximum=2)},
+            "read_mfc_raw": {
+                "channel_index": parameter("integer", minimum=0, maximum=2),
+                "commands": parameter(
+                    "array",
+                    minItems=1,
+                    maxItems=MFC_RAW_READ_MAX_COMMANDS,
+                    items=parameter("string", pattern="^R[A-Z]{2}$"),
+                ),
+                "timeout": number(minimum=0.3, maximum=2),
+                "attempts": parameter("integer", minimum=1, maximum=2),
+            },
             "acknowledge": {},
         }
         required = {
@@ -136,6 +147,7 @@ class FurnaceWebService:
             "set_gas_flow": ["channel_index", "flow_percent"],
             "set_gas_valve": ["channel_index", "open"],
             "inspect_gas_flow": ["channel_index"],
+            "read_mfc_raw": ["channel_index", "commands"],
         }
         return describe(
             service="furnace",
@@ -258,6 +270,9 @@ class FurnaceWebService:
             elif action == "read_mfc_identity":
                 self._start_identity_read(serial, args, client)
                 return str(serial)
+            elif action == "read_mfc_raw":
+                self._start_raw_read(serial, args, client)
+                return str(serial)
             else:
                 self.lifecycle.inspect_gas_flow(args["channel_index"], client=client)
         except (ValueError, ServiceError) as error:
@@ -279,36 +294,77 @@ class FurnaceWebService:
         with self.lifecycle.lease.control(client, require_holder=holder):
             return self._execute(action, args, client)
 
-    def _start_identity_read(self, serial, args, client):
+    def _start_background_read(self, serial, action, args, client, check, read, message):
         """Check now, then read in the background: the route holds the lease lock meanwhile.
 
-        The reads last up to 6 s; holding the lease lock that long would delay the
-        holder's renewals past the lease time.
+        Identity reads last up to 6 s and raw read batches several minutes; holding the
+        lease lock that long would delay the holder's renewals past the lease time.
+        Only 1 MFC read runs at a time.
         """
-        channel = args.get("channel_index")
-        with self._identity_lock:
-            if self._identity_thread is not None and self._identity_thread.is_alive():
-                raise ServiceError(409, "An MFC identity read is running. Wait for its result.")
-            self.lifecycle.check_mfc_identity_read(channel)
+        with self._read_lock:
+            if self._read_thread is not None and self._read_thread.is_alive():
+                raise ServiceError(409, "An MFC read is running. Wait for its result.")
+            check()
 
             def run():
-                action = "read_mfc_identity"
                 try:
-                    flow = self.lifecycle.read_mfc_identity(channel, client=client)
+                    flow = read()
                 except Exception as error:
                     self._finish(serial, action, client, "failed", str(error), args)
                     return
-                self._finish(
-                    serial, action, client, "ok", self._identity_message(flow, channel), args
-                )
+                text = message(flow)
+                result, text = text if isinstance(text, tuple) else ("ok", text)
+                self._finish(serial, action, client, result, text, args)
 
             if self._background:
-                self._identity_thread = threading.Thread(
-                    target=run, name="furnace-mfc-identity", daemon=True
+                self._read_thread = threading.Thread(
+                    target=run, name="furnace-mfc-read", daemon=True
                 )
-                self._identity_thread.start()
+                self._read_thread.start()
                 return
         run()
+
+    def _start_identity_read(self, serial, args, client):
+        channel = args.get("channel_index")
+        self._start_background_read(
+            serial,
+            "read_mfc_identity",
+            args,
+            client,
+            lambda: self.lifecycle.check_mfc_identity_read(channel),
+            lambda: self.lifecycle.read_mfc_identity(channel, client=client),
+            lambda flow: self._identity_message(flow, channel),
+        )
+
+    def _start_raw_read(self, serial, args, client):
+        params = dict(
+            channel=args["channel_index"],
+            commands=args["commands"],
+            timeout=args.get("timeout", 0.6),
+            attempts=args.get("attempts", 1),
+            client=client,
+        )
+        self._start_background_read(
+            serial,
+            "read_mfc_raw",
+            args,
+            client,
+            lambda: self.lifecycle.check_mfc_raw_read(**params),
+            lambda: self.lifecycle.read_mfc_raw(**params),
+            self._raw_message,
+        )
+
+    @staticmethod
+    def _raw_message(flow):
+        summary = flow.get("mfc_raw_read") or {}
+        answered = ", ".join(f"{read['command']} {read['raw']}" for read in summary["answered"])
+        text = (
+            f"MFC {summary['unit_id']:02d} raw read: {summary['sent']} of "
+            f"{summary['requested']} sent, answered: {answered or 'none'}"
+        )
+        if summary.get("stop_reason"):
+            return "failed", f"{text}; stopped: {summary['stop_reason']}"
+        return "ok", text
 
     @staticmethod
     def _identity_message(flow, channel=None):

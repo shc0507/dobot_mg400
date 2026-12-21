@@ -154,6 +154,15 @@ The result is in `flow.gas_channels[].identity`: `full_scale_sccm`, `serial_numb
 `full_scale_sccm` is set only when `RFK` answers in the A-protocol format, a decimal number in sccm such as `+00100.00`. Otherwise it is `null`, and the Console shows the full scale as unknown.
 An MFC does not answer a command that it does not support. A silent identity read does not change `flow.gas_box`. A new gas box connection clears `identity`.
 
+### Raw MFC reads
+
+`read_mfc_raw` sends a list of read commands to 1 MFC, to search the MFC command set for more read commands. Parameters: `channel_index` (`0` to `2`), `commands` (`1` to `700` items), `timeout` (`0.3` to `2` s, default `0.6`), and `attempts` (`1` or `2`, default `1`).
+Each command must be `R` and 2 capital letters, without data. The service refuses these commands, which could mean reset, defaults, calibration, zero, or run: `RST`, `RES`, `RSE`, `RSS`, `REB`, `RBT`, `RDF`, `RDE`, `RCL`, `RCA`, `RZP`, `RZR`, `RZE`, and `RUN`. It never sends a write.
+The command needs the control lease and a connected gas box. The service refuses it while a sequence runs or cools, while a gas target is above `0` %, or while a valve is open. The Console does not show it, and Agent Connect does not offer it.
+An `RFR` control read goes before the first command, before every 20th command, and after the last command. The batch stops when a control read gets no answer, on a stop, when the lease is lost, on a new gas box connection, or when gas starts.
+The command returns before the batch finishes. A batch of `700` commands at `0.6` s and 1 try lasts about 7 min. It runs outside the operation lock and the lease lock. Only 1 MFC read (raw or identity) runs at a time.
+`flow.mfc_raw_read` shows the last batch: `state` (`running`, `done`, or `stopped`), `unit_id`, `requested`, `sent`, `stop_reason`, and `answered` (each reply that is not silent). The `MFC raw read` event has every reply and every control read. `last_command` is `failed` when the batch stopped early.
+
 ## Microscope recording
 
 While you hold the microscope control lease, start recording on the microscope card of the same workspace. Or use **Record next furnace sequence** to arm recording of the next furnace sequence.
@@ -242,7 +251,7 @@ All paths follow the configured base prefix.
 | `GET /api/state` | Furnace, sequence, and gas state |
 | `GET /api/events` | Service events after sequence number `since` |
 | `POST /api/heartbeat`, `POST /api/renew`, `POST /api/release` | Acquire, renew, or release the contract lease |
-| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, `probe_gas_box`, `read_mfc_identity`, or `acknowledge` |
+| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, `probe_gas_box`, `read_mfc_identity`, `read_mfc_raw`, or `acknowledge` |
 | `POST /api/stop` | Stop heat and gas, and cancel the sequence. With `gas_channel`, stop only that gas channel |
 
 `POST /api/stop` accepts an optional `wait_s` from `0` to `15`. The furnace service repeats the stop until the stop is confirmed, the service locks, or `wait_s` ends. It returns `stop` and `state`.

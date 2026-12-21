@@ -128,7 +128,7 @@ Changing only its hold duration or later steps preserves the current output sett
 Accepted edits are persisted, including future gas plans.
 
 The gas area names each gas as its MFC reports it: O2 (oxygen), H2 (hydrogen, flammable), or Ar (argon). Until the MFC answers, the row shows the configured label.
-Each row shows the setpoint apart from the measured flow. A measured flow shows the percent, the MFC reply status, and the reply time. A flow controller that does not answer shows not readable (unverified). A channel that was not read yet shows unverified.
+Each row shows the setpoint and the measured flow in separate columns. A measured flow shows the percent. Its tooltip gives the MFC reply status and the reply time. A flow controller that does not answer shows **No reply**. A channel that was not read yet shows —.
 In `flow.gas_channels[]`, `readback` is `null` (not read yet), `measured` (the MFC answered), or `unverified` (the MFC did not answer, or no read since a stop). A measurement sets `actual_percent`, `controller_status`, and `measured_at` (Unix time). `mfc_gas_name` is the name from `RGN`. `target_percent` is the setpoint.
 **Send flow** applies the entered percent.
 **Stop all gas** sends `POST /api/stop` `{"gas_channel": N}` for each channel. It stops all gas channels and does not require control.

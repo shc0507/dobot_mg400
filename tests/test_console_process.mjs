@@ -443,18 +443,22 @@ test("a confirmation takes the focus, has a coral Confirm, and Esc gives the foc
   assert.equal(calls.filter(call => call[0] === "relay").length, 0);
 });
 
-test("gas text is amber only when the flow or the valve is not confirmed", async () => {
+const gasCells = (root, kind) => [0, 1, 2].map(channel => role(root, `gas-${kind}-${channel}`));
+
+test("gas values are amber only when the flow is not readable or the valve is not echoed; open is blue", async () => {
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "Ar", actual_percent: 10, readback: "measured" }, { channel_index: 1, gas_name: "H2" },
-    { channel_index: 2, gas_name: "N2", actual_percent: 0, readback: "measured" } ],
+    { channel_index: 0, gas_name: "Ar", actual_percent: 10, readback: "measured", controller_status: "N" }, { channel_index: 1, gas_name: "H2", readback: "unverified" },
+    { channel_index: 2, gas_name: "N2", actual_percent: 0, readback: "measured", controller_status: "N" } ],
     gas_valves: [{ channel_index: 0, open: true, verified: true }, { channel_index: 1, open: false, verified: true }, { channel_index: 2, open: false, verified: false }] };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
-  const states = walk(root).filter(node => node.className.startsWith("pr-gas-state"));
-  assert.deepEqual(states.map(node => node.className), ["pr-gas-state", "pr-gas-state pr-doubt", "pr-gas-state pr-doubt"]);
+  assert.deepEqual(gasCells(root, "flow").map(node => node.className), ["pr-gas-value", "pr-gas-value pr-doubt", "pr-gas-value"]);
+  assert.deepEqual(gasCells(root, "valve").map(node => node.className), ["pr-gas-value pr-on", "pr-gas-value", "pr-gas-value pr-doubt"]);
+  assert.deepEqual(gasCells(root, "valve").map(node => node.ownText), ["Open", "Closed", "Closed"]);
+  assert.equal(gasCells(root, "valve")[2].getAttribute("title"), "The gas relay did not echo this state.");
 });
 
-test("a silent MFC shows its flow as not readable, apart from a flow not read yet and a measured flow", async () => {
+test("gas rows show the setpoint and measured flow as numbers; a silent MFC says No reply, a channel not read shows a dash", async () => {
   const at = 1766190577;
   const flow = { connected: true, gas_channels: [
     { channel_index: 0, gas_name: "Ar", readback: "unverified", target_percent: 20 }, { channel_index: 1, gas_name: "H2", readback: null },
@@ -462,18 +466,34 @@ test("a silent MFC shows its flow as not readable, apart from a flow not read ye
     gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
-  const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
   const time = new Date(at * 1000).toTimeString().slice(0, 8);
-  assert.deepEqual(states, [
-    "flow not readable (unverified) · setpoint 20.0 % · valve closed · full scale unknown",
-    "flow unverified · valve closed · full scale unknown",
-    `measured -1.10 % (normal, ${time}) · setpoint 0.0 % · valve closed · full scale unknown`]);
+  assert.deepEqual(gasCells(root, "set").map(node => node.ownText), ["20.0", "—", "0.0"]);
+  assert.deepEqual(gasCells(root, "flow").map(node => node.ownText), ["No reply", "—", "-1.10"]);
+  assert.deepEqual(gasCells(root, "flow").map(node => node.getAttribute("title")),
+    ["The MFC does not answer the flow read.", "Not read yet", `Measured at ${time} · MFC status: normal`]);
+  // No explanatory sentence about unverified flow, valves or full scale in the gas rows.
+  const text = walk(root).map(node => node.ownText).join("\n");
+  for (const gone of ["unverified", "not confirmed", "full scale", "valve unknown", "No samples"]) assert.equal(text.includes(gone), false, gone);
 });
 
-test("full scale shows sccm when RFK answered, otherwise unknown, with each raw reply", async () => {
+test("an MFC alarm shows loud next to the measured flow", async () => {
+  const flow = { connected: true, gas_channels: [
+    { channel_index: 0, gas_name: "O2", actual_percent: 3, readback: "measured", controller_status: "A" },
+    { channel_index: 1, gas_name: "H2", actual_percent: 0, readback: "measured", controller_status: "Z" }, { channel_index: 2, gas_name: "Ar" } ] };
+  const base = statusBody();
+  const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
+  const [alarm, zero] = gasCells(root, "flow");
+  assert.equal(alarm.ownText, "3.00 alarm");
+  assert.equal(alarm.className, "pr-gas-value pr-bad");
+  assert.equal(zero.className, "pr-gas-value pr-doubt");
+});
+
+test("MFC identity is hidden until it is read, then shows folded with full scale and each raw reply", async () => {
+  const fresh = await load();
+  assert.equal(role(fresh.root, "group-mfc-identity").hidden, true);
   const read = (command, reply, raw = null) => ({ command, reply, raw });
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "O2", identity: { full_scale_sccm: 500, reads: {
+    { channel_index: 0, gas_name: "O2", identity: { full_scale_sccm: 500, serial_number: "AB12", reads: {
       RFK: read("RFK", "answered", "N+00500.00"), RSR: read("RSR", "answered", "NAB12"), RGT: read("RGT", "silent") } } },
     { channel_index: 1, gas_name: "H2", identity: { full_scale_sccm: null, reads: {
       RFK: read("RFK", "rejected", "NG"), RSR: read("RSR", "error"), RGT: read("RGT", "skipped") } } },
@@ -481,11 +501,13 @@ test("full scale shows sccm when RFK answered, otherwise unknown, with each raw 
     gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
-  const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
-  assert.deepEqual(states.map(text => text.split(" · ").at(-1)), [
-    "full scale 500 sccm (RFK N+00500.00, RSR NAB12, RGT no reply)",
-    "full scale unknown (RFK NG, RSR error, RGT not sent)",
-    "full scale unknown"]);
+  const group = role(root, "group-mfc-identity");
+  assert.equal(group.hidden, false);
+  assert.equal(group.open, false);
+  const rows = walk(group).filter(node => node.className === "pr-identity-row").map(node => node.children.map(child => child.ownText));
+  assert.deepEqual(rows, [
+    ["O2", "Full scale 500 sccm · serial AB12", "RFK N+00500.00 · RSR NAB12 · RGT no reply"],
+    ["H2", "Full scale unknown", "RFK NG · RSR error · RGT not sent"]]);
 });
 
 test("gas names come from the MFC when it reports them, and H2 is named as flammable hydrogen", async () => {
@@ -520,7 +542,10 @@ test("a lost controller link shows its time and hides Connect", async () => {
   assert.equal(warning.hidden, false);
   const time = new Date(lostAt * 1000).toTimeString().slice(0, 8);
   assert.equal(warning.ownText, `Controller link lost at ${time}. The readings are old. The service reconnects when the cable is back.`);
+  assert.equal(warning.className, "pr-alert");
   assert.equal(role(root, "connect").hidden, true);
+  // The last readings before the loss dim like stale data.
+  assert.match(walk(root).find(node => node.className.startsWith("pr-tile-value pr-tone-pv")).className, /pr-stale/);
 });
 
 test("old data dims the readings and the chart; a sent command shows its button label", async () => {
@@ -599,9 +624,8 @@ test("Close shuts 1 gas channel without control; the gas rows show the valve sta
   const { root, calls, notices } = await load({ owns: [], status });
   const text = walk(root).map(node => node.ownText);
   assert.ok(text.includes("Ramp °C/min") && text.includes("5.0"));
-  assert.ok(text.some(value => value.includes("· valve open · ")));
-  assert.ok(text.some(value => value.includes("· valve closed (not confirmed) · ")));
-  assert.ok(text.some(value => value.includes("· valve unknown · ")));
+  assert.deepEqual(gasCells(root, "valve").map(node => node.ownText), ["Open", "Closed", "—"]);
+  assert.equal(gasCells(root, "valve")[2].getAttribute("title"), "Valve state unknown");
   assert.equal(role(root, "send-flow-1").disabled, true);
   role(root, "close-gas-1").click();
   await flush();
@@ -697,8 +721,9 @@ test("recording errors show, and the snapshot and recording helpers follow the s
   assert.deepEqual(logic.logic.recordingParams({ mode: "live", interval: "", fps: "30" }), { mode: "live", output_fps: 30 });
   assert.throws(() => logic.logic.recordingParams({ mode: "time_lapse", interval: "0", fps: "1" }));
   assert.throws(() => logic.logic.recordingParams({ name: "x".repeat(81), mode: "live", fps: "1" }));
-  assert.deepEqual(logic.logic.valveState({ open: false, verified: true }), { key: "valve.closed" });
-  assert.deepEqual(logic.logic.valveState(null), { key: "valve.unknown" });
+  assert.deepEqual(logic.logic.valveState({ open: false, verified: true }), { key: "valve.closed", confirmed: true });
+  assert.deepEqual(logic.logic.valveState({ open: true }), { key: "valve.open", confirmed: false });
+  assert.deepEqual(logic.logic.valveState(null), { key: null, confirmed: false });
   const status = statusBody();
   status.microscope.recording = { status: "failed", error: "Camera stream ended." };
   const { root } = await load({ status });
@@ -1111,7 +1136,7 @@ test("a slow step or end gas shows a warning line", async () => {
     warning: { code: "step_slow", step_index: 0, target_c: 300, minutes: 30, message: "x" } };
   const { root } = await load({ status });
   assert.equal(role(root, "seq-warning").hidden, false);
-  assert.equal(role(root, "seq-warning").className, "pr-warn");
+  assert.equal(role(root, "seq-warning").className, "pr-alert");
   assert.match(role(root, "seq-warning").textContent, /Step 1 has not reached 300 °C after 30 min/);
   status.furnace.sequence.warning = { code: "end_gas_slow", end_gas_until_c: 40, hours: 12 };
   status.furnace.sequence.phase = "cooling";

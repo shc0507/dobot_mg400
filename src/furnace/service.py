@@ -477,7 +477,32 @@ class FurnaceService:
             self.events.add("warning", GAS_BOX_SILENT, source=source)
 
     def _note_valve_echo(self, valve):
-        self._note_gas_box(valve.get("verified") is True, "valve")
+        """Record a valve write. A lost echo alone does not make the box silent.
+
+        The driver already sent the coil write a second time. When that echo is lost too,
+        the no-change FC01 probe (2 tries) decides: the box is silent only when it is silent
+        as well. The valve itself stays unverified either way.
+        """
+        if valve.get("verified") is True or self._gas_box["state"] == "silent":
+            self._note_gas_box(valve.get("verified") is True, "valve")
+            return
+        self._probe_gas_box()
+
+    def _note_lost_reply(self, kind, command, tries, lost, answered):
+        """Driver callback: an MFC or relay exchange lost at least 1 reply."""
+        # A silent MFC read is not news (readback shows "unverified"); record a lost MFC
+        # reply only when a resend got the answer. Record every lost relay reply.
+        if kind == "mfc" and not answered:
+            return
+        self.events.add(
+            "info",
+            "Gas line reply lost",
+            link=kind,
+            command=command,
+            tries=tries,
+            lost=lost,
+            answered=answered,
+        )
 
     def _probe_gas_box(self):
         """Send the no-change relay probe. It never fails the service or locks it."""
@@ -512,6 +537,7 @@ class FurnaceService:
         if self._flow_controller is None:
             self.flow_port = serial_port(self.flow_port, "MG400_MFC_SERIAL")
             self._flow_controller = self._flow_factory(port=self.flow_port)
+            self._flow_controller.on_lost_reply = self._note_lost_reply
             self._gas_box = self._gas_box_unknown()
             self._forget_mfc_readings()
         if not self.flow_connected:
@@ -1065,6 +1091,8 @@ class FurnaceService:
                     ],
                     gas_valves=list(self._gas_valves.values()),
                     gas_box=self._gas_box,
+                    # Per link ("mfc", "relay"): exchanges, tries sent, tries without a reply.
+                    link_counts=getattr(self._flow_controller, "link_counts", None),
                     mfc_raw_read=self._mfc_raw_read,
                 )
             )

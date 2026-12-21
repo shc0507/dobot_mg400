@@ -1682,8 +1682,9 @@ def test_connect_flow_probes_the_gas_box_without_changing_any_output(lab):
     lab.mfc.echo_solenoids = False
     lab.mfc.requests.clear()
     flow = lab.service.connect_flow_controller(client="operator")
-    # The probe is 1 FC01 read on the relay board: no coil write and no MFC command.
-    assert list(lab.mfc.requests) == [bytes.fromhex("04 01 00 00 00 10 3D 93")]
+    # The probe is an FC01 read on the relay board (sent again 1 time when no reply came):
+    # no coil write and no MFC command.
+    assert list(lab.mfc.requests) == [bytes.fromhex("04 01 00 00 00 10 3D 93")] * 2
     assert all(lab.mfc.channel_state(unit)["solenoid_open"] is False for unit in GAS_UNITS)
     assert flow["gas_box"]["state"] == "silent"
     assert flow["gas_box"]["source"] == "probe"
@@ -1703,9 +1704,10 @@ def test_valve_echo_updates_the_gas_box_state(lab):
     assert lab.service.flow_status()["gas_box"]["state"] == "answering"
     lab.mfc.echo_solenoids = False
     flow = lab.service.set_gas_flow(0, 0, client="operator")
+    # The lost echo was resent; the FC01 probe that followed was silent too.
     assert flow["gas_box"] == dict(
         state="silent",
-        source="valve",
+        source="probe",
         checked_at=lab.clock.wall(),
         message="Gas box silent: no relay echo. Power cycle the gas box.",
     )
@@ -2002,3 +2004,31 @@ def test_a_silent_mfc_gets_one_setpoint_try_once_it_is_known_silent(lab):
     assert sfr() == 1
     # The commands still reached the MFC.
     assert lab.mfc.channel_state(7)["target_percent"] == 10
+
+
+def test_one_lost_relay_echo_is_no_silent_box(lab, monkeypatch):
+    monkeypatch.setattr(p.time, "sleep", lambda _delay: None)
+    lab.service.connect_flow_controller(client="operator")
+    # 1 lost echo: the resend answers.
+    lab.mfc.lose_relay_replies = 1
+    flow = lab.service.set_gas_valve(1, False, client="operator")
+    assert flow["gas_box"]["state"] == "answering"
+    assert flow["gas_valves"][1]["verified"] is True
+    assert flow["link_counts"]["relay"]["lost"] == 1
+    # 2 lost echoes: the valve is unverified, but the FC01 probe answers: still no alarm.
+    lab.mfc.lose_relay_replies = 2
+    flow = lab.service.set_gas_valve(2, False, client="operator")
+    assert flow["gas_box"]["state"] == "answering"
+    assert flow["gas_box"]["source"] == "probe"
+    assert flow["gas_valves"][2]["verified"] is False
+    assert flow["link_counts"]["relay"]["lost"] == 3
+    events = lab.service.events.since()["events"]
+    assert all("Gas box silent" not in event["message"] for event in events)
+    lost = [event["fields"] for event in events if event["message"] == "Gas line reply lost"]
+    assert [
+        (item["link"], item["tries"], item["lost"]) for item in lost if item["link"] == "relay"
+    ] == [
+        ("relay", 2, 1),
+        ("relay", 2, 2),
+    ]
+    assert not lab.service.status()["locked"]

@@ -139,6 +139,10 @@ A setpoint above `0` % but below `2` % of full scale is refused with a message, 
 A missing optional reply means unverified. It does not prove zero flow or a closed valve.
 `flow.gas_box` shows whether the gas relay board replies. `state` is `unknown` (not checked), `answering`, or `silent`. `source` is `probe` or `valve`.
 `connect_flow` and `probe_gas_box` send 1 Modbus FC01 read (coils 0 to 15) to the relay board. The read writes no coil, so it does not open a valve or change a flow. Each valve write also updates `gas_box` from its relay echo.
+A working box sometimes loses 1 relay reply:
+- When no byte comes back, the driver sends the same FC01 read or FC05 coil write 1 more time after `50` ms. FC05 sets an absolute coil state, so the second send cannot change more than the first. A partial or wrong reply is not sent again.
+- When the echo of a valve write is lost 2 times, the service sends the FC01 read (2 tries). The box is `silent` only when that read gets no reply too. Otherwise `gas_box` stays `answering` with `source` `probe`, and the valve stays unverified.
+- `flow.link_counts` counts the exchanges for each link (`mfc`, `relay`): `exchanges`, `tries` sent, and `lost` tries without a complete reply. The event **Gas line reply lost** records each relay exchange with a lost reply, and each MFC exchange in which a resend got the reply.
 A silent box still receives and executes valve commands, but sends no reply. Only a power cycle of the gas box clears this state. The Console shows **Gas box silent: no relay echo. Power cycle the gas box.** A silent box does not lock the service and does not stop gas.
 A transport or invalid-reply failure locks control. **Stop all gas** and `POST /api/stop` remain available.
 A failed controller read in the 1 s poll locks control only when `3` polls in a row fail. While the furnace is locked, the poll still reads PV, SV, and run state.

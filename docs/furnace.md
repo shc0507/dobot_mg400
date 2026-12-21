@@ -139,6 +139,10 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 缺少可选回复表示未验证，不证明流量为零或阀门已关。
 `flow.gas_box` 显示气体继电器板是否回复。`state` 为 `unknown`（未检查）、`answering`（有回复）或 `silent`（无回复）。`source` 为 `probe` 或 `valve`。
 `connect_flow` 和 `probe_gas_box` 向继电器板发送 1 次 Modbus FC01 读取（线圈 0 至 15）。读取不写任何线圈，不会打开阀门，也不改变流量。每次阀门写入也根据继电器回显更新 `gas_box`。
+正常工作的气体箱有时丢失 1 个继电器回复：
+- 没有收到任何字节时，驱动在 `50` ms 后再发送 1 次相同的 FC01 读取或 FC05 线圈写入。FC05 设定绝对线圈状态，因此第 2 次发送不会比第 1 次改变更多。不完整或错误的回复不再重发。
+- 阀门写入的回显丢失 2 次时，服务发送 FC01 读取（2 次尝试）。只有该读取也无回复时，气体箱才为 `silent`。否则 `gas_box` 保持 `answering`，`source` 为 `probe`，阀门保持未确认。
+- `flow.link_counts` 按链路（`mfc`、`relay`）计数：`exchanges`（交换次数）、`tries`（发送次数）和 `lost`（没有完整回复的尝试次数）。事件 **Gas line reply lost** 记录每个丢失回复的继电器交换，以及每个通过重发得到回复的 MFC 交换。
 无回复的气体箱仍接收并执行阀门命令，但不发送回复。只有给气体箱断电重启才能清除该状态。控制台显示 **Gas box silent: no relay echo. Power cycle the gas box.** 气体箱无回复不会锁定服务，也不会停止气体。
 通信失败或回复无效会锁定控制。**Stop all gas** 和 `POST /api/stop` 仍然可用。
 每 1 s 轮询读取控制器。连续 `3` 次读取失败才锁定控制。炉子锁定时，轮询仍读取 PV、SV 和运行状态。

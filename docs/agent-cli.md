@@ -149,6 +149,46 @@ Agent Connect 不提供配方派发。
 
 规划移动时，使用仓库外孪生建模目录的碰撞工具：`tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`、`descend X Y R --top Z`（首次接触时的法兰 Z）和 `pose X Y Z R`。
 
+## 芯片转移入口
+
+`scripts/bench/` 中的脚本在托盘和坩埚槽之间转移 1 片芯片，并检查托盘取片。每个脚本用 1 条命令完成工作。所有设备请求都经过 `labctl`。设置在 `config/chip_transfer.toml` 中。腕部相机模型和工具偏移来自 `config/cameras/wrist.json`。
+
+| 命令 | 工作 |
+| --- | --- |
+| `arm_status.py` | 只读状态：报警、使能状态、租约、位姿、关节、真空和管路压力、气管、位移台、炉子、芯片记录，以及阻止各命令的原因 |
+| `chip_transfer.py to-crucible [--chip X,Y]` | 托盘上的芯片放入槽中 |
+| `chip_transfer.py to-tray` | 槽中的芯片放到托盘空位 |
+| `chip_transfer.py resume` | 从安全位姿继续已停止的运行 |
+| `chip_transfer.py finish` | 工作结束：机械臂去使能并释放机器人 |
+| `pick_check.py [--count N]` | 在托盘上取片和放片，每次放片后拍 1 次 |
+
+在检出目录中用 `uv run python scripts/bench/<script>.py` 运行脚本，或用 `sudo -n /opt/mg400/scripts/bench/<script>.py` 运行已安装的副本。
+
+每次运行的规则：
+
+- 工作的第 1 次移动之前，脚本把控制器碰撞检测设为 5 级。此后机械臂保持使能，两次运行之间机器人租约保持持有。`finish` 或 `--finish` 选项在工作结束时让机械臂去使能并释放机器人，只做 1 次。
+- 每次移动都经过带孪生检查的 `labctl robot move`。只有 2 个接触区内的竖直段不做检查：槽上方 Z 40 或更低，以及托盘上方悬停高度或更低。脚本拒绝其他所有不做检查的移动、超过 20 的速度和低于 11.5 的 Z。
+- 持住的芯片在托盘上于法兰 Z 22.7 处松开，在槽中于法兰 Z 13.2 处松开。槽中的放置目标在中心线 +Y 方向 0.10 mm 处。
+- 位移台每次只移动 1 个轴。机械臂在路线的托盘一侧时，bottom 保持在 0.6 rot 或以上。槽中有芯片时，位移台以 0.4 rot/s 移动，否则以 0.6 rot/s 移动。
+- 每次移出位移台后，槽相机把坩埚与上一张参考图比较。近端角点移动超过 5 px 时，腕部相机重新配准槽。
+- 槽中不是我们的芯片先移到托盘空位，芯片记录把它列为外来芯片。脚本无法判断芯片归属时，以 `CHIP_UNKNOWN` 停止。机主随后给出 `--trench-chip ours` 或 `--trench-chip foreign`。
+- 起始位姿只比较 X、Y 和 Z。吸盘为空时不比较 R（J4）。槽相机测量持住芯片的偏转角，转动 R 加以修正。
+- 出现以下任一情况时，预检拒绝开始：控制器有报警；机械臂不在托盘观察位姿或 PARK；J4 超过 110 度；机械臂在托盘上方且 x 为 -90 或更小（气管会挂在立柱上）；位移台既不在内也不在外；Insert 超过 0.05 rot；炉子读数超过 50 C 或没有读数；吸盘有真空；或芯片记录显示吸盘上有芯片。
+
+输出和记录：
+
+- 每个设备请求打印为 `> labctl ...`。最后一行是 1 个 JSON 对象，含 `ok`、`outcome`（`done`、`refused`、`stopped`）、`chip_at`、`result`、`result_dir`、`stop`（`code`、`message`、`resume_allowed`、`held`、`safe_state_verified`）和 `timing_s`（每个阶段的时间和总时间）。
+- 退出码：0 完成；1 在任何改变之前拒绝；2 用法错误；3 已停止，且已读回安全状态；4 已停止，且安全状态未经核实（需要有人查看）。
+- 每次运行把 `log.json`、`calls.jsonl`（每个请求 1 行，含耗时）、`result.json` 和相机图像写入 `result_dir`，位于 `/home/olares/console-work/mark/investigations/bench-runs/<script>/<time>/` 下。芯片记录 `state.json` 和结果列表 `results.jsonl` 在 `bench-runs/chip_transfer/` 中。
+- `--dry-run` 读取实时的机器人、位移台和炉子状态，从该状态模拟整个流程，并打印各次移动，不发送任何命令。`--sim` 只使用模拟器。
+- `pick_check.py` 的 `result_dir` 中有名为 `STOP` 的文件时，检查在下一片芯片之前结束。
+
+限制：
+
+- 槽相机的测量模块不在仓库中。`[paths] trench_camera` 给出它的目录。该值为空时，`to-crucible`、`to-tray` 和 `resume` 以 `TRENCH_CAMERA_NOT_INSTALLED` 拒绝。以 root 运行的脚本拒绝其他用户可以修改的模块目录。
+- 孪生不显示真空气管和气体管。`[trench.approach]` 中的路径让机械臂从高处越过气体管。
+- 模拟器检查步骤顺序、拒绝和关节保护，不检查障碍物、相机读数或密封。
+
 ## 输出和退出码
 
 命令结果：

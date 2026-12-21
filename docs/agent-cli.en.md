@@ -149,6 +149,46 @@ The twin does not show all of the bench:
 
 To plan a move, use the collision tool of the twin authoring folder, outside the repository: `tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`, `descend X Y R --top Z` (the flange Z of the first contact) and `pose X Y Z R`.
 
+## Chip transfer entrypoints
+
+The scripts in `scripts/bench/` transfer 1 chip between the tray and the crucible trench, and check tray picks. Each script does its work with 1 command. Every device request goes through `labctl`. The settings are in `config/chip_transfer.toml`. The wrist camera model and the tool offset come from `config/cameras/wrist.json`.
+
+| Command | Work |
+| --- | --- |
+| `arm_status.py` | Read-only status: alarm, enable state, lease, pose, joints, vacuum and line pressure, air tube, stage, furnace, chip record, and what blocks each command |
+| `chip_transfer.py to-crucible [--chip X,Y]` | A tray chip to the trench |
+| `chip_transfer.py to-tray` | The trench chip to a free tray place |
+| `chip_transfer.py resume` | Continue a stopped run from a safe pose |
+| `chip_transfer.py finish` | The work is over: disable the arm and release the robot |
+| `pick_check.py [--count N]` | Picks and puts on the tray, with a look after each put |
+
+Run a script from the checkout with `uv run python scripts/bench/<script>.py`, or run the installed copy with `sudo -n /opt/mg400/scripts/bench/<script>.py`.
+
+Rules of each run:
+
+- Before the first move of the work, the script sets the controller collision detection to level 5. The arm then stays enabled and the robot lease stays held between runs. `finish`, or the `--finish` option, disables the arm and releases the robot 1 time at the end of the work.
+- Each move goes through `labctl robot move` with the twin check. Only vertical legs in 2 contact zones go without the check: over the trench at Z 40 or less, and over the tray at the hover height or less. The script refuses all other moves without the check, a speed over 20 and a Z under 11.5.
+- The held chip is released at flange Z 22.7 on the tray and at flange Z 13.2 in the trench. The place target in the trench is 0.10 mm +Y of the centre line.
+- The stage moves 1 axis at a time. While the arm is on the tray side of the route, bottom stays at 0.6 rot or more. With a chip in the trench, the stage moves at 0.4 rot/s, else at 0.6 rot/s.
+- After each stage-out, the trench camera compares the crucible with the last reference. The wrist camera registers the trench again when the near corners moved more than 5 px.
+- A trench chip that is not ours goes to a free tray place first. The chip record then lists it as foreign. When the script cannot tell whose chip it is, it stops with `CHIP_UNKNOWN`. The owner then gives `--trench-chip ours` or `--trench-chip foreign`.
+- The start pose is compared by X, Y and Z. R (J4) is not compared while the cup is empty. The trench camera measures the yaw of a held chip, and a turn of R corrects it.
+- The precheck refuses the start when: the controller has an alarm; the arm is not at the tray look pose or PARK; J4 is beyond 110 degrees; the arm is over the tray at x -90 or less (the air tube catches on the posts); the stage is neither in nor out; Insert is over 0.05 rot; the furnace reads over 50 C or gives no reading; the cup has vacuum; or the chip record shows a chip on the cup.
+
+Output and records:
+
+- Each device request is printed as `> labctl ...`. The last line is 1 JSON object with `ok`, `outcome` (`done`, `refused`, `stopped`), `chip_at`, `result`, `result_dir`, `stop` (`code`, `message`, `resume_allowed`, `held`, `safe_state_verified`) and `timing_s` (the time of each phase and the total).
+- Exit codes: 0 done; 1 refused before any change; 2 usage error; 3 stopped, and the safe state was read back; 4 stopped, and the safe state is not verified (a person must look).
+- Each run writes `log.json`, `calls.jsonl` (1 line for each request, with its duration), `result.json` and the camera frames to `result_dir`, under `/home/olares/console-work/mark/investigations/bench-runs/<script>/<time>/`. The chip record `state.json` and the result list `results.jsonl` are in `bench-runs/chip_transfer/`.
+- `--dry-run` reads the live robot, stage and furnace state, simulates the sequence from that state, and prints the moves. It sends no command. `--sim` uses only the simulator.
+- A file named `STOP` in the `result_dir` of `pick_check.py` ends the check before the next chip.
+
+Limits:
+
+- The measurement module of the trench camera is not in the repository. `[paths] trench_camera` gives its directory. When the value is empty, `to-crucible`, `to-tray` and `resume` refuse with `TRENCH_CAMERA_NOT_INSTALLED`. A script that runs as root refuses a module directory that another user can change.
+- The twin does not show the vacuum air tube or the gas tube. The path in `[trench.approach]` keeps the arm high over the gas tube.
+- The simulator checks the order of the steps, the refusals and the joint guards. It does not check obstacles, camera readings or seals.
+
 ## Output and exit codes
 
 A command result:

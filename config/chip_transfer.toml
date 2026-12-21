@@ -1,0 +1,158 @@
+# Chip transfer between the tray and the crucible trench, and the tray pick check.
+# Read by src/orchestrator/chip_transfer/config.py. Units: mm and degrees (arm), rot (stage),
+# hPa (line pressure gauge), s (waits), C (furnace). The wrist camera model and the tool (cup)
+# offset come from config/cameras/wrist.json, not from this file.
+
+[arm]
+speed_cap = 20              # largest move speed the tool sends (owner's supervised range 10-20)
+z_min = 11.5                # no flange target under this Z
+travel_z = 125.0            # travel height between the tray and PARK
+park = [291.60, -70.49]     # PARK XY at travel_z, stage side
+place_r = -90.0             # tool R over the trench
+near_xy_mm = 15.0           # a pose within this XY distance and near_z_mm of a named pose is at it;
+near_z_mm = 5.0             # R is not compared (J4 turns freely while the cup is empty)
+collision_level = 5         # controller collision detection level, set before each run
+
+[tray]
+look = [-39.0, -236.0, 163.8, -25.2]   # tray look pose (wrist camera over the tray)
+side = [-46.4, -286.3]      # tray side point of the route at travel_z
+side_r = -23.2              # tool R at the tray side point
+clear_z = 45.0              # travel height over the tray
+hover_z = 36.0              # lowest height that the twin check covers over the tray
+near_z = 25.0               # after a failed touch, the cup rises to this height
+touch_z = 23.0              # first touch height of the cup on a chip
+touch_low_z = 22.5          # lowest touch height (0.5 mm above the plate)
+touch_step = 0.25           # touch step down while the cup has free air
+scan = [0.5, -0.5, 1.0, -1.0, 1.5, -1.5]   # across-chip offsets after a touch without a seal
+release_z = 22.7            # flange Z where a held chip is let go on the tray
+chip_top_z = 22.51          # chip top under the cup (plate touch Z + chip thickness), vision locate height
+x_min = -90.0               # chips and drop places only at x > x_min (vacuum tube snags on the -X posts)
+reach_min = 200.0           # chips and drop places only at reach >= reach_min (J2 guard)
+chip_width = [3.1, 3.5]     # chip sizes that the trench takes
+chip_length = [7.0, 17.1]
+foreign_radius = 6.0        # a tray chip this near a recorded foreign chip is not ours
+drop_gap = 15.0             # a drop place keeps this distance from every chip centre
+drop_targets = [[-5.0, -232.0], [-30.0, -232.0], [-55.0, -260.0], [-5.0, -305.0], [-30.0, -300.0],
+                [20.0, -260.0], [-17.0, -246.0], [-42.0, -272.0], [8.0, -298.0], [-67.0, -246.0]]
+
+[route]
+tray_to_park = [[166.0, -249.9]]   # waypoints at travel_z between the tray side and PARK
+min_reach = 245.0           # a carry from a chip nearer than this goes out to carry_radius first
+carry_radius = 290.0
+
+[stage]
+out = [["bottom", 0.1101], ["top", 0.2854]]    # sequential moves to stage out (crucible at the arm)
+in = [["top", 2.0168], ["bottom", 2.3916]]     # sequential moves to stage in
+tolerance = 0.01
+in_bottom_min = 2.0         # stage in: bottom above this
+insert_max = 0.05           # Insert at or under this: crucible out of the furnace
+route_clear_bottom = 0.6    # the tray route is clear of the stage only with bottom >= this
+speed = 0.6                 # rot/s while the trench is empty
+trench_speed = 0.4          # rot/s while a chip lies in the trench (a chip slid at 0.6)
+overlap = true              # move the stage while the arm is on the tray route
+pause_s = 0.5
+
+[vacuum]
+seal_hpa = -400.0           # a touch under this keeps the chip
+hold_hpa = -350.0           # a held chip reads under this
+no_contact_hpa = -200.0     # over this nothing is under the cup
+free_air_min_hpa = -230.0   # suction on in free air reads over this
+vented_hpa = -25.0          # suction off: the cup has no vacuum over this
+start_max_hpa = -60.0       # the cup must read over this before a run
+drop_hpa = 60.0             # trench seal: gauge drop from free air
+vent_timeout_s = 18.0
+
+[trench]
+centre = [381.71, -91.12]   # trench centre (camera model frame)
+wide_y = [-93.65, -88.59]   # wide part of the trench, Y of the 2 rims
+zone_centre = [382.0, -90.6]
+zone_radius = 8.0           # unchecked moves over the trench only inside this circle
+checked_low = 40.0          # lowest twin-checked height over the trench
+taught = [0.354, 0.639]     # flange minus registered trench centre at place_r
+hover_z = 16.5              # held-chip measurement height
+release_z = 13.2            # flange Z where the chip is let go in the trench
+y_bias = 0.10               # place target, mm +Y of the trench centre line
+servo_z = 17.5              # cup servo height over a short chip
+servo_z_long = 18.5         # cup servo height over a chip of long_chip mm or more
+long_chip = 8.5
+zw_nominal = 12.5
+sy = -0.077                 # cup parallax, mm Y per mm Z
+k_nominal = 1.22            # cup reading response to a Y step
+k_range = [0.6, 1.6]
+max_step = 1.0
+max_total = 1.5
+tolerance = 0.10
+yaw_tolerance = 1.0
+yaw_max = 10.0
+yaw_turn_max = 20.0         # largest held-chip yaw that a turn of R corrects
+recover_top = 13.3          # first descent target with suction on
+recover_steps = [13.2, 13.1, 13.0, 12.9, 12.8]
+lift_z = 16.0
+pad_lip = 4.5
+rim_margin = 0.12
+seal_land = 1.2
+lip_range = [3.5, 5.6]
+thin_touch_z = 13.0
+thin_steps = [13.2, 13.1, 13.0]
+drag_max = 3
+drag_progress = 0.10
+chip_length = [5.5, 17.0]   # a trench chip outside these sizes is not picked
+chip_width = [2.3, 3.8]
+held_width = [2.9, 4.3]
+held_rows_min = 60
+registration_reuse_px = 5.0
+wall_px = 6.0
+bump_limit_px = 150.0
+match_min = 0.5
+mad_max_px = 2.0
+elevation = [30.0, 60.0]
+
+[trench.approach]
+# PARK -> over the goal (twin-checked, Z >= checked_low), then unchecked vertical legs, and back.
+# xy: "PARK", "goal" or [x, y]. The gas tube near the trench is not in the twin: keep PASS at height.
+registration_pose = [330.0, -95.0, 110.0, -90.0]
+low = [{ z = 20.0, speed = 3 }]
+low_last_speed = 2
+in = [
+  { xy = "PARK", z = 125.0, speed = 10 },
+  { xy = [325.0, -80.0], z = 125.0, speed = 5 },
+  { xy = [325.0, -80.0], z = 45.0, speed = 5 },
+  { xy = "goal", z = 40.0, speed = 5 },
+]
+out = [
+  { xy = [325.0, -80.0], z = 45.0, speed = 5 },
+  { xy = [325.0, -80.0], z = 125.0, speed = 5 },
+  { xy = "PARK", z = 125.0, speed = 10 },
+]
+
+[foreign]
+# The trench chip is ours when it is within all tolerances of the recorded chip, not ours when
+# it differs by more than either difference, and unknown (stop) in between.
+ours_length_mm = 1.5
+ours_width_mm = 0.6
+ours_position_mm = 2.0
+length_diff_mm = 2.5
+width_diff_mm = 1.0
+
+[furnace]
+max_c = 50.0                # no reach into the crucible over this furnace temperature
+
+[tube]
+# The vacuum air tube on the tool: a J4 this far from 0 bends it against the tool.
+j4_max_abs = 110.0
+
+[pick_check]
+count = 10
+turns = [0.0, 30.0, -30.0, 20.0, -20.0]   # chip turn at each put, degrees
+first_touch_offset = 0.0
+found_mm = 3.0              # a put chip found within this distance of its target counts as placed
+
+[paths]
+# Runtime data, not code. State and run records outside the checkout.
+runs = "/home/olares/console-work/mark/investigations/bench-runs"
+state = "/home/olares/console-work/mark/investigations/bench-runs/chip_transfer/state.json"
+# Repository src that the controller-lock owner (UID 1000) can read: used to set the collision level.
+controller_src = "/opt/mg400/src"
+# Trench camera (camera4) measurement module directory. Empty: the transfer refuses to start.
+# The module stays a bench module until it moves into src/vision.
+trench_camera = ""

@@ -128,7 +128,7 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 服务持久保存已接受的编辑，包括后续气体计划。
 
 气体区域按 MFC 报告的名称显示每路气体：O2（氧气）、H2（氢气，易燃）或 Ar（氩气）。MFC 回复之前，该行显示配置的标签。
-每行分别显示设定值和实测流量。实测流量显示百分比、MFC 回复状态和回复时间。流量控制器不回复时显示无法读取（未确认）。尚未读取的通道显示未确认。
+每行分列显示设定值和实测流量。实测流量显示百分比，提示框显示 MFC 回复状态和回复时间。流量控制器不回复时显示 **No reply**。尚未读取的通道显示 —。
 在 `flow.gas_channels[]` 中，`readback` 为 `null`（尚未读取）、`measured`（MFC 已回复）或 `unverified`（MFC 未回复，或停止后尚未读取）。一次实测设置 `actual_percent`、`controller_status` 和 `measured_at`（Unix 时间）。`mfc_gas_name` 是 `RGN` 返回的名称。`target_percent` 是设定值。
 **Send flow** 应用填写的百分比。
 **Stop all gas** 逐路发送 `POST /api/stop` `{"gas_channel": N}`，停止所有气体通道，不要求控制权。

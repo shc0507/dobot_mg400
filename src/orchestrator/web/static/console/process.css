@@ -68,6 +68,12 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 /* Notes. */
 #ws-process .pr-note { padding: 12px 14px; border: 0; border-radius: 16px; background: var(--pr-stop-soft); color: var(--pr-text); }
 #ws-process .pr-warn { margin: 0; color: var(--pr-warn); font-size: 13px; }
+/* A condition that the operator must see while it is true: normal size on a soft amber fill. */
+#ws-process .pr-alert { padding: 10px 14px; border-radius: 14px; background: var(--pr-warn-soft); color: var(--pr-warn); font-size: 14px; font-weight: 600; line-height: 1.45; }
+#ws-process .pr-holder { font-size: 14px; font-weight: 600; color: var(--pr-text); }
+#ws-process .pr-holder:empty { display: none; }
+#ws-process .pr-progress { font-size: 14px; color: var(--pr-text); }
+#ws-process .pr-progress:empty { display: none; }
 #ws-process .pr-message { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #ws-process .pr-message > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 #ws-process .pr-message[hidden] { display: none; }
@@ -184,7 +190,6 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-axis { fill: var(--pr-text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 #ws-process .pr-pv { stroke: var(--pr-text); stroke-width: 2.5; fill: none; }
 #ws-process .pr-sv { stroke: var(--pr-text-2); stroke-width: 2; stroke-dasharray: 6 5; fill: none; }
-#ws-process .pr-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--pr-text-2); }
 
 /* Fields. */
 #ws-process .pr-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--pr-text-2); }
@@ -196,15 +201,28 @@ body:has(#ws-process:not([hidden])) { background: var(--lc-ground); }
 #ws-process .pr-narrow { width: 80px; }
 #ws-process .pr-cell { width: 76px; }
 
-/* Gas: 1 row per channel; the state reads under the name. */
+/* Gas: 1 grid row per channel. Name, setpoint, measured flow and valve sit beside the flow controls.
+ * The column labels show once; a narrow card stacks each row and labels each value. */
 #ws-process .pr-gas-block { padding-top: 8px; border-top: 1px solid var(--pr-line); }
-#ws-process .pr-gas-list { display: flex; flex-direction: column; }
-#ws-process .pr-gas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--pr-line); }
-#ws-process .pr-gas:first-child { border-top: 0; padding-top: 0; }
-#ws-process .pr-gas-text { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; }
-#ws-process .pr-gas-name { font-weight: 700; }
-#ws-process .pr-gas-state { font-size: 13px; color: var(--pr-text-2); }
-#ws-process .pr-gas-state.pr-doubt { color: var(--pr-warn); }
+#ws-process .pr-gas-wrap { container-type: inline-size; }
+#ws-process .pr-gas-list { display: grid; grid-template-columns: minmax(96px, 1fr) repeat(3, auto) max-content max-content max-content; align-items: center; gap: 8px 10px; }
+#ws-process .pr-gas { display: contents; }
+#ws-process .pr-gas-col { font-size: 12px; font-weight: 600; color: var(--pr-text); }
+#ws-process .pr-gas-name { font-weight: 700; overflow-wrap: anywhere; }
+#ws-process .pr-gas-value { min-width: 5ch; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--pr-text); }
+#ws-process .pr-gas-value.pr-doubt { color: var(--pr-warn); font-weight: 600; }
+#ws-process .pr-gas-value.pr-bad { color: var(--pr-stop); font-weight: 700; }
+#ws-process .pr-gas-value.pr-on { color: var(--pr-action); font-weight: 700; }
+#ws-process .pr-gas-input { width: 76px; }
+#ws-process .pr-identity { display: flex; flex-direction: column; gap: 8px; }
+#ws-process .pr-identity-row { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+@container (max-width: 480px) {
+  #ws-process .pr-gas-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; }
+  #ws-process .pr-gas-head { display: none; }
+  #ws-process .pr-gas-name { grid-column: 1 / -1; padding-top: 8px; }
+  #ws-process .pr-gas-value::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--pr-text); }
+  #ws-process .pr-gas-input { width: 100%; box-sizing: border-box; }
+}
 
 /* Sequence table. */
 #ws-process .pr-table-wrap { overflow-x: auto; border-radius: 16px; background: var(--pr-surface); }

@@ -35,7 +35,6 @@
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "Mode", "tile.crucible": "Crucible (thermal)",
       "mode.HOLD": "Hold", "mode.RUN": "Run", "mode.STOPPED": "Stopped", "mode.DISCONNECTED": "Disconnected", "mode.UNKNOWN": "Unknown", "mode.RAMP": "Ramping",
       "chart.label": "Temperature over the last 60 minutes: PV {pv}, SV {sv}", "chart.start": "−60 min", "chart.now": "now",
-      "chart.empty": "No samples yet. The chart fills while this console is open.",
       "set.target": "Target °C", "set.ramp": "Ramp °C/min", "set.cap": "{label} ≤ {cap}", "set.apply": "Apply and run…",
       "set.confirm": "Heat the furnace to {target} °C at {ramp} °C/min?",
       "seq.title": "Sequence", "seq.add": "+ Add step", "seq.save": "Save sequence", "seq.start": "Start sequence…",
@@ -49,15 +48,17 @@
       "seq.endGasSlow": "The temperature is still above {until} °C after {hours} h of end gas. The run continues.",
       "seq.needEnd": "Enter an end-gas temperature when a step sets gas.", "seq.invalid": "Step {n}: enter a target, a ramp above 0 and a hold of 0 or more.",
       "seq.none": "Add at least 1 step.",
-      "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send flow",
-      "gas.measured": "measured {value} ({status}, {time})", "gas.unmeasured": "flow {value}", "gas.setpoint": "setpoint {value}",
-      "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
+      "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send",
+      "gas.colSet": "Set %", "gas.colFlow": "Flow %", "gas.colValve": "Valve",
+      "gas.noReply": "No reply", "gas.noReplyTitle": "The MFC does not answer the flow read.", "gas.notRead": "Not read yet",
+      "gas.measuredAt": "Measured at {time} · MFC status: {status}",
       "gas.named": "Gas {n} · {gas}", "gasName.O2": "O2 oxygen", "gasName.H2": "H2 hydrogen (flammable)", "gasName.AR": "Ar argon",
       "mfcStatus.N": "normal", "mfcStatus.Z": "zero calibration", "mfcStatus.A": "alarm",
-      "gas.fullScale": "full scale {value}", "gas.fullScaleUnknown": "unknown",
+      "gas.identity": "MFC identity", "gas.fullScale": "Full scale {value}", "gas.fullScaleUnknown": "unknown",
+      "gas.serial": "serial {value}", "gas.table": "gas table {value}",
       "mfcReply.silent": "no reply", "mfcReply.rejected": "NG", "mfcReply.error": "error", "mfcReply.skipped": "not sent",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
-      "valve.open": "valve open", "valve.closed": "valve closed", "valve.unknown": "valve unknown", "valve.unverified": "{state} (not confirmed)",
+      "valve.open": "Open", "valve.closed": "Closed", "valve.unknown": "Valve state unknown", "valve.unverified": "The gas relay did not echo this state.",
       "tile.ramp": "Ramp °C/min",
       "confirm.ok": "Confirm", "confirm.cancel": "Cancel",
       "scope.title": "Microscope",
@@ -140,7 +141,6 @@
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "模式", "tile.crucible": "坩埚（热像）",
       "mode.HOLD": "保持", "mode.RUN": "运行", "mode.STOPPED": "已停止", "mode.DISCONNECTED": "未连接", "mode.UNKNOWN": "未知", "mode.RAMP": "升温中",
       "chart.label": "最近 60 分钟温度：PV {pv}，SV {sv}", "chart.start": "−60 分钟", "chart.now": "现在",
-      "chart.empty": "暂无数据。控制台打开时记录曲线。",
       "set.target": "目标 °C", "set.ramp": "速率 °C/min", "set.cap": "{label} ≤ {cap}", "set.apply": "应用并运行…",
       "set.confirm": "以 {ramp} °C/min 把炉子加热到 {target} °C？",
       "seq.title": "程序", "seq.add": "+ 添加步骤", "seq.save": "保存程序", "seq.start": "启动程序…",
@@ -154,15 +154,17 @@
       "seq.endGasSlow": "结束气体 {hours} h 后温度仍高于 {until} °C。程序继续运行。",
       "seq.needEnd": "步骤设置了气体时，填写结束气体温度。", "seq.invalid": "步骤 {n}：填写目标温度、大于 0 的速率和不小于 0 的保持时间。",
       "seq.none": "至少添加 1 个步骤。",
-      "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送流量",
-      "gas.measured": "实测 {value}（{status}，{time}）", "gas.unmeasured": "流量 {value}", "gas.setpoint": "设定 {value}",
-      "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
+      "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送",
+      "gas.colSet": "设定 %", "gas.colFlow": "实测 %", "gas.colValve": "阀门",
+      "gas.noReply": "无回复", "gas.noReplyTitle": "MFC 不回复流量读取。", "gas.notRead": "尚未读取",
+      "gas.measuredAt": "{time} 实测 · MFC 状态：{status}",
       "gas.named": "气体 {n} · {gas}", "gasName.O2": "O2 氧气", "gasName.H2": "H2 氢气（易燃）", "gasName.AR": "Ar 氩气",
       "mfcStatus.N": "正常", "mfcStatus.Z": "零点校准", "mfcStatus.A": "报警",
-      "gas.fullScale": "满量程 {value}", "gas.fullScaleUnknown": "未知",
+      "gas.identity": "MFC 信息", "gas.fullScale": "满量程 {value}", "gas.fullScaleUnknown": "未知",
+      "gas.serial": "序列号 {value}", "gas.table": "气体表 {value}",
       "mfcReply.silent": "无回复", "mfcReply.rejected": "NG", "mfcReply.error": "错误", "mfcReply.skipped": "未发送",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
-      "valve.open": "阀门开", "valve.closed": "阀门关", "valve.unknown": "阀门未知", "valve.unverified": "{state}（未确认）",
+      "valve.open": "开", "valve.closed": "关", "valve.unknown": "阀门状态未知", "valve.unverified": "气体继电器没有回显此状态。",
       "tile.ramp": "速率 °C/min",
       "confirm.ok": "确认", "confirm.cancel": "取消",
       "scope.title": "显微镜",
@@ -398,11 +400,10 @@
     return params;
   }
 
-  /** The valve state text key and its vars for 1 gas channel. */
+  /** The valve state word key of 1 gas channel (null when unknown) and whether the relay echoed it. */
   function valveState(valve) {
-    if (valve?.open !== true && valve?.open !== false) return { key: "valve.unknown" };
-    const key = valve.open ? "valve.open" : "valve.closed";
-    return valve.verified === true ? { key } : { key: "valve.unverified", state: key };
+    if (valve?.open !== true && valve?.open !== false) return { key: null, confirmed: false };
+    return { key: valve.open ? "valve.open" : "valve.closed", confirmed: valve.verified === true };
   }
 
   function caps(description) {
@@ -809,9 +810,9 @@
     const furnaceCaps = caps(view.describe.furnace);
 
     // Furnace.
-    n.furnaceSub = el("span", { class: "lc-muted" });
+    n.furnaceSub = el("span", { class: "pr-holder" });
     n.furnaceNote = messageNode("furnace-note", "pr-note");
-    n.linkLost = el("p", { class: "pr-warn", "data-role": "controller-link-lost", hidden: true });
+    n.linkLost = el("p", { class: "pr-alert", role: "status", "data-role": "controller-link-lost", hidden: true });
     n.tiles = {};
     const tiles = ["pv", "sv", "crucible"].map(key => {
       n.tiles[key] = el("span", { class: "pr-tile-value" });
@@ -835,9 +836,9 @@
     const applyConfirm = confirmBox("apply", t("set.confirm", shown), () => applySetpoint(shown));
 
     n.seqState = el("span", { class: "pr-summary-state", "data-role": "seq-state" });
-    n.seqProgress = el("p", { class: "lc-muted" });
-    n.seqWarning = el("p", { class: "pr-warn", "data-role": "seq-warning", hidden: true });
-    n.gasSilent = el("p", { class: "pr-warn", "data-role": "gas-box-silent", text: t("gas.silent"), hidden: true });
+    n.seqProgress = el("p", { class: "pr-progress" });
+    n.seqWarning = el("p", { class: "pr-alert", "data-role": "seq-warning", hidden: true });
+    n.gasSilent = el("p", { class: "pr-alert", role: "status", "data-role": "gas-box-silent", text: t("gas.silent"), hidden: true });
     n.add = button(t("seq.add"), () => { view.rows.push(editorRows(null)[0]); view.dirty = true; buildSequence(); update(); }, { "data-role": "add-step" });
     n.save = button(t("seq.save"), () => sendSequence("set_sequence"), { "data-role": "save-sequence" });
     n.start = button(t("seq.start"), () => ask("start"), { class: "lc-button pr-strong", "data-role": "start-sequence" });
@@ -852,14 +853,23 @@
         input({ type: "number", min: "0", step: "1", class: "pr-input pr-narrow", "data-role": "end-until" }, view.endUntil, value => { view.endUntil = value; view.dirty = true; })));
     const startConfirm = confirmBox("start", t("seq.confirm", { count: view.rows?.length || 0 }), () => sendSequence("start_sequence"));
 
+    // 1 grid row per channel: name, setpoint, measured flow, valve, then the flow controls.
+    // Each value cell carries its column label for the narrow layout.
+    const columns = ["gas.colSet", "gas.colFlow", "gas.colValve"].map(key => t(key));
     n.gasRows = [0, 1, 2].map(channel => {
-      const row = { name: el("span", { class: "pr-gas-name" }), state: el("span", { class: "pr-gas-state" }) };
-      row.send = button(t("gas.send"), () => sendFlow(channel), { "data-role": "send-flow-" + channel });
-      row.input = input({ type: "number", min: "0", max: "100", step: "0.1", class: "pr-input pr-narrow", "aria-label": t("gas.flow", { gas: gasNames()[channel] }) }, view.flows[channel], value => { view.flows[channel] = value; });
+      const cell = (label, role) => el("span", { class: "pr-gas-value", "data-label": label, "data-role": role + "-" + channel });
+      const row = { name: el("span", { class: "pr-gas-name" }), set: cell(columns[0], "gas-set"), flow: cell(columns[1], "gas-flow"), valve: cell(columns[2], "gas-valve") };
+      row.send = button(t("gas.send"), () => sendFlow(channel), { "data-role": "send-flow-" + channel, title: t("act.set_gas_flow") });
+      row.input = input({ type: "number", min: "0", max: "100", step: "0.1", class: "pr-input pr-gas-input", "aria-label": t("gas.flow", { gas: gasNames()[channel] }) }, view.flows[channel], value => { view.flows[channel] = value; });
       row.close = button(t("gas.close"), () => closeGas(channel), { class: "lc-danger pr-danger", "data-role": "close-gas-" + channel, "aria-label": t("gas.closeLabel", { gas: gasNames()[channel] }) });
-      row.node = el("div", { class: "pr-gas" }, el("div", { class: "pr-gas-text" }, row.name, row.state), row.input, row.send, row.close);
+      row.node = el("div", { class: "pr-gas" }, row.name, row.set, row.flow, row.valve, row.input, row.send, row.close);
       return row;
     });
+    n.gasHead = el("div", { class: "pr-gas pr-gas-head", "aria-hidden": "true" },
+      el("span"), ...columns.map(text => el("span", { class: "pr-gas-col", text })), el("span"), el("span"), el("span"));
+    // MFC identity shows only after read_mfc_identity, folded away from the flow controls.
+    n.identityBody = el("div", { class: "pr-identity" });
+    n.identity = disclosure("mfc-identity", t("gas.identity"), el("span"), n.identityBody);
 
     const furnace = el("section", { class: "lc-card pr-card pr-furnace", "aria-labelledby": "pr-furnace-title" },
       el("div", { class: "lc-card-head" },
@@ -883,13 +893,14 @@
           el("div", { class: "pr-row" }, n.connectFlow,
             button(t("gas.stopAll"), stopGas, { class: "lc-danger pr-danger", "data-role": "stop-gas" }))),
         n.gasSilent,
-        el("div", { class: "pr-gas-list" }, ...n.gasRows.map(row => row.node))),
+        el("div", { class: "pr-gas-wrap" }, el("div", { class: "pr-gas-list" }, n.gasHead, ...n.gasRows.map(row => row.node))),
+        n.identity),
       disclosure("sequence", t("seq.title"), n.seqState,
         el("div", { class: "pr-row" }, n.add, n.save, n.start),
         n.sequenceTable, endGas, n.seqProgress, startConfirm));
 
     // Microscope.
-    n.scopeSub = el("span", { class: "lc-muted" });
+    n.scopeSub = el("span", { class: "pr-holder" });
     n.scopeNote = messageNode("scope-note", "pr-note");
     n.objectives = objectiveIds(view.describe.microscope).map(id => {
       const name = objectiveName(view.describe.microscope, id);
@@ -1050,31 +1061,35 @@
     return stamp === null ? "—" : new Date(stamp * 1000).toTimeString().slice(0, 8);
   }
 
-  /** Measured flow (RFR reply) apart from a flow not read yet and an MFC that does not answer. */
-  function gasFlowText(item) {
+  /** The measured flow cell (RFR reply): the value, a loud word for a silent MFC or an MFC alarm, and the diagnostics as a tooltip. */
+  function gasFlowCell(item) {
     const { t } = view.api;
     if (item.readback === "measured" && finite(item.actual_percent) !== null) {
       const status = String(item.controller_status || "?");
-      return t("gas.measured", {
-        value: fmt(item.actual_percent, 2) + " %",
-        status: i18n.en["mfcStatus." + status] ? t("mfcStatus." + status) : status,
-        time: clockTime(item.measured_at),
-      });
+      const word = i18n.en["mfcStatus." + status] ? t("mfcStatus." + status) : status;
+      const title = t("gas.measuredAt", { time: clockTime(item.measured_at), status: word });
+      const value = fmt(item.actual_percent, 2);
+      if (status === "N") return { text: value, tone: "", title };
+      return { text: value + " " + word, tone: status === "A" ? " pr-bad" : " pr-doubt", title };
     }
-    return t("gas.unmeasured", { value: t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified") });
+    if (item.readback === "unverified") return { text: t("gas.noReply"), tone: " pr-doubt", title: t("gas.noReplyTitle") };
+    return { text: t("none"), tone: "", title: t("gas.notRead") };
   }
 
-  /** Full scale from RFK in sccm, otherwise unknown, with each identity read's raw reply. */
-  function gasIdentityText(item) {
+  /** The identity lines of 1 channel after read_mfc_identity, or null before it. */
+  function gasIdentityLines(item, channel) {
     const { t } = view.api;
-    const identity = item.identity && typeof item.identity === "object" ? item.identity : null;
-    const scale = finite(identity?.full_scale_sccm);
-    const value = scale === null ? t("gas.fullScaleUnknown") : fmt(scale, Number.isInteger(scale) ? 0 : 2) + " sccm";
-    const reads = Object.values(identity?.reads || {}).map(read => {
+    const identity = item?.identity && typeof item.identity === "object" ? item.identity : null;
+    if (!identity) return null;
+    const scale = finite(identity.full_scale_sccm);
+    const parts = [t("gas.fullScale", { value: scale === null ? t("gas.fullScaleUnknown") : fmt(scale, Number.isInteger(scale) ? 0 : 2) + " sccm" })];
+    if (identity.serial_number) parts.push(t("gas.serial", { value: String(identity.serial_number) }));
+    if (identity.gas_table) parts.push(t("gas.table", { value: String(identity.gas_table) }));
+    const reads = Object.values(identity.reads || {}).map(read => {
       const reply = read.reply === "answered" ? String(read.raw ?? "") : t("mfcReply." + read.reply);
       return `${read.command} ${reply}`;
     });
-    return t("gas.fullScale", { value }) + (reads.length ? ` (${reads.join(", ")})` : "");
+    return { name: gasLabel(item, channel), summary: parts.join(" · "), reads: reads.join(" · ") };
   }
 
   function chartNode() {
@@ -1097,10 +1112,8 @@
     const pv = attrs(svg("polyline"), { fill: "none", class: "pr-pv", points: "" });
     const sv = attrs(svg("polyline"), { fill: "none", class: "pr-sv", points: "" });
     root.append(start, end, pv, sv);
-    const empty = el("span", { class: "lc-muted", text: t("chart.empty") });
-    const figure = el("figure", { class: "pr-figure" }, root,
-      el("figcaption", { class: "pr-legend" }, empty));
-    return { figure, root, grid, pv, sv, empty };
+    const figure = el("figure", { class: "pr-figure" }, root);
+    return { figure, root, grid, pv, sv };
   }
 
   function buildSequence() {
@@ -1157,6 +1170,8 @@
     const lost = link?.state === "lost";
     n.linkLost.hidden = !lost;
     setText(n.linkLost, lost ? t("furnace.linkLost", { time: clockTime(link.lost_at) }) : "");
+    // Readings from before a lost link are old, like stale data.
+    const old = !status || (typeof age === "number" && age > 3) || lost;
     n.connect.hidden = !furnace || furnace.connected === true || lost;
     n.connect.disabled = !fMine || busy("connect");
     n.connectRow.hidden = n.connect.hidden;
@@ -1171,7 +1186,7 @@
     const crucible = status?.crucible;
     setText(n.tiles.crucible, degrees(crucible?.max_c));
     // Old or missing data dims the readings and the chart. The warning above says how old.
-    const dim = !status || (typeof age === "number" && age > 3) ? " pr-stale" : "";
+    const dim = old ? " pr-stale" : "";
     for (const key of ["pv", "sv", "crucible"]) n.tiles[key].className = "pr-tile-value" + (key === "pv" || key === "sv" ? " pr-tone-" + key : "") + dim;
     n.tiles.mode.className = "pr-state-mode" + dim;
     n.tiles.ramp.className = "pr-mono" + dim;
@@ -1182,7 +1197,6 @@
     n.chart.sv.setAttribute("points", chart.sv);
     n.chart.grid.forEach((label, index) => setText(label, String([chart.top, chart.top / 2, 0][index])));
     n.chart.root.setAttribute("aria-label", t("chart.label", { pv: fmt(furnace?.pv), sv: fmt(furnace?.sv) }));
-    n.chart.empty.hidden = chart.count > 0;
 
     const seq = furnace?.sequence || {};
     n.apply.disabled = !ready || seq.running === true || busy("apply_setpoint");
@@ -1203,20 +1217,35 @@
     // A silent relay board still switches valves; only a power cycle at the box clears it.
     n.gasSilent.hidden = furnace?.flow?.gas_box?.state !== "silent";
     const channels = furnace?.flow?.gas_channels || [];
+    const valves = furnace?.flow?.gas_valves || [];
+    const identities = [];
     n.gasRows.forEach((row, channel) => {
       const item = channels.find(value => value.channel_index === channel) || {};
       setText(row.name, gasLabel(item, channel));
-      const valve = valveState((furnace?.flow?.gas_valves || []).find(value => value.channel_index === channel));
-      const setpoint = finite(item.target_percent) !== null ? " · " + t("gas.setpoint", { value: fmt(item.target_percent) + " %" }) : "";
-      setText(row.state, gasFlowText(item) + setpoint
-        + " · " + t(valve.key, { state: valve.state ? t(valve.state) : "" })
-        + " · " + gasIdentityText(item));
-      // Amber only when the flow is not measured or the valve is not confirmed.
-      const doubt = item.readback !== "measured" || finite(item.actual_percent) === null || !["valve.open", "valve.closed"].includes(valve.key);
-      row.state.className = "pr-gas-state" + (doubt ? " pr-doubt" : "");
+      setText(row.set, finite(item.target_percent) === null ? t("none") : fmt(item.target_percent));
+      const flow = gasFlowCell(item);
+      setText(row.flow, flow.text);
+      row.flow.className = "pr-gas-value" + flow.tone;
+      row.flow.setAttribute("title", flow.title);
+      // Open is blue; a state that the relay did not echo is amber, with the reason as a tooltip.
+      const valve = valveState(valves.find(value => value.channel_index === channel));
+      setText(row.valve, valve.key ? t(valve.key) : t("none"));
+      row.valve.className = "pr-gas-value" + (!valve.key ? "" : !valve.confirmed ? " pr-doubt" : valve.key === "valve.open" ? " pr-on" : "");
+      row.valve.setAttribute("title", !valve.key ? t("valve.unknown") : valve.confirmed ? "" : t("valve.unverified"));
       row.send.disabled = !fMine || !furnace?.flow?.connected || busy("flow-" + channel);
       row.close.disabled = busy("close-gas-" + channel);
+      const identity = gasIdentityLines(item, channel);
+      if (identity) identities.push(identity);
     });
+    n.identity.hidden = identities.length === 0;
+    const identityKey = JSON.stringify(identities);
+    if (n.identityBody.dataset.key !== identityKey) {
+      n.identityBody.dataset.key = identityKey;
+      n.identityBody.replaceChildren(...identities.map(item => view.api.el("div", { class: "pr-identity-row" },
+        view.api.el("span", { class: "pr-strong", text: item.name }),
+        view.api.el("span", { text: item.summary }),
+        ...(item.reads ? [view.api.el("span", { class: "pr-mono", text: item.reads })] : []))));
+    }
 
     // Microscope.
     const mHolder = holder(view.api, "microscope");

@@ -131,7 +131,7 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 每行分列显示设定值和实测流量。实测流量显示百分比，提示框显示 MFC 回复状态和回复时间。流量控制器不回复时显示 **No reply**。尚未读取的通道显示 —。
 在 `flow.gas_channels[]` 中，`readback` 为 `null`（尚未读取）、`measured`（MFC 已回复）或 `unverified`（MFC 未回复，或停止后尚未读取）。一次实测设置 `actual_percent`、`controller_status` 和 `measured_at`（Unix 时间）。`mfc_gas_name` 是 `RGN` 返回的名称。`target_percent` 是设定值。
 每行以 sccm 显示设定值和实测流量。提示框显示满量程百分比。以 sccm 填写流量。**Send** 把它换算为满量程百分比，发送给 `set_gas_flow`，该命令接收 `flow_percent`。
-每路有 `full_scale_sccm` 和 `full_scale_source`。`connect_flow` 每次连接向每个 MFC 读取 1 次 `RFS`：每次尝试 1 s，最多 2 次。继电器板未回复时不读取。第 1 个不回复的 MFC 之后，其他 MFC 在其第 1 次流量读取时读取。`full_scale_source` 为 `RFS`（从 MFC 读取）或 `configured`（未读取：单元 `7`、`8`、`9` 分别为 500、100、500 sccm）。`actual_sccm` 和 `target_sccm` 等于百分比 × `full_scale_sccm` / `100`。
+每路有 `full_scale_sccm` 和 `full_scale_source`。`connect_flow` 每次连接向每个 MFC 读取 1 次 `RFS`，尝试次数与其他读取相同。继电器板未回复时不读取。第 1 个不回复的 MFC 之后，其他 MFC 在其第 1 次流量读取时读取。`full_scale_source` 为 `RFS`（从 MFC 读取）或 `configured`（未读取：单元 `7`、`8`、`9` 分别为 500、100、500 sccm）。`actual_sccm` 和 `target_sccm` 等于百分比 × `full_scale_sccm` / `100`。
 高于 `0` % 但低于满量程 `2` % 的设定值会被拒绝并给出提示，与厂家软件（CAP）一致。该规则适用于 `set_gas_flow`、序列步骤气体、结束气体和空闲气体设置。`0` 停止该路气体。在此规则之前保存的气体计划按原样恢复。
 **Stop all gas** 逐路发送 `POST /api/stop` `{"gas_channel": N}`，停止所有气体通道，不要求控制权。
 每路气体的 **Close** 停止该通道，不要求控制权。它只发送 1 次，结果为已确认、未确认或未知。
@@ -266,7 +266,12 @@ MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。�
 服务读取 2 个 MFC 值。`RGN` 返回气体名称，每次连接读取 1 次。`RFR` 返回流量。`RFS` 返回满量程，每次连接读取 1 次。`read_mfc_identity` 只在请求时发送 `RFS`、`RSN` 和 `RCF`。MFC 不回复 `RFK`、`RSR` 和 `RGT`。
 回复由状态字符、数据和 CR 组成。状态 `N`（正常）、`Z`（零点校准）和 `A`（报警）带有效数据。`E` 和 `X` 表示错误。
 `RFR` 数据是百分比 × `100` 的 16 位有符号十六进制数：`FF92` 表示 `-1.10` %。
-每次读取最多等待回复 `1` s，请求最多发送 `3` 次。上电后的第 1 个请求可能需要再发送 1 次。
+继电器（Modbus）通信之后，MFC 的第 1 个回复经常丢失，重发后才收到回复。厂家软件（CAP）也是这样，并会重发。每次尝试最多等待回复 `150` ms：
+- 读取（`RGN`、`RFR`、`RFS`）最多发送 `8` 次（`1.2` s）。
+- 设定值（`SFR`）一直发送到 MFC 回复 `OK`，最多 `6` 次（`0.9` s）。停止时的零设定值最多发送 `2` 次，因此不推迟随后的继电器关闭。上次流量读取无回复的通道只尝试 1 次。
+- 收到完整回复即结束尝试。收到 `NG` 或其他完整回复后，命令不再重发。回复丢失后的重发是安全的：这样发送的每个命令都设定绝对值或只是读取。
+- MFC 对上一个设定值回复 `OK` 时，`gas_channels[].setpoint_verified` 为 `true`。没有 `OK` 时，设定值为未确认，不算失败。
+- 阀门模式命令（`SVC`、`SVO`、`SVN`）与以前一样只发送 1 次，不等待回复。标识读取和原始读取保持各自的超时。
 MFC 不回复 `RFX`、`RAS` 和 `RER`。
 控制被拒绝时，先检查租约持有者、上限及故障，再明确重试。
 停止未确认时，检查设备并使用物理保护。不得把 HTTP 成功响应当作物理停止确认。

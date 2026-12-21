@@ -625,7 +625,6 @@ class FurnaceService:
                 measured_at=None,
                 error=None,
                 write_only=True,
-                setpoint_verified=False,
             )
         else:
             # The first answered flow read of a connection also reads RFS (cached; reads only).
@@ -644,7 +643,6 @@ class FurnaceService:
                 gas_name=mfc_name or self.gas_map.get(channel, f"Gas {channel + 1}"),
                 readback="measured",
                 measured_at=self.wall_clock(),
-                setpoint_verified=False,
             )
         return snapshot
 
@@ -663,13 +661,15 @@ class FurnaceService:
             measured_at=None,
         )
         try:
-            controller._send_without_response(unit, "SFR", "0")
+            # At most 2 tries (1 on a silent MFC): the relay close below is the real shutoff.
+            attempts = 1 if silent else protocol.FLOW_STOP_SETPOINT_ATTEMPTS
+            confirmed = controller.send_setpoint(unit, "0", attempts)
             controller._controlled_unit_ids.add(unit)
         except Exception as error:
             errors.append(error)
         else:
             # Report a zero target only after the controller took it; gas may still flow.
-            snapshot.update(target_percent=0.0)
+            snapshot.update(target_percent=0.0, setpoint_verified=confirmed)
             self._gas_targets[channel] = 0.0
         try:
             self._gas_valves[channel] = controller.set_gas_valve(channel, False)
@@ -691,15 +691,19 @@ class FurnaceService:
         silent = self._flow_channels[("gas", unit)].get("readback") == "unverified"
         # Every stop sends SVC, and a restarted process does not remember it: always send SVN.
         # Prime the new target first so SVN cannot restore an older setpoint.
-        controller._send_without_response(unit, "SFR", f"{round(percent * 100):X}")
+        attempts = 1 if silent else protocol.FLOW_SETPOINT_ATTEMPTS
+        confirmed = controller.send_setpoint(unit, f"{round(percent * 100):X}", attempts)
         controller._controlled_unit_ids.add(unit)
         controller._send_without_response(unit, "SVN")
         controller._valve_override_units.discard(unit)
         self._gas_valves[channel] = controller.set_gas_solenoid(channel, True)
         self._note_valve_echo(self._gas_valves[channel])
         self._gas_targets[channel] = percent
-        self._flow_channels[("gas", unit)].update(target_percent=percent, setpoint_verified=False)
-        # A silent MFC costs up to 3 read timeouts of 1 s under the lock: skip it here.
+        # setpoint_verified: the MFC answered "OK" to SFR.
+        self._flow_channels[("gas", unit)].update(
+            target_percent=percent, setpoint_verified=confirmed
+        )
+        # A silent MFC costs up to 8 read tries of 150 ms under the lock: skip it here.
         # inspect_gas_flow still reads a silent channel.
         if not silent:
             self._read_flow(channel)
@@ -980,7 +984,9 @@ class FurnaceService:
             if not self._prepare_stop():
                 return self.flow_status()
             try:
-                self._ensure_flow_controller()._send_without_response(unit, "SFR", "0")
+                self._ensure_flow_controller().send_setpoint(
+                    unit, "0", protocol.FLOW_STOP_SETPOINT_ATTEMPTS
+                )
                 self._persist()
             except Exception as error:
                 self._fail(error)
@@ -1000,7 +1006,9 @@ class FurnaceService:
                 if kind != "water":
                     continue
                 try:
-                    self._flow_controller._send_without_response(unit, "SFR", "0")
+                    self._flow_controller.send_setpoint(
+                        unit, "0", protocol.FLOW_STOP_SETPOINT_ATTEMPTS
+                    )
                 except Exception as error:
                     errors.append(error)
         if errors:

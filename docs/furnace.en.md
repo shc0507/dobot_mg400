@@ -131,7 +131,7 @@ The gas area names each gas as its MFC reports it: O2 (oxygen), H2 (hydrogen, fl
 Each row shows the setpoint and the measured flow in separate columns. A measured flow shows the percent. Its tooltip gives the MFC reply status and the reply time. A flow controller that does not answer shows **No reply**. A channel that was not read yet shows —.
 In `flow.gas_channels[]`, `readback` is `null` (not read yet), `measured` (the MFC answered), or `unverified` (the MFC did not answer, or no read since a stop). A measurement sets `actual_percent`, `controller_status`, and `measured_at` (Unix time). `mfc_gas_name` is the name from `RGN`. `target_percent` is the setpoint.
 Each row shows the setpoint and the measured flow in sccm. The tooltip gives the percent of full scale. Enter the flow in sccm. **Send** converts it to percent of full scale for `set_gas_flow`, which takes `flow_percent`.
-Each channel has `full_scale_sccm` and `full_scale_source`. `connect_flow` reads `RFS` from each MFC 1 time for each connection: 1 s for each try, at most 2 tries. If the relay board did not answer, it does not read. After the first MFC that does not answer, the others are read at their first flow read. `full_scale_source` is `RFS` (read from the MFC) or `configured` (not read: 500, 100, and 500 sccm for units `7`, `8`, and `9`). `actual_sccm` and `target_sccm` are the percent × `full_scale_sccm` / `100`.
+Each channel has `full_scale_sccm` and `full_scale_source`. `connect_flow` reads `RFS` from each MFC 1 time for each connection, with the same tries as the other reads. If the relay board did not answer, it does not read. After the first MFC that does not answer, the others are read at their first flow read. `full_scale_source` is `RFS` (read from the MFC) or `configured` (not read: 500, 100, and 500 sccm for units `7`, `8`, and `9`). `actual_sccm` and `target_sccm` are the percent × `full_scale_sccm` / `100`.
 A setpoint above `0` % but below `2` % of full scale is refused with a message, as in the vendor software (CAP). This applies to `set_gas_flow`, sequence step gas, end gas, and the idle gas setting. `0` stops the gas. A gas plan saved before this rule is restored unchanged.
 **Stop all gas** sends `POST /api/stop` `{"gas_channel": N}` for each channel. It stops all gas channels and does not require control.
 **Close** on a gas row stops that channel and does not require control. It is sent 1 time. The result is confirmed, not confirmed, or unknown.
@@ -266,7 +266,12 @@ On the bench gas box, unit `7` reports O2, unit `8` reports H2, and unit `9` rep
 The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow. `RFS` returns the full scale, 1 time for each connection. `read_mfc_identity` sends `RFS`, `RSN`, and `RCF` only on request. The MFCs do not answer `RFK`, `RSR`, or `RGT`.
 A reply is a status character, the data, and CR. Status `N` (normal), `Z` (zero calibration), and `A` (alarm) carry valid data. `E` and `X` are errors.
 `RFR` data is signed 16-bit hexadecimal of percent × `100`: `FF92` is `-1.10` %.
-Each read waits up to `1` s for a reply and sends the request at most `3` times. The first request after a power-up can need a second send.
+The first MFC reply after relay (Modbus) traffic is often lost, and the resend gets the reply. The vendor software (CAP) has the same behavior and resends. Each try waits up to `150` ms for a reply:
+- A read (`RGN`, `RFR`, `RFS`) is sent at most `8` times (`1.2` s).
+- A setpoint (`SFR`) is sent until the MFC answers `OK`, at most `6` times (`0.9` s). The zero setpoint of a stop is sent at most `2` times, so the relay close that follows is not delayed. A channel whose MFC did not answer its last flow read gets 1 try.
+- A complete reply ends the tries. A command is never sent again after an `NG` or another complete reply. A resend after a lost reply is safe: every command sent this way sets an absolute value or is a read.
+- `gas_channels[].setpoint_verified` is `true` when the MFC answered `OK` to the last setpoint. A missing `OK` leaves the setpoint unconfirmed, not failed.
+- Valve-mode commands (`SVC`, `SVO`, `SVN`) are sent 1 time without waiting for a reply, as before. Identity and raw reads keep their own timeouts.
 The MFCs do not answer `RFX`, `RAS`, or `RER`.
 If control is refused, check the lease holder, caps, and fault before retrying explicitly.
 If a stop is unconfirmed, inspect the device and use physical protection. Do not treat a successful HTTP response as physical confirmation.

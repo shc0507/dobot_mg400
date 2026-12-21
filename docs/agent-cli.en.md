@@ -208,7 +208,7 @@ The scripts in `scripts/bench/` do 1 class of bench operation each, with fixed s
 ### Gas run
 
 - The script accepts only Gas 1 (O2). Gas 2 (H2) and Gas 3 (Ar) have no cylinder. Change the set `GAS_CONNECTED` in `benchlib.py` only through a reviewed change.
-- A step is `FLOW:SECONDS`. `FLOW` is in sccm (`50sccm`) or in percent of full scale (`10%`). The cap is 200 sccm and 40 % of full scale. A step lasts 5 to 1800 s. A run has at most 10 steps and lasts at most 3600 s.
+- A step is `FLOW:SECONDS`. `FLOW` is in sccm (`50sccm`) or in percent of full scale (`10%`). A setpoint is from 2 % to 100 % of the channel's full scale. In sccm, it is at most the full scale that the channel reports. A step lasts 5 to 1800 s. A run has at most 10 steps and lasts at most 3600 s.
 - Before the first command, the furnace must be stopped and unlocked, with no fault and no sequence. The lease must be free. The gas port must be connected, and the relay board must answer. All gas targets must be 0, and no valve can be open. After `take`, the channel must read a measured flow from -2 % to 2 %. If the gas port is not connected, run `gas_check.py` first.
 - The watchdog reads the flow every 3 s. It closes the gas immediately on a failed call, a fault or lock, a furnace that is no longer stopped, a flow that is not measured, an MFC status other than `N`, `A` or `Z`, a flow more than 10 points above the setpoint, or a flow below 1/5 of the setpoint after it reached 1/2.
 - Close: `set_gas_flow` 0, then `set_gas_valve open=false` with the relay echo. If a close command fails, the script sends 1 `labctl furnace gas-off CHANNEL`. Then the flow must read from -2 % to 2 % on 2 reads in sequence within 60 s. Then the script releases the lease.

@@ -293,13 +293,27 @@ def test_gas_check_refuses_when_a_valve_is_open(fake, capsys):
 # Gas run ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "step", ["250sccm:60", "41%:60", "0sccm:60", "50sccm:4", "50sccm:1801", "5:60"]
-)
+@pytest.mark.parametrize("step", ["101%:60", "0sccm:60", "50sccm:4", "50sccm:1801", "5:60"])
 def test_gas_step_outside_the_caps_is_a_usage_error(fake, step):
     with pytest.raises(SystemExit) as error:
         gas_run.build_parser().parse_args(["--gas", "1", "--step", step])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "step, reason", [("501sccm:10", "above 100 %"), ("9sccm:10", "below the minimum 2 %")]
+)
+def test_gas_setpoint_outside_full_scale_is_refused_before_take(fake, capsys, step, reason):
+    code, result = run(gas_run, ["--gas", "1", "--step", step], capsys)
+    assert code == 1 and reason in result["message"]
+    assert "furnace take" not in fake.verbs()
+
+
+def test_gas_full_scale_is_accepted(fake, capsys):
+    argv = ["--gas", "1", "--step", "500sccm:10", "--step", "100%:10", "--dry-run"]
+    code, result = run(gas_run, argv, capsys)
+    assert code == 0, result
+    assert [s["percent"] for s in result["steps"]] == [100.0, 100.0]
 
 
 def test_gas_without_cylinder_is_refused(fake, capsys):

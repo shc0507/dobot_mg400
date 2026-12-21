@@ -7,8 +7,9 @@ Usage: sudo -n /opt/mg400/scripts/bench/gas_run.py --gas 1 --step 50sccm:60 [--s
        [--session NAME] [--dry-run]
 
 A step is FLOW:SECONDS. FLOW is sccm (`50sccm`) or percent of full scale (`10%`).
-Only connected gases are accepted (Gas 1, O2). The flow cap is 200 sccm and 40 % of full
-scale. Each step lasts 5 to 1800 s; all steps together at most 3600 s.
+Only connected gases are accepted (Gas 1, O2). A setpoint is from 2 % to 100 % of the
+channel's full scale; in sccm, at most the full scale that the channel reports. Each step
+lasts 5 to 1800 s; all steps together at most 3600 s.
 
 Checks before the first command: furnace stopped, unlocked, no fault, no sequence, lease
 free, gas port connected, relay board answering, all gas targets 0 and valves closed.
@@ -33,8 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchlib as b  # noqa: E402
 
 NAME = "gas_run"
-CAP_SCCM = 200.0
-CAP_PERCENT = 40.0
+CAP_PERCENT = 100.0  # of the channel's full scale
+MIN_PERCENT = 2.0  # of full scale
 STEP_S = (5, 1800)
 TOTAL_S = 3600
 MAX_STEPS = 10
@@ -55,10 +56,8 @@ def step_arg(text):
         )
     if value <= 0:
         raise argparse.ArgumentTypeError("flow must be above 0; the script closes at the end")
-    if unit == "sccm" and value > CAP_SCCM:
-        raise argparse.ArgumentTypeError(f"{value:g} sccm is above the {CAP_SCCM:g} sccm cap")
     if unit == "%" and value > CAP_PERCENT:
-        raise argparse.ArgumentTypeError(f"{value:g} % is above the {CAP_PERCENT:g} % cap")
+        raise argparse.ArgumentTypeError(f"{value:g} % is above {CAP_PERCENT:g} % of full scale")
     return dict(value=value, unit=unit, seconds=seconds, text=text)
 
 
@@ -81,14 +80,14 @@ def to_percent(step, channel):
             raise b.Refused(f"{step['text']}: the full scale is unknown, give the flow in %")
         sccm = step["value"]
         percent = sccm / scale * 100
-    if percent > CAP_PERCENT or (sccm is not None and sccm > CAP_SCCM):
+    if percent > CAP_PERCENT:
         raise b.Refused(
-            f"{step['text']}: {percent:.2f} % / {sccm} sccm is above the cap "
-            f"({CAP_PERCENT:g} %, {CAP_SCCM:g} sccm)"
+            f"{step['text']}: {percent:.2f} % is above {CAP_PERCENT:g} % of the "
+            f"{scale} sccm full scale"
         )
-    minimum = channel.get("min_setpoint_percent") or 0
+    minimum = max(MIN_PERCENT, channel.get("min_setpoint_percent") or 0)
     if percent < minimum:
-        raise b.Refused(f"{step['text']}: {percent:.2f} % is below the MFC minimum {minimum} %")
+        raise b.Refused(f"{step['text']}: {percent:.2f} % is below the minimum {minimum:g} %")
     return round(percent, 2), (round(sccm, 2) if sccm is not None else None)
 
 

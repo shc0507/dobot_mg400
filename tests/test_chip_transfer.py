@@ -540,3 +540,41 @@ def test_bench_echoes_each_call_and_logs_timing(tmp_path):
     ]
     assert lines[-1].startswith("> labctl robot move")
     assert len((tmp_path / "calls.jsonl").read_text().splitlines()) == 2
+
+
+def test_trench_camera_loads_from_its_settings_file(tmp_path, monkeypatch):
+    import hashlib
+
+    import cv2
+    import numpy as np
+
+    from orchestrator.chip_transfer import perception
+    from vision.trench_camera import camera
+    from vision.trench_camera import config as camera_config
+
+    missing = tmp_path / "missing.jpg"
+    text = (config.ROOT / "config" / "trench_camera.toml").read_text()
+    settings = tmp_path / "trench_camera.toml"
+    settings.write_text(
+        text.replace("/var/lib/mg400/cameras/trench-base.jpg", str(missing)).replace(
+            "/home/olares/console-work/mark/investigations/bench-runs/chip_transfer/camera4",
+            str(tmp_path / "camera4"),
+        )
+    )
+    cfg = config.load(overrides={"paths.trench_camera": str(settings)})
+    with pytest.raises(Stop) as stop:
+        perception.load_trench_camera(cfg, None)
+    assert stop.value.code == "TRENCH_CAMERA_NOT_INSTALLED" and stop.value.refused
+    cv2.imwrite(str(missing), np.zeros((2160, 3840, 3), np.uint8))
+    with pytest.raises(Stop, match="not the frame"):
+        perception.load_trench_camera(cfg, None)
+    view = json.loads(camera_config.VIEW.read_text())
+    view["base_frame_sha256"] = hashlib.sha256(missing.read_bytes()).hexdigest()
+    (tmp_path / "trench.json").write_text(json.dumps(view))
+    monkeypatch.setattr(camera_config, "VIEW", tmp_path / "trench.json")
+    trench = perception.load_trench_camera(cfg, None)
+    assert isinstance(trench, camera.TrenchCamera) and trench.stop is Stop
+    bad = config.load(overrides={"paths.trench_camera": str(tmp_path / "none.toml")})
+    with pytest.raises(Stop) as stop:
+        perception.load_trench_camera(bad, None)
+    assert stop.value.code == "TRENCH_CAMERA_CONFIG"

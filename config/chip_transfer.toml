@@ -153,6 +153,6 @@ runs = "/home/olares/console-work/mark/investigations/bench-runs"
 state = "/home/olares/console-work/mark/investigations/bench-runs/chip_transfer/state.json"
 # Repository src that the controller-lock owner (UID 1000) can read: used to set the collision level.
 controller_src = "/opt/mg400/src"
-# Trench camera (camera4) measurement module directory. Empty: the transfer refuses to start.
-# The module stays a bench module until it moves into src/vision.
-trench_camera = ""
+# Trench camera (camera4) settings file, relative to the repository root or absolute.
+# Empty: to-crucible, to-tray and resume refuse to start.
+trench_camera = "config/trench_camera.toml"

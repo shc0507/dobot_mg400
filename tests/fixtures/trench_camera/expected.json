@@ -1,0 +1,203 @@
+{
+ "detect_empty": {
+  "corners_px": [
+   [
+    1702.0028,
+    817.7456
+   ],
+   [
+    1661.9512,
+    1192.519
+   ],
+   [
+    1919.1295,
+    1197.2026
+   ],
+   [
+    1904.0657,
+    821.4254
+   ]
+  ],
+  "elevation_deg_from_foreshortening": 35.9323,
+  "scale_px_per_mm": {
+   "along_x": 20.434,
+   "across_y": 34.821
+  },
+  "chip": null
+ },
+ "detect_chip": {
+  "corners_px": [
+   [
+    1701.9089,
+    819.192
+   ],
+   [
+    1661.3639,
+    1198.6644
+   ],
+   [
+    1918.9088,
+    1192.4448
+   ],
+   [
+    1904.0272,
+    814.311
+   ]
+  ],
+  "elevation_deg_from_foreshortening": 36.2921,
+  "scale_px_per_mm": {
+   "along_x": 20.6292,
+   "across_y": 34.8524
+  },
+  "chip": {
+   "centre_arm": [
+    381.2227,
+    -90.9618
+   ],
+   "length": 11.2093,
+   "width": 3.2248,
+   "yaw_to_arm_x_deg": 3.0097,
+   "gap_to_rims_mm": {
+    "-Y": 0.7838,
+    "+Y": 0.4673
+   },
+   "gap_to_step_mm": 3.0012,
+   "gap_to_near_end_mm": 3.9857,
+   "offset_from_trench_centre": [
+    -0.4873,
+    0.1582
+   ]
+  }
+ },
+ "detect_landed": {
+  "corners_px": [
+   [
+    1702.3217,
+    818.9329
+   ],
+   [
+    1661.5825,
+    1197.4132
+   ],
+   [
+    1919.4088,
+    1192.7742
+   ],
+   [
+    1904.0476,
+    815.3032
+   ]
+  ],
+  "elevation_deg_from_foreshortening": 36.221,
+  "scale_px_per_mm": {
+   "along_x": 20.5791,
+   "across_y": 34.8267
+  },
+  "chip": {
+   "centre_arm": [
+    381.5106,
+    -91.0406
+   ],
+   "length": 11.5908,
+   "width": 3.3877,
+   "yaw_to_arm_x_deg": 0.3094,
+   "gap_to_rims_mm": {
+    "-Y": 0.8843,
+    "+Y": 0.7255
+   },
+   "gap_to_step_mm": 3.1661,
+   "gap_to_near_end_mm": 3.575,
+   "offset_from_trench_centre": [
+    -0.1994,
+    0.0794
+   ]
+  }
+ },
+ "cup": {
+  "ok": true,
+  "px": [
+   1781.75,
+   762.2662
+  ],
+  "bottom_row": 800,
+  "rows": 16,
+  "width_px": 127.5,
+  "mid_spread_px": 0.7071,
+  "mapped": [
+   369.0014,
+   -91.6731
+  ],
+  "width_mm": 4.2758
+ },
+ "held": {
+  "ok": true,
+  "rows": 108,
+  "yaw_deg": 3.7145,
+  "edge_yaw_deg": [
+   1.5117,
+   5.9064
+  ],
+  "mid_y": -90.807,
+  "x_mean": 379.683,
+  "width_mm": 3.6666,
+  "x_range": [
+   376.7596,
+   382.4745
+  ]
+ },
+ "floor": {
+  "now": 49.6367,
+  "ref": 18.8572
+ },
+ "crucible_shift": [
+  0,
+  0,
+  0.8373
+ ],
+ "consistent_empty": [
+  true,
+  {
+   "along_scale_rel": -0.042,
+   "across_scale_rel": -0.003,
+   "elevation_diff_deg": -1.75,
+   "rim_length_diff_px": 0.8,
+   "edge_mad_px": 0.31
+  }
+ ],
+ "register": {
+  "pose": [
+   330.0,
+   -95.0,
+   110.0,
+   -90.0
+  ],
+  "plane": 12.1,
+  "outer": {
+   "deg": -0.32,
+   "y_at_381.5": -93.997,
+   "n": 223,
+   "rms": 0.014
+  },
+  "plus_rim": {
+   "deg": 0.63,
+   "y_at_381.5": -88.87,
+   "n": 75,
+   "rms": 0.193
+  },
+  "minus_rim": -93.486,
+  "far": 391.259,
+  "step": 372.568,
+  "notes": [
+   "axis 0.15 more than 0.3 off nominal: nominal used"
+  ],
+  "centre": [
+   381.913,
+   -90.967
+  ],
+  "centre_y_rims": -91.178,
+  "axis_deg": -0.44,
+  "stage_repeat_dy": 0.153,
+  "width": 4.616,
+  "ok": true
+ }
+}

@@ -49,6 +49,7 @@ DEPLOY = ["test_deploy_*.py", "test_systemd_units.py", "test_udev_rules.py", "te
 AREAS = [
     # Shared code and CI configuration: run everything.
     ("src/labkit/*", [FULL]),
+    ("tests/fixtures/trench_camera/*", ["test_vision_trench_camera.py"]),
     ("tests/fixtures/*", [FULL]),
     ("tests/*.py", None),  # Shared helpers; test files are handled before this table.
     # A push to main runs the full suite, so a selection error shows there.
@@ -178,6 +179,7 @@ AREAS = [
     ("firmware/pressure-sensor/*", []),
     ("src/thermal_cam/*", ["test_thermal_*.py", "test_orchestrator_rehearsal.py"]),
     ("src/vision/stage_twin/*", ["test_stage_twin.py", "test_console_position_finder.py"]),
+    ("src/vision/trench_camera/*", ["test_vision_trench_camera.py", "test_chip_transfer.py"]),
     (
         "src/vision/*",
         [
@@ -189,6 +191,8 @@ AREAS = [
         ],
     ),
     ("config/trays/*", ["test_vision_tray.py"]),
+    ("config/cameras/trench.json", ["test_vision_trench_camera.py", "test_chip_transfer.py"]),
+    ("config/trench_camera.toml", ["test_vision_trench_camera.py", "test_chip_transfer.py"]),
     ("config/cameras/*", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_camera_calibrate.py", ["test_vision_wrist_camera.py"]),
     ("scripts/wrist_chip_dataset.py", ["test_vision_wrist_dataset.py"]),

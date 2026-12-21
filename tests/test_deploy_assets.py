@@ -315,7 +315,7 @@ PRIVATE_URL = "https://api.github.com/repos/owner/private-assets/releases/assets
 def test_sensitive_assets_come_from_the_private_repository(module):
     manifest = module.load_manifest(ROOT / "config/assets.toml")
     assert manifest["vision-weights"].auth == ""
-    for name in ("vision-wrist-weights", "twin-model", "twin-collision"):
+    for name in ("vision-wrist-weights", "twin-model", "twin-collision", "trench-camera-base"):
         assert manifest[name].auth == "github-token"
         assert manifest[name].url.startswith(
             "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/"

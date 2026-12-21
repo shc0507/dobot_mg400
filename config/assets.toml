@@ -1,5 +1,6 @@
 # Assets with auth = "github-token" are release assets of the private repository
-# shc0507/dobot_mg400-assets (tags vision-wrist-model-v2, twin-model-v4, twin-collision-v4).
+# shc0507/dobot_mg400-assets (tags vision-wrist-model-v2, twin-model-v4, twin-collision-v4,
+# trench-camera-v1).
 
 [vision-weights]
 url = "https://github.com/shc0507/dobot_mg400/releases/download/vision-model-v1/chip-arm-yolo26s-seg-v1.pt"
@@ -43,3 +44,14 @@ mode = "0640"
 service = "orch"
 source = "Bench twin authoring folder, build.py --collision (convex hulls and joint tree), with bench-measured corrections"
 license = "Project internal; MG400 links cut from Dobot's MG400 STEP model"
+
+[trench-camera-base]
+url = "https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/918512392"
+auth = "github-token"
+sha256 = "83c8cc7a6d9e47065467607c38f0c4cada6a35843919720100f5535e8318d73e"
+bytes = 617961
+install = "/var/lib/mg400/cameras/trench-base.jpg"
+mode = "0640"
+service = "orch"
+source = "Trench camera (camera4) frame with the stage out and the arm at PARK: the base view of vision.trench_camera"
+license = "Project internal"

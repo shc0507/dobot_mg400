@@ -70,6 +70,7 @@ CHANNEL_KEYS = (
     "readback",
     "controller_status",
     "measured_at",
+    "identity",
 )
 VALVE_KEYS = ("channel_index", "open", "verified")
 MICROSCOPE_KEYS = (

@@ -465,8 +465,27 @@ test("a silent MFC shows its flow as not readable, apart from a flow not read ye
   const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
   const time = new Date(at * 1000).toTimeString().slice(0, 8);
   assert.deepEqual(states, [
-    "flow not readable (unverified) · setpoint 20.0 % · valve closed", "flow unverified · valve closed",
-    `measured -1.10 % (normal, ${time}) · setpoint 0.0 % · valve closed`]);
+    "flow not readable (unverified) · setpoint 20.0 % · valve closed · full scale unknown",
+    "flow unverified · valve closed · full scale unknown",
+    `measured -1.10 % (normal, ${time}) · setpoint 0.0 % · valve closed · full scale unknown`]);
+});
+
+test("full scale shows sccm when RFK answered, otherwise unknown, with each raw reply", async () => {
+  const read = (command, reply, raw = null) => ({ command, reply, raw });
+  const flow = { connected: true, gas_channels: [
+    { channel_index: 0, gas_name: "O2", identity: { full_scale_sccm: 500, reads: {
+      RFK: read("RFK", "answered", "N+00500.00"), RSR: read("RSR", "answered", "NAB12"), RGT: read("RGT", "silent") } } },
+    { channel_index: 1, gas_name: "H2", identity: { full_scale_sccm: null, reads: {
+      RFK: read("RFK", "rejected", "NG"), RSR: read("RSR", "error"), RGT: read("RGT", "skipped") } } },
+    { channel_index: 2, gas_name: "AR", identity: null } ],
+    gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
+  const base = statusBody();
+  const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
+  const states = walk(root).filter(node => node.className.startsWith("pr-gas-state")).map(node => node.ownText);
+  assert.deepEqual(states.map(text => text.split(" · ").at(-1)), [
+    "full scale 500 sccm (RFK N+00500.00, RSR NAB12, RGT no reply)",
+    "full scale unknown (RFK NG, RSR error, RGT not sent)",
+    "full scale unknown"]);
 });
 
 test("gas names come from the MFC when it reports them, and H2 is named as flammable hydrogen", async () => {
@@ -580,9 +599,9 @@ test("Close shuts 1 gas channel without control; the gas rows show the valve sta
   const { root, calls, notices } = await load({ owns: [], status });
   const text = walk(root).map(node => node.ownText);
   assert.ok(text.includes("Ramp °C/min") && text.includes("5.0"));
-  assert.ok(text.some(value => value.endsWith("· valve open")));
-  assert.ok(text.some(value => value.endsWith("· valve closed (not confirmed)")));
-  assert.ok(text.some(value => value.endsWith("· valve unknown")));
+  assert.ok(text.some(value => value.includes("· valve open · ")));
+  assert.ok(text.some(value => value.includes("· valve closed (not confirmed) · ")));
+  assert.ok(text.some(value => value.includes("· valve unknown · ")));
   assert.equal(role(root, "send-flow-1").disabled, true);
   role(root, "close-gas-1").click();
   await flush();

@@ -473,3 +473,82 @@ def test_probe_gas_box_command_reports_a_silent_relay_board(service):
     assert state["flow"]["gas_box"]["state"] == "silent"
     assert state["last_command"]["result"] == "ok"
     assert not state["locked"]
+
+
+def test_mfc_identity_read_is_an_any_client_command_with_a_raw_reply_message(service):
+    client = create_app(service).test_client()
+    spec = service.describe()["commands"]["read_mfc_identity"]
+    assert spec["any_client"] is True
+    assert spec["params"]["required"] == []
+    assert service.describe()["commands"]["inspect_gas_flow"]["any_client"] is False
+    assert post(client, "/api/heartbeat").status_code == 200
+    assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
+    service.lifecycle.flow_controller.serial.identity_replies = {7: {"RFK": "N+00100.00"}}
+    service.lease.release("page-test")
+    body = {"action": "read_mfc_identity", "channel_index": 0}
+    response = post(client, "/api/command", body, actor="observer")
+    assert response.status_code == 202
+    state = response.get_json()["state"]
+    assert state["last_command"]["result"] == "ok"
+    assert state["last_command"]["message"] == (
+        "MFC 07 full scale 100 sccm (RFK answered, RSR silent, RGT silent)"
+    )
+    identity = state["flow"]["gas_channels"][0]["identity"]
+    assert identity["reads"]["RFK"]["raw"] == "N+00100.00"
+    assert state["flow"]["gas_channels"][1]["identity"] is None
+    assert service.lease.snapshot()["holder"] is None
+    assert not state["locked"]
+
+
+def test_mfc_identity_read_runs_after_the_request_returns(service, monkeypatch):
+    client = create_app(service).test_client()
+    refused = post(client, "/api/command", {"action": "read_mfc_identity"}, actor="observer")
+    assert refused.status_code == 409
+    assert "connect_flow" in refused.get_json()["error"]
+    assert post(client, "/api/heartbeat").status_code == 200
+    assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
+    started = []
+
+    class Deferred:
+        def __init__(self, target, **kwargs):
+            self.target = target
+            self.alive = False
+
+        def start(self):
+            self.alive = True
+            started.append(self)
+
+        def is_alive(self):
+            return self.alive
+
+    monkeypatch.setattr(app_module.threading, "Thread", Deferred)
+    service._background = True
+    original = service.lifecycle.read_mfc_identity
+
+    def read(*args, **kwargs):
+        # Lease renewals must not wait for the reads.
+        assert not service.lease._lock._is_owned()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service.lifecycle, "read_mfc_identity", read)
+    body = {"action": "read_mfc_identity"}
+    response = post(client, "/api/command", body, actor="observer")
+    assert response.status_code == 202
+    command_id = response.get_json()["command_id"]
+    assert len(started) == 1
+    again = post(client, "/api/command", body, actor="observer")
+    assert again.status_code == 409
+    assert "running" in again.get_json()["error"]
+    started[0].target()
+    started[0].alive = False
+    state = client.get("/api/state").get_json()
+    assert state["last_command"]["result"] == "rejected"  # the refused second request
+    finished = [
+        event["fields"]
+        for event in client.get("/api/events").get_json()["events"]
+        if event["fields"].get("command_id") == command_id
+    ]
+    assert finished[-1]["result"] == "ok"
+    assert finished[-1]["message_detail"].startswith("MFC 07 full scale unknown")
+    rows = state["flow"]["gas_channels"]
+    assert all(row["identity"]["reads"]["RFK"]["reply"] == "silent" for row in rows)

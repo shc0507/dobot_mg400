@@ -27,6 +27,14 @@ FLOW_RESPONSE_ATTEMPTS = 4
 # power-up, which needed a resend. Wait up to 1 s per try, 3 tries: at most 3 s under the bus lock.
 FLOW_READ_TIMEOUT_SECONDS = 1.0
 FLOW_READ_ATTEMPTS = 3
+# Identity reads (A-protocol RFK full scale, RSR serial number, RGT gas table) are not known to be
+# supported by MFCW: an unknown command gets no reply. Send each read once, wait at most 1 s,
+# and stop all identity reads of one request after 6 s in total.
+IDENTITY_COMMANDS = ("RFK", "RSR", "RGT")
+IDENTITY_READ_TIMEOUT_SECONDS = 1.0
+IDENTITY_READ_TOTAL_SECONDS = 6.0
+# Do not start a read with less listening time than this left before the total cap.
+IDENTITY_READ_MIN_SECONDS = 0.2
 # CAP's SetGas waits 80 ms after each ASCII write before another bus command.
 FLOW_WRITE_SETTLE_SECONDS = 0.08
 FLOW_VALVE_SLAVE_ADDRESS = 4
@@ -525,6 +533,79 @@ class MFCFlowController:
         if len(raw) == 4 and value >= 0x8000:
             value -= 0x10000
         return value / 100.0
+
+    def read_identity_command(self, unit_id, command, timeout=IDENTITY_READ_TIMEOUT_SECONDS):
+        """Send one identity read (RFK, RSR or RGT) once and return the raw reply.
+
+        Only the read-only commands in ``IDENTITY_COMMANDS`` are accepted. The result has
+        ``reply`` "answered", "silent" (no reply in ``timeout``), "rejected" (NG) or "error",
+        the raw reply body, its status character (N, Z, A, E or X) and the data after it.
+        """
+        unit_id = self._unit_id(unit_id)
+        if command not in IDENTITY_COMMANDS:
+            raise ValueError(f"Identity reads are {', '.join(IDENTITY_COMMANDS)}")
+        result = dict(command=command, reply=None, raw=None, status=None, data=None, error=None)
+        try:
+            body = self._exchange(unit_id, command, timeout=timeout, attempts=1)
+        except RuntimeError as error:
+            rejected = str(error).endswith("(NG response)")
+            result.update(reply="rejected" if rejected else "error", error=str(error))
+            if rejected:
+                result["raw"] = "NG"
+            return result
+        if not body:
+            result["reply"] = "silent"
+            return result
+        status = body[0] if body[0] in "NZAEX" else None
+        result.update(reply="answered", raw=body, status=status, data=body[1:] if status else body)
+        if status is not None:
+            self._last_status[unit_id] = status
+        return result
+
+    @staticmethod
+    def parse_full_scale_sccm(data):
+        """Parse A-protocol RFK data (``[+-]xxxxx.xx``, sccm); None if it is not that format.
+
+        A value without a decimal point is not parsed: MFCW sends other data as hexadecimal.
+        """
+        if not isinstance(data, str):
+            return None
+        text = data.strip()
+        if not re.fullmatch(r"[+-]?\d+\.\d+", text):
+            return None
+        value = float(text)
+        return value if math.isfinite(value) and value > 0 else None
+
+    def read_identity(self, unit_id, *, deadline=None, clock=time.monotonic):
+        """Read RFK, RSR and RGT from one MFC. Never writes; stops at ``deadline``.
+
+        ``deadline`` is a ``clock`` value. A read that cannot start with at least
+        ``IDENTITY_READ_MIN_SECONDS`` left gets reply "skipped".
+        """
+        unit_id = self._unit_id(unit_id)
+        reads = {}
+        for command in IDENTITY_COMMANDS:
+            timeout = IDENTITY_READ_TIMEOUT_SECONDS
+            if deadline is not None:
+                timeout = min(timeout, deadline - clock())
+            if timeout < IDENTITY_READ_MIN_SECONDS:
+                reads[command] = dict(
+                    command=command, reply="skipped", raw=None, status=None, data=None, error=None
+                )
+                continue
+            reads[command] = self.read_identity_command(unit_id, command, timeout)
+
+        def answer(command):
+            item = reads[command]
+            return item["data"].strip() if item["reply"] == "answered" else None
+
+        return dict(
+            unit_id=unit_id,
+            full_scale_sccm=self.parse_full_scale_sccm(answer("RFK")),
+            serial_number=answer("RSR") or None,
+            gas_table=answer("RGT") or None,
+            reads=reads,
+        )
 
     def set_flow_percent(self, unit_id, percent):
         """Safely select digital control and set 0.00 to 100.00 percent flow."""

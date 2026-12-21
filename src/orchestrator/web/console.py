@@ -12,7 +12,10 @@ every ``HOLD_KEEPALIVE_S`` while the page refreshes the hold within
 
 An agent page (a page identity ``agent-<session>``, used by ``labctl``) is idle
 only after ``AGENT_IDLE_S`` without a request. The console renews its leases
-every ``AGENT_RENEW_S`` and names each agent identity after the session.
+every ``AGENT_RENEW_S`` and names each agent identity after the session and, when
+the take request sends ``X-MG400-Agent-User``, after ``user@host``:
+``agent-<session>-<user>@<host>-<12 hex>``. Without it the identity stays
+``agent-<session>-<12 hex>``. The user label grants no access.
 
 While the microscope service reports an active recording of a page's microscope
 lease, the console renews that lease every ``AGENT_RENEW_S`` and waits
@@ -41,6 +44,7 @@ LOG = logging.getLogger(__name__)
 BEAT_TIMEOUT_S = 3.0
 AGENT_PREFIX = "agent-"
 AGENT_PAGE = re.compile(r"agent-[A-Za-z0-9_.-]{1,64}")
+AGENT_OWNER = re.compile(r"[A-Za-z0-9_.-]{1,16}@[A-Za-z0-9_.-]{1,16}")
 AGENT_IDLE_S = 600.0
 AGENT_RENEW_S = 1.0
 WATCH_INTERVAL_S = 0.2
@@ -309,12 +313,13 @@ class Console:
 
     # Clients ---------------------------------------------------------------
 
-    def _client(self, device, purpose, page=None):
+    def _client(self, device, purpose, page=None, owner=None):
         if device not in SERVICES:
             raise ServiceError(404, "Unknown console device.")
         if is_agent(page):
-            # The Control card then shows which agent session holds the device.
-            identity = f"{page}-{uuid.uuid4().hex[:12]}"
+            # The Control card then shows which agent session, user and host hold the device.
+            label = f"-{owner}" if isinstance(owner, str) and AGENT_OWNER.fullmatch(owner) else ""
+            identity = f"{page}{label}-{uuid.uuid4().hex[:12]}"
         else:
             identity = f"console-{purpose}-{uuid.uuid4().hex}"
         adapter = self.service.console_client(device, identity)
@@ -419,7 +424,7 @@ class Console:
                     del self.ended[name]
             return {device: message for device, (message, _) in self.ended.get(page, {}).items()}
 
-    def take(self, device, page):
+    def take(self, device, page, owner=None):
         if is_agent(page) and not AGENT_PAGE.fullmatch(page):
             raise ValueError("Agent pages are agent- and 1 to 64 letters, digits, _, . or -.")
         with self.lock:
@@ -439,7 +444,7 @@ class Console:
         try:
             if not self.service.dashboard_configured(device):
                 self.service.console_start_demo(device)
-            identity, adapter = self._client(device, "control", page)
+            identity, adapter = self._client(device, "control", page, owner)
             description = adapter.describe()
             commands = description.get("commands") if isinstance(description, dict) else None
             if not isinstance(commands, dict):

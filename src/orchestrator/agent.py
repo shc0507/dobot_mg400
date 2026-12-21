@@ -1,15 +1,19 @@
 """Agent access to the lab through the Lab Console. Every function returns a JSON-ready dict.
 
-An agent session is one console page, ``agent-<session>``. The console holds its
+An agent session is one console page, ``agent-<session>``. Requests also name the
+operating-system user and short host name (``user@host``), so the lease holder names
+the person who took the device. The console holds its
 leases between calls and releases them after 10 min without a request. Commands go
 through the console relay and are sent once. Stops need no control: they go to the
 console and, in parallel, straight to the services, so they work without the console.
 """
 
+import getpass
 import http.client
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -26,6 +30,7 @@ from .clients import SERVICE_URLS, SERVICES, ServiceAdapter, robot_verdict
 DEFAULT_URL = ports.url("orch", "lab/")
 CAMERA_URL = ports.url("camera")
 SESSION = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+OWNER_HEADER = "X-MG400-Agent-User"
 MOTION = ("robot", "stage", "microscope")
 FINAL = {"ok", "failed", "rejected", "stopped"}
 # A service may show its own command with one of these results until it ends.
@@ -51,17 +56,46 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _label(value):
+    """1 to 16 characters of a session name, or "unknown"."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", value or "")[:16] or "unknown"
+
+
+def owner(environ=None):
+    """Return ``user@host``: who runs this agent and where. A label, not an access right.
+
+    ``MG400_AGENT_USER`` names the user when a wrapper changed it (``sudo labctl``).
+    """
+    environ = os.environ if environ is None else environ
+    user = environ.get("MG400_AGENT_USER")
+    if not user:
+        try:
+            user = getpass.getuser()
+        except (KeyError, OSError):
+            user = None
+    return f"{_label(user)}@{_label(socket.gethostname().split('.')[0])}"
+
+
+def default_session(environ=None):
+    """``MG400_AGENT_SESSION``, else ``user.host``: unique to 1 person on 1 computer."""
+    environ = os.environ if environ is None else environ
+    return environ.get("MG400_AGENT_SESSION") or owner(environ).replace("@", ".")
+
+
 class Http:
     """JSON over HTTP to the console, without proxies, redirects or retries."""
 
-    def __init__(self, base, page, *, timeout=15):
+    def __init__(self, base, page, *, timeout=15, owner=None):
         self.base, self.page, self.timeout = base.rstrip("/") + "/", page, timeout
+        self.owner = owner
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def request(self, path, data=None, *, raw=False):
         """Return (status, body). The body is a dict, or bytes when raw is true."""
         url = path if "://" in path else self.base + path
         headers = {"Accept": "application/json", "X-MG400-Client": self.page}
+        if self.owner:
+            headers[OWNER_HEADER] = self.owner
         encoded = None
         if data is not None:
             encoded = json.dumps(data, allow_nan=False).encode()
@@ -211,7 +245,7 @@ class Agent:
         if not isinstance(session, str) or not SESSION.fullmatch(session):
             raise ValueError("A session name is 1 to 64 letters, digits, _, . or -.")
         self.session, self.page = session, "agent-" + session
-        self.http = http or Http(url, self.page)
+        self.http = http or Http(url, self.page, owner=owner())
         settings = {} if settings is None else settings
         # Tests pass their own URLs. The host environment cannot change them.
         self.urls = {

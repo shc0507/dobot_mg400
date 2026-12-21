@@ -12,8 +12,10 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 
 ## 会话和控制权
 
-- `--session NAME` 选择智能体会话。默认值为 `main`。控制台页面为 `agent-NAME`，Overview **Control** 卡片上的持有者为 `agent-NAME-<12 hex>`。
-- 每个智能体使用 1 个会话。同一会话的调用共享控制权。
+- `--session NAME` 选择智能体会话。没有 `--session` 时，CLI 使用环境变量 `MG400_AGENT_SESSION`。没有该变量时，会话为 `USER.HOST`，即操作系统用户和短主机名。控制台页面为 `agent-NAME`。
+- 用 `sudo labctl` 时，`USER` 是运行 `sudo` 的用户（`SUDO_USER`）。`sudo` 通常删除 `MG400_AGENT_SESSION`，所以用 `sudo` 时给出 `--session`。
+- 租约持有者为 `agent-NAME-USER@HOST-<12 hex>`。Overview **Control** 卡片、`labctl all session` 和各服务显示该持有者。没有该标签时（旧版 `labctl` 或控制台），持有者为 `agent-NAME-<12 hex>`。`USER@HOST` 只是标签，不改变谁能获取或释放设备。
+- 每个智能体使用 1 个会话。同一会话的调用共享控制权，不同用户也是如此。给每个智能体一个不同的名称，例如 `--session chip-transfer-mark`。同一用户在同一台计算机上的智能体共享默认会话。
 - `labctl <device> take` 通过 AI Chemistry Console 获取控制权。控制台在两次调用之间持有租约，每 1 秒续租。
 - 会话 10 分钟内没有调用时，控制台释放该会话的设备。释放机器人前，先将机械臂下使能。释放位移台前，先停止位移台。
 - `labctl <device> release` 释放 1 台设备。`labctl all release` 释放该会话的所有设备。

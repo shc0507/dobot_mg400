@@ -165,6 +165,13 @@ def orchestrator(host, argv, execvpe):
             **{key: os.environ[key] for key in PASSED if key in os.environ},
             **{key: value for key, value in settings.items() if key.startswith("MG400_") and value},
         }
+        if root and argv[0] in AGENT_GROUPS:
+            # The CLI runs as the service user: name the person who ran sudo labctl.
+            agent = {
+                "MG400_AGENT_USER": os.environ.get("SUDO_USER"),
+                "MG400_AGENT_SESSION": os.environ.get("MG400_AGENT_SESSION"),
+            }
+            environment.update({key: value for key, value in agent.items() if value})
         program = str(host.code.absolute() / ".venv/bin/python")
         command = [program, "-I", "-m", "orchestrator", *argv]
         if root:

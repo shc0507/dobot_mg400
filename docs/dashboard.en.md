@@ -36,7 +36,7 @@ The console is the only operator web page.
 - When a control ends without a release from the page, the page notice shows the reason.
 - Before the console releases the robot, it disables the arm. This applies to **Release**, **Release all**, a page close and a missing heartbeat. The disable also stops motion. The robot service then stays unlocked.
 - **Release all** releases only the console's own leases. It skips devices lent to a run. Stop or abort the run first.
-- Agent pages: `labctl` uses the page identity `agent-<session>`. The holder on the **Control** card is `agent-<session>-<12 hex>`. The console renews an agent page's leases every 1 second. It releases them after 10 minutes without a request from that page. Any request from the page counts. While a `labctl do` run borrows a device, the page cannot command or release it, and the idle timeout does not apply.
+- Agent pages: `labctl` uses the page identity `agent-<session>`. The holder on the **Control** card is `agent-<session>-<user>@<host>-<12 hex>`, or `agent-<session>-<12 hex>` from an older `labctl`. The card shows the holder of an agent session instead of **Console (other page)**. The console renews an agent page's leases every 1 second. It releases them after 10 minutes without a request from that page. Any request from the page counts. While a `labctl do` run borrows a device, the page cannot command or release it, and the idle timeout does not apply.
 - `GET /lab/api/console/state/<device>` returns the full state of 1 device and its console holder. It needs no control.
 
 ### Command relay

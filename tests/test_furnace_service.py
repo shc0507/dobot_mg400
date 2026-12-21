@@ -389,7 +389,7 @@ def test_unset_map_allows_gas_with_default_labels_and_stop(lab):
     service = lab.make(gas_map={})
     service.start(background=False)
     service.lease.acquire("operator")
-    service.set_gas_flow(0, 1, client="operator")
+    service.set_gas_flow(0, 2, client="operator")
     assert lab.mfc.requests
     # The name that the MFC reports replaces the default label.
     assert service.flow_status()["gas_channels"][0]["gas_name"] == "O2"
@@ -1261,7 +1261,7 @@ def test_stop_before_start_attaches_read_only_then_stops(lab):
 
 def test_recipe_edit_is_durable_without_current_output_change(lab):
     steps = recipe(hold=5) + recipe(target=40, gas={0: 5})
-    lab.service.start_sequence(steps, end_gas={0: 1}, end_gas_until_c=30, client="operator")
+    lab.service.start_sequence(steps, end_gas={0: 2}, end_gas_until_c=30, client="operator")
     enter_hold(lab)
     lab.service.lease.acquire("operator")
     before = len(writes(lab.serial))
@@ -1740,7 +1740,7 @@ def test_mfc_identity_read_needs_no_lease_and_only_reads(lab):
         lab.service.read_mfc_identity(client="observer")
     lab.service.connect_flow_controller(client="operator")
     gas_box = lab.service.flow_status()["gas_box"]["state"]
-    lab.mfc.read_replies = {8: {"RFK": "N+00200.00", "RSR": "NSN-0042", "RGT": "N3"}}
+    lab.mfc.read_replies = {8: {"RFS": "N00004E20", "RSN": "NSN-0042", "RCF": "N03E8"}}
     lab.mfc.requests.clear()
     controller = lab.service.flow_controller
     original = controller.read_identity
@@ -1753,13 +1753,13 @@ def test_mfc_identity_read_needs_no_lease_and_only_reads(lab):
     controller.read_identity = read_identity
     lab.service.lease.release("operator")
     flow = lab.service.read_mfc_identity(client="observer")
-    assert {packet[3:6] for packet in lab.mfc.requests} == {b"RFK", b"RSR", b"RGT"}
+    assert {packet[3:6] for packet in lab.mfc.requests} == {b"RFS", b"RSN", b"RCF"}
     rows = flow["gas_channels"]
     assert [row["identity"]["full_scale_sccm"] for row in rows] == [None, 200.0, None]
     assert rows[1]["identity"]["serial_number"] == "SN-0042"
-    assert rows[1]["identity"]["gas_table"] == "3"
-    assert rows[1]["identity"]["reads"]["RFK"]["raw"] == "N+00200.00"
-    assert rows[1]["identity"]["reads"]["RFK"]["status"] == "N"
+    assert rows[1]["identity"]["gas_factor"] == 1.0
+    assert rows[1]["identity"]["reads"]["RFS"]["raw"] == "N00004E20"
+    assert rows[1]["identity"]["reads"]["RFS"]["status"] == "N"
     assert rows[1]["identity"]["read_at"] == lab.clock.wall()
     assert [read["reply"] for read in rows[0]["identity"]["reads"].values()] == ["silent"] * 3
     # Unsupported commands are silent by design: the gas box state does not change.
@@ -1905,3 +1905,67 @@ def test_mfc_raw_read_stops_on_a_stop_or_a_lost_lease(lab):
     controller.read_raw_command = release_after
     summary = lab.service.read_mfc_raw(0, ["RAB", "RAC"], client="operator")["mfc_raw_read"]
     assert (summary["sent"], summary["stop_reason"]) == (1, "the control lease was lost")
+
+
+def test_connect_reads_full_scale_and_reports_flow_in_sccm(lab):
+    lab.mfc.requests.clear()
+    flow = lab.service.connect_flow_controller(client="operator")
+    assert [packet for packet in raw_reads(lab.mfc)] == [
+        b"\x0207RFS\r",
+        b"\x0208RFS\r",
+        b"\x0209RFS\r",
+    ]
+    rows = flow["gas_channels"]
+    assert [(row["full_scale_sccm"], row["full_scale_source"]) for row in rows] == [
+        (500.0, "RFS"),
+        (100.0, "RFS"),
+        (500.0, "RFS"),
+    ]
+    assert all(row["min_setpoint_percent"] == 2.0 for row in rows)
+    lab.service.set_gas_flow(1, 10, client="operator")
+    row = lab.service.flow_status()["gas_channels"][1]
+    assert (row["target_sccm"], row["actual_sccm"]) == (10.0, 10.0)
+    lab.mfc.flow_offsets[7] = -110
+    row = lab.service.inspect_gas_flow(0, client="operator")["gas_channels"][0]
+    assert row["actual_sccm"] == -5.5
+    # A new connection reads full scale again.
+    lab.service.disconnect_flow_controller()
+    assert lab.service.flow_status()["gas_channels"][0]["full_scale_source"] == "configured"
+
+
+def test_silent_full_scale_uses_the_configured_value_and_keeps_connect_short(lab):
+    lab.mfc.read_replies = {unit: {"RFS": None} for unit in (7, 8, 9)}
+    lab.mfc.requests.clear()
+    rows = lab.service.connect_flow_controller(client="operator")["gas_channels"]
+    # After the first silent MFC (2 tries) the others wait for their first flow read.
+    assert raw_reads(lab.mfc) == [b"\x0207RFS\r"] * 2
+    assert [(row["full_scale_sccm"], row["full_scale_source"]) for row in rows] == [
+        (500.0, "configured"),
+        (100.0, "configured"),
+        (500.0, "configured"),
+    ]
+    lab.mfc.read_replies = {9: {"RFS": "N000186A0"}}
+    lab.service.inspect_gas_flow(2, client="operator")
+    row = lab.service.flow_status()["gas_channels"][2]
+    assert (row["full_scale_sccm"], row["full_scale_source"]) == (1000.0, "RFS")
+    # Unit 07 was already read (silent) on this connection: it is not read again.
+    lab.mfc.requests.clear()
+    lab.service.inspect_gas_flow(0, client="operator")
+    assert b"\x0207RFS\r" not in raw_reads(lab.mfc)
+
+
+def test_setpoint_below_two_percent_of_full_scale_is_refused(lab):
+    lab.service.connect_flow_controller(client="operator")
+    with pytest.raises(
+        ValueError, match=r"Gas 2 setpoint 1.5 % is below .* 2 % of full scale \(2 sccm\)"
+    ):
+        lab.service.set_gas_flow(1, 1.5, client="operator")
+    assert lab.mfc.channel_state(8)["target_percent"] == 0
+    with pytest.raises(ValueError, match=r"Gas 1 setpoint 0.5 %.*\(10 sccm\)"):
+        lab.service.start_sequence(recipe(gas={0: 0.5}), end_gas_until_c=30, client="operator")
+    with pytest.raises(ValueError, match="Gas 3 setpoint"):
+        lab.service.set_sequence(recipe(), end_gas={2: 1}, end_gas_until_c=30, client="operator")
+    lab.service.set_gas_flow(1, 2, client="operator")
+    assert lab.mfc.channel_state(8)["target_percent"] == 2
+    lab.service.set_gas_flow(1, 0, client="operator")
+    assert lab.mfc.channel_state(8)["target_percent"] == 0

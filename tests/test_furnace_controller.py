@@ -333,23 +333,23 @@ class MFCFlowControllerTests(unittest.TestCase):
                 timeouts.append(self.timeout)
                 return super().read_until(delimiter)
 
-        serial = Recording([b"N+00100.00\r", b"", b"NG\r"])
+        serial = Recording([b"N00002710\r", b"", b"NG\r"])
         serial.timeout = 0.2
         controller = MFCFlowController(serial_connection=serial)
         result = controller.read_identity(8)
-        self.assertEqual(serial.writes, [b"\x0208RFK\r", b"\x0208RSR\r", b"\x0208RGT\r"])
+        self.assertEqual(serial.writes, [b"\x0208RFS\r", b"\x0208RSN\r", b"\x0208RCF\r"])
         self.assertEqual(timeouts, [1.0] * 3)
         self.assertEqual(serial.timeout, 0.2)
         self.assertEqual(result["full_scale_sccm"], 100.0)
         self.assertIsNone(result["serial_number"])
-        self.assertIsNone(result["gas_table"])
-        rfk, rsr, rgt = (result["reads"][name] for name in ("RFK", "RSR", "RGT"))
+        self.assertIsNone(result["gas_factor"])
+        rfs, rsn, rcf = (result["reads"][name] for name in ("RFS", "RSN", "RCF"))
         self.assertEqual(
-            (rfk["reply"], rfk["raw"], rfk["status"], rfk["data"]),
-            ("answered", "N+00100.00", "N", "+00100.00"),
+            (rfs["reply"], rfs["raw"], rfs["status"], rfs["data"]),
+            ("answered", "N00002710", "N", "00002710"),
         )
-        self.assertEqual((rsr["reply"], rsr["raw"]), ("silent", None))
-        self.assertEqual((rgt["reply"], rgt["raw"]), ("rejected", "NG"))
+        self.assertEqual((rsn["reply"], rsn["raw"]), ("silent", None))
+        self.assertEqual((rcf["reply"], rcf["raw"]), ("rejected", "NG"))
 
     def test_identity_reads_stop_at_the_total_cap(self):
         now = [0.0]
@@ -370,18 +370,51 @@ class MFCFlowControllerTests(unittest.TestCase):
         self.assertEqual(len(serial.writes), 6)
         self.assertLessEqual(now[0], deadline)
 
-    def test_identity_reads_refuse_other_commands_and_parse_only_decimal_full_scale(self):
+    def test_identity_reads_refuse_other_commands_and_parse_rfs_and_rcf_hex(self):
         serial = FakeSerial([])
         controller = MFCFlowController(serial_connection=serial)
-        for command in ("SFR", "SVO", "RFR", "rfk"):
+        for command in ("SFR", "SVO", "RFR", "RFK", "rfs"):
             with self.assertRaisesRegex(ValueError, "Identity reads"):
                 controller.read_identity_command(7, command)
         self.assertEqual(serial.writes, [])
         parse = MFCFlowController.parse_full_scale_sccm
-        self.assertEqual(parse("+00500.00"), 500.0)
-        self.assertEqual(parse(" 20.5 "), 20.5)
-        for data in ("0100", "1388", "-10.00", "0.00", "", None, "abc"):
+        # Manual examples: N000186A0 is 1000.00 sccm, N000186D2 is 1000.50 sccm.
+        self.assertEqual(parse("000186A0"), 1000.0)
+        self.assertEqual(parse("000186D2"), 1000.5)
+        self.assertEqual(parse("0000C350"), 500.0)
+        for data in ("00000000", "+00500.00", "123456789", "", None, "xyz"):
             self.assertIsNone(parse(data))
+        factor = MFCFlowController.parse_gas_factor
+        self.assertEqual([factor("03E0"), factor("03F2"), factor("0587")], [0.992, 1.01, 1.415])
+        self.assertIsNone(factor("0000"))
+
+    def test_full_scale_is_read_once_with_two_tries_and_falls_back_when_silent(self):
+        timeouts = []
+
+        class Recording(FakeSerial):
+            def read_until(self, delimiter):
+                timeouts.append(self.timeout)
+                return super().read_until(delimiter)
+
+        serial = Recording([b"N0000C350\r", b"", b"", b"E0000\r"])
+        controller = MFCFlowController(serial_connection=serial)
+        self.assertEqual(controller.full_scale(7), (500.0, "configured"))
+        self.assertEqual(controller.read_full_scale(7)["full_scale_sccm"], 500.0)
+        self.assertEqual(controller.read_full_scale(7)["raw"], "0000C350")
+        self.assertEqual(controller.full_scale(7), (500.0, "RFS"))
+        silent = controller.read_full_scale(8)
+        self.assertEqual((silent["reply"], silent["full_scale_sccm"]), ("silent", None))
+        self.assertEqual(controller.full_scale(8), (100.0, "configured"))
+        error = controller.read_full_scale(9)
+        self.assertEqual(error["reply"], "error")
+        self.assertEqual(controller.full_scale(9), (500.0, "configured"))
+        # Each unit is read once per connection: RFS to 07, 2 tries to 08, 1 to 09.
+        self.assertEqual(
+            serial.writes, [b"\x0207RFS\r", b"\x0208RFS\r", b"\x0208RFS\r", b"\x0209RFS\r"]
+        )
+        self.assertEqual(timeouts, [1.0] * 4)
+        controller.read_full_scale(8)
+        self.assertEqual(len(serial.writes), 4)
 
     def test_raw_reads_accept_only_bounded_r_commands_without_data(self):
         serial = FakeSerial([])

@@ -27,10 +27,17 @@ FLOW_RESPONSE_ATTEMPTS = 4
 # power-up, which needed a resend. Wait up to 1 s per try, 3 tries: at most 3 s under the bus lock.
 FLOW_READ_TIMEOUT_SECONDS = 1.0
 FLOW_READ_ATTEMPTS = 3
-# Identity reads (A-protocol RFK full scale, RSR serial number, RGT gas table) are not known to be
-# supported by MFCW: an unknown command gets no reply. Send each read once, wait at most 1 s,
-# and stop all identity reads of one request after 6 s in total.
-IDENTITY_COMMANDS = ("RFK", "RSR", "RGT")
+# MFCW identity reads (manual command table): RFS full scale, RSN serial number, RCF gas factor.
+# An unknown command gets no reply. Send each read once, wait at most 1 s, and stop all
+# identity reads of one request after 6 s in total.
+IDENTITY_COMMANDS = ("RFS", "RSN", "RCF")
+# RFS: full scale in sccm x 100 as up to 8 hexadecimal digits (N0000C350 is 500.00 sccm).
+# Read once per gas box connection: 1 s per try, at most 2 tries.
+FULL_SCALE_READ_ATTEMPTS = 2
+# Full scale of the bench MFCs (RFS of 07, 08, 09); used when the MFC does not answer RFS.
+CONFIGURED_FULL_SCALE_SCCM = {7: 500.0, 8: 100.0, 9: 500.0}
+# CAP (the vendor software) gives 2 % of full scale as the minimum setpoint above 0.
+MIN_SETPOINT_PERCENT = 2.0
 IDENTITY_READ_TIMEOUT_SECONDS = 1.0
 IDENTITY_READ_TOTAL_SECONDS = 6.0
 # Do not start a read with less listening time than this left before the total cap.
@@ -230,6 +237,8 @@ class MFCFlowController:
         self._valve_override_units = set()
         self._last_status = {}
         self._gas_names = {}
+        # RFS result per unit, read once per connection: {"full_scale_sccm", "raw", "reply"}.
+        self._full_scales = {}
         self.serial = serial_connection
         if self.serial is None:
             # Match System.IO.Ports.SerialPort defaults used by CAP: open the
@@ -516,9 +525,9 @@ class MFCFlowController:
         # The source permits a silent acknowledgement. _exchange still rejects NG.
         self._exchange(unit_id, command, data)
 
-    def _read_command(self, unit_id, command):
+    def _read_command(self, unit_id, command, attempts=FLOW_READ_ATTEMPTS):
         response = self._exchange(
-            unit_id, command, timeout=FLOW_READ_TIMEOUT_SECONDS, attempts=FLOW_READ_ATTEMPTS
+            unit_id, command, timeout=FLOW_READ_TIMEOUT_SECONDS, attempts=attempts
         )
         if not response:
             raise RuntimeError(f"MFC unit {unit_id} returned an empty response")
@@ -558,7 +567,7 @@ class MFCFlowController:
         return value / 100.0
 
     def read_identity_command(self, unit_id, command, timeout=IDENTITY_READ_TIMEOUT_SECONDS):
-        """Send one identity read (RFK, RSR or RGT) once and return the raw reply.
+        """Send one identity read (RFS, RSN or RCF) once and return the raw reply.
 
         Only the read-only commands in ``IDENTITY_COMMANDS`` are accepted. The result has
         ``reply`` "answered", "silent" (no reply in ``timeout``), "rejected" (NG) or "error",
@@ -619,20 +628,55 @@ class MFCFlowController:
 
     @staticmethod
     def parse_full_scale_sccm(data):
-        """Parse A-protocol RFK data (``[+-]xxxxx.xx``, sccm); None if it is not that format.
+        """Parse RFS data (sccm x 100, up to 8 hex digits); None if it is not that or is 0."""
+        if not isinstance(data, str) or not re.fullmatch(r"[0-9A-Fa-f]{1,8}", data.strip()):
+            return None
+        value = int(data.strip(), 16) / 100.0
+        return value if value > 0 else None
 
-        A value without a decimal point is not parsed: MFCW sends other data as hexadecimal.
+    @staticmethod
+    def parse_gas_factor(data):
+        """Parse RCF data (gas conversion factor x 1000, hexadecimal); None if invalid or 0."""
+        if not isinstance(data, str) or not re.fullmatch(r"[0-9A-Fa-f]{1,8}", data.strip()):
+            return None
+        value = int(data.strip(), 16) / 1000.0
+        return value if value > 0 else None
+
+    def read_full_scale(self, unit_id):
+        """Read RFS once per connection (1 s per try, 2 tries) and keep the result.
+
+        Returns ``{"full_scale_sccm", "raw", "reply"}``; ``full_scale_sccm`` is None when the
+        MFC did not answer, refused, or sent data that is not RFS data. A transport error
+        (not a RuntimeError) still raises.
         """
-        if not isinstance(data, str):
-            return None
-        text = data.strip()
-        if not re.fullmatch(r"[+-]?\d+\.\d+", text):
-            return None
-        value = float(text)
-        return value if math.isfinite(value) and value > 0 else None
+        unit_id = self._unit_id(unit_id)
+        if unit_id in self._full_scales:
+            return dict(self._full_scales[unit_id])
+        try:
+            data = self._read_command(unit_id, "RFS", attempts=FULL_SCALE_READ_ATTEMPTS)
+        except RuntimeError as error:
+            # No reply, NG, or an error status: the configured full scale applies.
+            silent = str(error) == f"MFC unit {unit_id} returned an empty response"
+            result = dict(full_scale_sccm=None, raw=None, reply="silent" if silent else "error")
+            if not silent:
+                result["error"] = str(error)
+        else:
+            result = dict(
+                full_scale_sccm=self.parse_full_scale_sccm(data), raw=data, reply="answered"
+            )
+        self._full_scales[unit_id] = result
+        return dict(result)
+
+    def full_scale(self, unit_id):
+        """The full scale of a unit in sccm and its source: "RFS" (read) or "configured"."""
+        unit_id = self._unit_id(unit_id)
+        value = (self._full_scales.get(unit_id) or {}).get("full_scale_sccm")
+        if value is not None:
+            return value, "RFS"
+        return CONFIGURED_FULL_SCALE_SCCM.get(unit_id), "configured"
 
     def read_identity(self, unit_id, *, deadline=None, clock=time.monotonic):
-        """Read RFK, RSR and RGT from one MFC. Never writes; stops at ``deadline``.
+        """Read RFS, RSN and RCF from one MFC. Never writes; stops at ``deadline``.
 
         ``deadline`` is a ``clock`` value. A read that cannot start with at least
         ``IDENTITY_READ_MIN_SECONDS`` left gets reply "skipped".
@@ -656,9 +700,9 @@ class MFCFlowController:
 
         return dict(
             unit_id=unit_id,
-            full_scale_sccm=self.parse_full_scale_sccm(answer("RFK")),
-            serial_number=answer("RSR") or None,
-            gas_table=answer("RGT") or None,
+            full_scale_sccm=self.parse_full_scale_sccm(answer("RFS")),
+            serial_number=answer("RSN") or None,
+            gas_factor=self.parse_gas_factor(answer("RCF")),
             reads=reads,
         )
 

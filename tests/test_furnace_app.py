@@ -483,7 +483,7 @@ def test_mfc_identity_read_is_an_any_client_command_with_a_raw_reply_message(ser
     assert service.describe()["commands"]["inspect_gas_flow"]["any_client"] is False
     assert post(client, "/api/heartbeat").status_code == 200
     assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
-    service.lifecycle.flow_controller.serial.read_replies = {7: {"RFK": "N+00100.00"}}
+    service.lifecycle.flow_controller.serial.read_replies = {7: {"RFS": "N00002710"}}
     service.lease.release("page-test")
     body = {"action": "read_mfc_identity", "channel_index": 0}
     response = post(client, "/api/command", body, actor="observer")
@@ -491,10 +491,10 @@ def test_mfc_identity_read_is_an_any_client_command_with_a_raw_reply_message(ser
     state = response.get_json()["state"]
     assert state["last_command"]["result"] == "ok"
     assert state["last_command"]["message"] == (
-        "MFC 07 full scale 100 sccm (RFK answered, RSR silent, RGT silent)"
+        "MFC 07 full scale 100 sccm (RFS answered, RSN silent, RCF silent)"
     )
     identity = state["flow"]["gas_channels"][0]["identity"]
-    assert identity["reads"]["RFK"]["raw"] == "N+00100.00"
+    assert identity["reads"]["RFS"]["raw"] == "N00002710"
     assert state["flow"]["gas_channels"][1]["identity"] is None
     assert service.lease.snapshot()["holder"] is None
     assert not state["locked"]
@@ -549,9 +549,9 @@ def test_mfc_identity_read_runs_after_the_request_returns(service, monkeypatch):
         if event["fields"].get("command_id") == command_id
     ]
     assert finished[-1]["result"] == "ok"
-    assert finished[-1]["message_detail"].startswith("MFC 07 full scale unknown")
+    assert finished[-1]["message_detail"].startswith("MFC 07 full scale 500 sccm")
     rows = state["flow"]["gas_channels"]
-    assert all(row["identity"]["reads"]["RFK"]["reply"] == "silent" for row in rows)
+    assert [row["identity"]["full_scale_sccm"] for row in rows] == [500.0, 100.0, 500.0]
 
 
 def test_mfc_raw_read_command_needs_the_lease_and_reports_answered_replies(service):

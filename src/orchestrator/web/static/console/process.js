@@ -48,14 +48,16 @@
       "seq.endGasSlow": "The temperature is still above {until} °C after {hours} h of end gas. The run continues.",
       "seq.needEnd": "Enter an end-gas temperature when a step sets gas.", "seq.invalid": "Step {n}: enter a target, a ramp above 0 and a hold of 0 or more.",
       "seq.none": "Add at least 1 step.",
-      "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow % for {gas}", "gas.send": "Send",
-      "gas.colSet": "Set %", "gas.colFlow": "Flow %", "gas.colValve": "Valve",
+      "gas.title": "Gas", "gas.silent": "Gas box silent: no relay echo. Power cycle the gas box.", "gas.stopAll": "Stop all gas", "gas.flow": "Flow sccm for {gas}", "gas.send": "Send",
+      "gas.colSet": "Set sccm", "gas.colFlow": "Flow sccm", "gas.colValve": "Valve",
+      "gas.percentOf": "{percent} % of full scale {scale} sccm", "gas.scaleConfigured": "{percent} % of full scale {scale} sccm (configured: the MFC did not answer RFS)",
+      "gas.entry": "0, or {min} to {max} sccm (2 % to 100 % of full scale)",
       "gas.noReply": "No reply", "gas.noReplyTitle": "The MFC does not answer the flow read.", "gas.notRead": "Not read yet",
       "gas.measuredAt": "Measured at {time} · MFC status: {status}",
       "gas.named": "Gas {n} · {gas}", "gasName.O2": "O2 oxygen", "gasName.H2": "H2 hydrogen (flammable)", "gasName.AR": "Ar argon",
       "mfcStatus.N": "normal", "mfcStatus.Z": "zero calibration", "mfcStatus.A": "alarm",
       "gas.identity": "MFC identity", "gas.fullScale": "Full scale {value}", "gas.fullScaleUnknown": "unknown",
-      "gas.serial": "serial {value}", "gas.table": "gas table {value}",
+      "gas.serial": "serial {value}", "gas.factor": "gas factor {value}",
       "mfcReply.silent": "no reply", "mfcReply.rejected": "NG", "mfcReply.error": "error", "mfcReply.skipped": "not sent",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
       "valve.open": "Open", "valve.closed": "Closed", "valve.unknown": "Valve state unknown", "valve.unverified": "The gas relay did not echo this state.",
@@ -154,14 +156,16 @@
       "seq.endGasSlow": "结束气体 {hours} h 后温度仍高于 {until} °C。程序继续运行。",
       "seq.needEnd": "步骤设置了气体时，填写结束气体温度。", "seq.invalid": "步骤 {n}：填写目标温度、大于 0 的速率和不小于 0 的保持时间。",
       "seq.none": "至少添加 1 个步骤。",
-      "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 %", "gas.send": "发送",
-      "gas.colSet": "设定 %", "gas.colFlow": "实测 %", "gas.colValve": "阀门",
+      "gas.title": "气体", "gas.silent": "气体箱无回复：继电器没有回显。请给气体箱断电重启。", "gas.stopAll": "停止全部气体", "gas.flow": "{gas} 流量 sccm", "gas.send": "发送",
+      "gas.colSet": "设定 sccm", "gas.colFlow": "实测 sccm", "gas.colValve": "阀门",
+      "gas.percentOf": "满量程 {scale} sccm 的 {percent} %", "gas.scaleConfigured": "满量程 {scale} sccm 的 {percent} %（配置值：MFC 未回复 RFS）",
+      "gas.entry": "0，或 {min} 至 {max} sccm（满量程的 2 % 至 100 %）",
       "gas.noReply": "无回复", "gas.noReplyTitle": "MFC 不回复流量读取。", "gas.notRead": "尚未读取",
       "gas.measuredAt": "{time} 实测 · MFC 状态：{status}",
       "gas.named": "气体 {n} · {gas}", "gasName.O2": "O2 氧气", "gasName.H2": "H2 氢气（易燃）", "gasName.AR": "Ar 氩气",
       "mfcStatus.N": "正常", "mfcStatus.Z": "零点校准", "mfcStatus.A": "报警",
       "gas.identity": "MFC 信息", "gas.fullScale": "满量程 {value}", "gas.fullScaleUnknown": "未知",
-      "gas.serial": "序列号 {value}", "gas.table": "气体表 {value}",
+      "gas.serial": "序列号 {value}", "gas.factor": "气体系数 {value}",
       "mfcReply.silent": "无回复", "mfcReply.rejected": "NG", "mfcReply.error": "错误", "mfcReply.skipped": "未发送",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
       "valve.open": "开", "valve.closed": "关", "valve.unknown": "阀门状态未知", "valve.unverified": "气体继电器没有回显此状态。",
@@ -860,7 +864,7 @@
       const cell = (label, role) => el("span", { class: "pr-gas-value", "data-label": label, "data-role": role + "-" + channel });
       const row = { name: el("span", { class: "pr-gas-name" }), set: cell(columns[0], "gas-set"), flow: cell(columns[1], "gas-flow"), valve: cell(columns[2], "gas-valve") };
       row.send = button(t("gas.send"), () => sendFlow(channel), { "data-role": "send-flow-" + channel, title: t("act.set_gas_flow") });
-      row.input = input({ type: "number", min: "0", max: "100", step: "0.1", class: "pr-input pr-gas-input", "aria-label": t("gas.flow", { gas: gasNames()[channel] }) }, view.flows[channel], value => { view.flows[channel] = value; });
+      row.input = input({ type: "number", min: "0", step: "0.1", class: "pr-input pr-gas-input", "aria-label": t("gas.flow", { gas: gasNames()[channel] }) }, view.flows[channel], value => { view.flows[channel] = value; });
       row.close = button(t("gas.close"), () => closeGas(channel), { class: "lc-danger pr-danger", "data-role": "close-gas-" + channel, "aria-label": t("gas.closeLabel", { gas: gasNames()[channel] }) });
       row.node = el("div", { class: "pr-gas" }, row.name, row.set, row.flow, row.valve, row.input, row.send, row.close);
       return row;
@@ -1061,14 +1065,25 @@
     return stamp === null ? "—" : new Date(stamp * 1000).toTimeString().slice(0, 8);
   }
 
+  /** A flow in sccm with its percent of full scale as the tooltip; percent alone without a full scale. */
+  function gasSccm(item, percent, sccm) {
+    const { t } = view.api;
+    const scale = finite(item.full_scale_sccm);
+    const value = finite(sccm) ?? (scale === null ? null : percent * scale / 100);
+    if (scale === null || value === null) return { text: fmt(percent, 2) + " %", title: "" };
+    const key = item.full_scale_source === "RFS" ? "gas.percentOf" : "gas.scaleConfigured";
+    return { text: fmt(value, 1), title: t(key, { percent: fmt(percent, 2), scale: fmt(scale, 0) }) };
+  }
+
   /** The measured flow cell (RFR reply): the value, a loud word for a silent MFC or an MFC alarm, and the diagnostics as a tooltip. */
   function gasFlowCell(item) {
     const { t } = view.api;
     if (item.readback === "measured" && finite(item.actual_percent) !== null) {
       const status = String(item.controller_status || "?");
       const word = i18n.en["mfcStatus." + status] ? t("mfcStatus." + status) : status;
-      const title = t("gas.measuredAt", { time: clockTime(item.measured_at), status: word });
-      const value = fmt(item.actual_percent, 2);
+      const flow = gasSccm(item, item.actual_percent, item.actual_sccm);
+      const title = t("gas.measuredAt", { time: clockTime(item.measured_at), status: word }) + (flow.title ? " · " + flow.title : "");
+      const value = flow.text;
       if (status === "N") return { text: value, tone: "", title };
       return { text: value + " " + word, tone: status === "A" ? " pr-bad" : " pr-doubt", title };
     }
@@ -1084,7 +1099,7 @@
     const scale = finite(identity.full_scale_sccm);
     const parts = [t("gas.fullScale", { value: scale === null ? t("gas.fullScaleUnknown") : fmt(scale, Number.isInteger(scale) ? 0 : 2) + " sccm" })];
     if (identity.serial_number) parts.push(t("gas.serial", { value: String(identity.serial_number) }));
-    if (identity.gas_table) parts.push(t("gas.table", { value: String(identity.gas_table) }));
+    if (finite(identity.gas_factor) !== null) parts.push(t("gas.factor", { value: fmt(identity.gas_factor, 3) }));
     const reads = Object.values(identity.reads || {}).map(read => {
       const reply = read.reply === "answered" ? String(read.raw ?? "") : t("mfcReply." + read.reply);
       return `${read.command} ${reply}`;
@@ -1222,7 +1237,12 @@
     n.gasRows.forEach((row, channel) => {
       const item = channels.find(value => value.channel_index === channel) || {};
       setText(row.name, gasLabel(item, channel));
-      setText(row.set, finite(item.target_percent) === null ? t("none") : fmt(item.target_percent));
+      const set = finite(item.target_percent) === null ? null : gasSccm(item, item.target_percent, item.target_sccm);
+      setText(row.set, set ? set.text : t("none"));
+      row.set.setAttribute("title", set ? set.title : "");
+      const scale = finite(item.full_scale_sccm);
+      row.input.setAttribute("max", scale === null ? "" : String(scale));
+      row.input.setAttribute("title", scale === null ? "" : t("gas.entry", { min: fmt(scale * 0.02, 1), max: fmt(scale, 0) }));
       const flow = gasFlowCell(item);
       setText(row.flow, flow.text);
       row.flow.className = "pr-gas-value" + flow.tone;
@@ -1515,9 +1535,16 @@
     return send("furnace", action, params).then(result => { if (result?.outcome === "accepted") view.dirty = false; return result; });
   }
 
+  /** The entry is sccm; the service takes percent of full scale and refuses 0 < percent < 2. */
   function sendFlow(channel) {
-    const percent = Number(view.flows[channel]);
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) return undefined;
+    const sccm = Number(view.flows[channel]);
+    const item = (view.status?.furnace?.flow?.gas_channels || []).find(value => value.channel_index === channel);
+    const scale = finite(item?.full_scale_sccm);
+    if (!Number.isFinite(sccm) || sccm < 0 || scale === null || scale <= 0 || sccm > scale) {
+      view.api.notify(view.api.t("refused", { error: scale === null ? "" : view.api.t("gas.entry", { min: fmt(scale * 0.02, 1), max: fmt(scale, 0) }) }), "error");
+      return undefined;
+    }
+    const percent = Math.round(sccm / scale * 10000) / 100;
     return send("furnace", "set_gas_flow", { channel_index: channel, flow_percent: percent }, "flow-" + channel);
   }
 

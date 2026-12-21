@@ -18,10 +18,12 @@ This model is deterministic, not a calibrated model of the lab furnace.
 MFC readback is instantaneous. The external solenoid and the MFC override
 both affect flow. Gas names default to the bench box's RGN replies (O2, H2, AR).
 RFR replies are signed 4-digit hex of percent x 100; flow_offsets adds a zero
-offset in hundredths of a percent, like a real MFC with its cylinder closed. Other reads
-(R and 2 capital letters, no data, such as RFK) get no reply, like an MFC without the
-command, unless read_replies gives the reply body for a unit and command. Missing replies can be
-modeled without undoing accepted commands, which preserves unknown outcomes.
+offset in hundredths of a percent, like a real MFC with its cylinder closed. RFS (full scale),
+RSN (serial number) and RCF (gas factor) answer like the bench MFCs. Other reads (R and 2
+capital letters, no data, such as RFK) get no reply, like an MFC without the command.
+read_replies sets or replaces the reply body for a unit and command; None makes it silent.
+Missing replies can be modeled without undoing accepted commands, which preserves unknown
+outcomes.
 """
 
 import math
@@ -344,6 +346,14 @@ class _Channel:
         return 10000 if self.override == "open" else self.setpoint
 
 
+# RFS, RSN and RCF replies of the bench gas box (full scale 500, 100, 500 sccm).
+BENCH_READ_REPLIES = {
+    7: {"RFS": "N0000C350", "RSN": "NO010422006", "RCF": "N03E0"},
+    8: {"RFS": "N00002710", "RSN": "NO010422003", "RCF": "N03F2"},
+    9: {"RFS": "N0000C350", "RSN": "NO010422001", "RCF": "N0587"},
+}
+
+
 class MFCSerial(_Serial):
     """Simulate CAP units 7/8/9 and the three coils on valve unit 4.
 
@@ -377,7 +387,9 @@ class MFCSerial(_Serial):
         self.flow_offsets = dict(flow_offsets or {})
         if any(unit not in names for unit in self.flow_offsets):
             raise ValueError("MFC units must be 7, 8, or 9")
-        self.read_replies = {unit: dict(replies) for unit, replies in (read_replies or {}).items()}
+        self.read_replies = {unit: dict(replies) for unit, replies in BENCH_READ_REPLIES.items()}
+        for unit, replies in (read_replies or {}).items():
+            self.read_replies.setdefault(unit, {}).update(replies)
         if any(unit not in names for unit in self.read_replies) or any(
             not p.RAW_READ_COMMAND.fullmatch(command) or command in ("RFR", "RGN")
             for replies in self.read_replies.values()

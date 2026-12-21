@@ -154,6 +154,15 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 只有 `RFK` 按 A 协议格式回复时才设置 `full_scale_sccm`，格式为以 sccm 为单位的十进制数，例如 `+00100.00`。否则为 `null`，控制台显示满量程未知。
 MFC 不回复它不支持的命令。标识读取无回复不改变 `flow.gas_box`。重新连接气体箱会清除 `identity`。
 
+### MFC 原始读取
+
+`read_mfc_raw` 向 1 个 MFC 发送一组读取命令，用于在 MFC 命令集中查找更多读取命令。参数：`channel_index`（`0` 至 `2`）、`commands`（`1` 至 `700` 项）、`timeout`（`0.3` 至 `2` s，默认 `0.6`）和 `attempts`（`1` 或 `2`，默认 `1`）。
+每个命令必须是 `R` 加 2 个大写字母，不带数据。服务拒绝可能表示复位、恢复默认、校准、调零或运行的命令：`RST`、`RES`、`RSE`、`RSS`、`REB`、`RBT`、`RDF`、`RDE`、`RCL`、`RCA`、`RZP`、`RZR`、`RZE` 和 `RUN`。服务从不发送写入。
+该命令需要控制租约和已连接的气体箱。序列运行或冷却时、某路气体目标高于 `0` % 时或某个阀门打开时，服务拒绝该命令。控制台不显示它，Agent Connect 也不提供它。
+第 1 个命令之前、每第 20 个命令之前和最后 1 个命令之后，服务发送 1 次 `RFR` 对照读取。对照读取无回复、收到停止、租约丢失、气体箱重新连接或开始供气时，该批停止。
+命令在该批完成前返回。`700` 个命令、每个 `0.6` s、1 次尝试，约需 7 min。读取不占用操作锁和租约锁。同一时间只运行 1 个 MFC 读取（原始读取或标识读取）。
+`flow.mfc_raw_read` 显示上一批：`state`（`running`、`done` 或 `stopped`）、`unit_id`、`requested`、`sent`、`stop_reason` 和 `answered`（每个非无回复的回复）。`MFC raw read` 事件包含每个回复和每次对照读取。该批提前停止时，`last_command` 为 `failed`。
+
 ## 显微镜录像
 
 持有显微镜控制租约时，在同一工作区的显微镜卡片上启动录像，或用 **Record next furnace sequence** 预备下一次炉控序列录制。
@@ -242,7 +251,7 @@ MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。�
 | `GET /api/state` | 炉控、序列和气体状态 |
 | `GET /api/events` | 序号 `since` 之后的服务事件 |
 | `POST /api/heartbeat`、`POST /api/renew`、`POST /api/release` | 取得、续期或释放契约租约 |
-| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box`、`read_mfc_identity` 或 `acknowledge` |
+| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box`、`read_mfc_identity`、`read_mfc_raw` 或 `acknowledge` |
 | `POST /api/stop` | 停止加热和气体，取消序列。带 `gas_channel` 时只停止该路气体 |
 
 `POST /api/stop` 可带 `wait_s`，范围为 `0` 至 `15`。炉控服务重复停止，直到停止确认、服务锁定或 `wait_s` 用完。它返回 `stop` 和 `state`。

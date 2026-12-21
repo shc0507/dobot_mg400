@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -1739,7 +1740,7 @@ def test_mfc_identity_read_needs_no_lease_and_only_reads(lab):
         lab.service.read_mfc_identity(client="observer")
     lab.service.connect_flow_controller(client="operator")
     gas_box = lab.service.flow_status()["gas_box"]["state"]
-    lab.mfc.identity_replies = {8: {"RFK": "N+00200.00", "RSR": "NSN-0042", "RGT": "N3"}}
+    lab.mfc.read_replies = {8: {"RFK": "N+00200.00", "RSR": "NSN-0042", "RGT": "N3"}}
     lab.mfc.requests.clear()
     controller = lab.service.flow_controller
     original = controller.read_identity
@@ -1773,3 +1774,134 @@ def test_mfc_identity_read_needs_no_lease_and_only_reads(lab):
     lab.service.lease.acquire("operator")
     lab.service.connect_flow_controller(client="operator")
     assert all(row["identity"] is None for row in lab.service.flow_status()["gas_channels"])
+
+
+def raw_reads(transport):
+    return [packet for packet in transport.requests if packet.startswith(b"\x02")]
+
+
+def test_mfc_raw_read_batch_sends_only_reads_with_control_reads(lab):
+    lab.service.connect_flow_controller(client="operator")
+    lab.mfc.read_replies = {9: {"RAB": "N0123", "RZZ": "E"}}
+    commands = [f"RA{chr(65 + i)}" for i in range(26)] + ["RZZ", "RAB"]
+    lab.mfc.requests.clear()
+    flow = lab.service.read_mfc_raw(2, commands, 0.3, 1, client="operator")
+    summary = flow["mfc_raw_read"]
+    assert (summary["state"], summary["sent"], summary["stop_reason"]) == ("done", 28, None)
+    assert [(read["command"], read["raw"]) for read in summary["answered"]] == [
+        ("RAB", "N0123"),
+        ("RZZ", "E"),
+        ("RAB", "N0123"),
+    ]
+    # RFR before the batch, before command 21, and after the last command.
+    packets = raw_reads(lab.mfc)
+    assert [index for index, packet in enumerate(packets) if packet[3:6] == b"RFR"] == [0, 21, 30]
+    assert all(re.fullmatch(rb"\x0209R[A-Z]{2}\r", packet) for packet in packets)
+    assert writes(lab.serial) == []
+    event = lab.service.events.since(0)["events"][-1]
+    assert event["message"] == "MFC raw read"
+    assert len(event["fields"]["replies"]) == 28
+    assert event["fields"]["replies"][1] == dict(
+        command="RAB", reply="answered", raw="N0123", error=None
+    )
+    assert [read["after"] for read in event["fields"]["control_reads"]] == [0, 20, 28]
+    # Gas state is untouched.
+    assert lab.mfc.channel_state(9)["target_percent"] == 0
+    assert lab.service.flow_status()["gas_channels"][2]["readback"] is None
+
+
+@pytest.mark.parametrize(
+    "commands, timeout, attempts",
+    [
+        (["SFR"], 0.6, 1),
+        (["RST"], 0.6, 1),
+        (["RUN"], 0.6, 1),
+        (["RFR$1"], 0.6, 1),
+        ([], 0.6, 1),
+        (["RAB"] * 701, 0.6, 1),
+        (["RAB"], 0.2, 1),
+        (["RAB"], 0.6, 3),
+        ("RAB", 0.6, 1),
+    ],
+)
+def test_mfc_raw_read_refuses_bad_batches_before_sending(lab, commands, timeout, attempts):
+    lab.service.connect_flow_controller(client="operator")
+    lab.mfc.requests.clear()
+    with pytest.raises(ValueError):
+        lab.service.read_mfc_raw(2, commands, timeout, attempts, client="operator")
+    assert raw_reads(lab.mfc) == []
+
+
+def test_mfc_raw_read_needs_the_lease_and_all_gas_off(lab):
+    with pytest.raises(ServiceError, match="connect_flow"):
+        lab.service.read_mfc_raw(0, ["RAB"], client="operator")
+    lab.service.connect_flow_controller(client="operator")
+    with pytest.raises(ServiceError, match="lease"):
+        lab.service.read_mfc_raw(0, ["RAB"], client="observer")
+    lab.service.set_gas_flow(1, 5, client="operator")
+    with pytest.raises(ServiceError, match="gas 2 has a target above 0"):
+        lab.service.read_mfc_raw(0, ["RAB"], client="operator")
+    lab.service.stop_gas_flow(1)
+    lab.service._gas_valves[0]["open"] = True
+    with pytest.raises(ServiceError, match="gas 1 valve is open"):
+        lab.service.read_mfc_raw(0, ["RAB"], client="operator")
+    lab.service._gas_valves[0]["open"] = False
+    lab.service._sequence_running = True
+    with pytest.raises(ServiceError, match="sequence is running"):
+        lab.service.read_mfc_raw(0, ["RAB"], client="operator")
+    lab.service._sequence_running = False
+    assert (
+        lab.service.read_mfc_raw(0, ["RAB"], client="operator")["mfc_raw_read"]["state"] == "done"
+    )
+
+
+def test_mfc_raw_read_stops_when_a_control_read_is_silent(lab):
+    lab.service.connect_flow_controller(client="operator")
+    lab.mfc.reply_ascii = False
+    summary = lab.service.read_mfc_raw(0, ["RAB"], 0.3, 1, client="operator")["mfc_raw_read"]
+    assert (summary["state"], summary["sent"]) == ("stopped", 0)
+    assert summary["stop_reason"] == "the control read RFR was not answered"
+    lab.mfc.reply_ascii = True
+    controller = lab.service.flow_controller
+    original = controller.read_raw_command
+    count = [0]
+
+    def read(unit, command, *args):
+        # The box goes silent after the 25th command.
+        count[0] += 1
+        if count[0] > 26:
+            lab.mfc.reply_ascii = False
+        return original(unit, command, *args)
+
+    controller.read_raw_command = read
+    commands = [f"RK{chr(65 + i)}" for i in range(26)] * 2
+    summary = lab.service.read_mfc_raw(0, commands, 0.3, 1, client="operator")["mfc_raw_read"]
+    assert (summary["state"], summary["sent"]) == ("stopped", 40)
+    assert summary["stop_reason"] == "the control read RFR was not answered"
+    assert lab.service.events.since(0)["events"][-1]["level"] == "warning"
+
+
+def test_mfc_raw_read_stops_on_a_stop_or_a_lost_lease(lab):
+    lab.service.connect_flow_controller(client="operator")
+    controller = lab.service.flow_controller
+    original = controller.read_raw_command
+
+    def stop_after_control(unit, command, *args):
+        result = original(unit, command, *args)
+        if command == "RAC":
+            lab.service.stop_gas_flow(0)
+        return result
+
+    controller.read_raw_command = stop_after_control
+    summary = lab.service.read_mfc_raw(0, ["RAB", "RAC", "RAD"], client="operator")["mfc_raw_read"]
+    assert (summary["sent"], summary["stop_reason"]) == (2, "a stop arrived")
+
+    def release_after(unit, command, *args):
+        result = original(unit, command, *args)
+        if command == "RAB":
+            lab.service.lease.release("operator")
+        return result
+
+    controller.read_raw_command = release_after
+    summary = lab.service.read_mfc_raw(0, ["RAB", "RAC"], client="operator")["mfc_raw_read"]
+    assert (summary["sent"], summary["stop_reason"]) == (1, "the control lease was lost")

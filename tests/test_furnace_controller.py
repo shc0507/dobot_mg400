@@ -383,6 +383,52 @@ class MFCFlowControllerTests(unittest.TestCase):
         for data in ("0100", "1388", "-10.00", "0.00", "", None, "abc"):
             self.assertIsNone(parse(data))
 
+    def test_raw_reads_accept_only_bounded_r_commands_without_data(self):
+        serial = FakeSerial([])
+        controller = MFCFlowController(serial_connection=serial)
+        refused = ["SFR", "SVO", "WFR", "rfr", "RF", "RFRX", "RF$", "R1A", "", None, 7]
+        refused += sorted(driver.RAW_READ_DENYLIST)
+        for command in refused:
+            with self.assertRaisesRegex(ValueError, "Raw read"):
+                controller.read_raw_command(7, command)
+        for timeout, attempts in (
+            (0.29, 1),
+            (2.01, 1),
+            (True, 1),
+            ("1", 1),
+            (1, 0),
+            (1, 3),
+            (1, True),
+            (1, 1.0),
+        ):
+            with self.assertRaisesRegex(ValueError, "Raw read"):
+                controller.read_raw_command(7, "RAB", timeout, attempts)
+        self.assertEqual(serial.writes, [])
+
+    def test_raw_read_returns_the_reply_like_an_identity_read(self):
+        timeouts = []
+
+        class Recording(FakeSerial):
+            def read_until(self, delimiter):
+                timeouts.append(self.timeout)
+                return super().read_until(delimiter)
+
+        serial = Recording([b"", b"", b"", b"A0042\r", b"NG\r"])
+        serial.timeout = 0.2
+        controller = MFCFlowController(serial_connection=serial)
+        silent = controller.read_raw_command(9, "RXY", 0.3, 2)
+        self.assertEqual((silent["reply"], silent["raw"]), ("silent", None))
+        self.assertEqual(serial.writes, [b"\x0209RXY\r"] * 2)
+        answered = controller.read_raw_command(9, "RXZ", 2, 2)
+        self.assertEqual(
+            (answered["reply"], answered["raw"], answered["status"], answered["data"]),
+            ("answered", "A0042", "A", "0042"),
+        )
+        rejected = controller.read_raw_command(9, "RYY", 0.6, 1)
+        self.assertEqual((rejected["reply"], rejected["raw"]), ("rejected", "NG"))
+        self.assertEqual(timeouts, [0.3, 0.3, 2.0, 2.0, 0.6])
+        self.assertEqual(serial.timeout, 0.2)
+
     def test_zero_calibration_status_still_allows_a_flow_reading(self):
         controller = MFCFlowController(serial_connection=FakeSerial([b"Z0027\r", b"E0027\r"]))
 

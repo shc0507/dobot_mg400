@@ -559,7 +559,7 @@ def test_rfr_replies_are_signed_four_digit_hex_with_a_zero_offset():
 
 
 def test_identity_reads_are_silent_unless_a_reply_is_configured():
-    transport = MFCSerial(identity_replies={7: {"RFK": "N+00500.00", "RSR": "NAB1234"}})
+    transport = MFCSerial(read_replies={7: {"RFK": "N+00500.00", "RSR": "NAB1234"}})
     flow = MFCFlowController(serial_connection=transport)
     result = flow.read_identity(7)
     assert result["full_scale_sccm"] == 500.0
@@ -568,10 +568,10 @@ def test_identity_reads_are_silent_unless_a_reply_is_configured():
     assert [read["reply"] for read in flow.read_identity(8)["reads"].values()] == ["silent"] * 3
     # Identity reads never change flow.
     assert transport.channel_state(7)["target_percent"] == 0
-    with pytest.raises(ValueError, match="RFK, RSR, RGT"):
-        MFCSerial(identity_replies={7: {"SFR": "OK"}})
+    with pytest.raises(ValueError, match=r"R \+ 2 letters"):
+        MFCSerial(read_replies={7: {"SFR": "OK"}})
     with pytest.raises(ValueError, match="units 7, 8, 9"):
-        MFCSerial(identity_replies={4: {"RFK": "N1"}})
+        MFCSerial(read_replies={4: {"RFK": "N1"}})
 
 
 def test_write_only_mfc_and_optional_solenoid_echo_keep_unverified_commands():
@@ -680,3 +680,14 @@ def test_serial_buffer_reads_reset_close_and_reopen_are_in_memory():
 def test_invalid_simulated_gas_identity_is_rejected(names):
     with pytest.raises(ValueError):
         MFCSerial(gas_names=names)
+
+
+def test_other_reads_are_silent_unless_a_reply_is_configured():
+    transport = MFCSerial(read_replies={9: {"RXY": "N00FF"}})
+    flow = MFCFlowController(serial_connection=transport)
+    assert flow.read_raw_command(9, "RXY")["raw"] == "N00FF"
+    assert flow.read_raw_command(9, "RXZ")["reply"] == "silent"
+    assert flow.read_raw_command(8, "RXY")["reply"] == "silent"
+    assert flow.read_raw_command(9, "RFR")["raw"] == "N0000"
+    with pytest.raises(ValueError, match="not RFR, RGN"):
+        MFCSerial(read_replies={9: {"RFR": "N1"}})

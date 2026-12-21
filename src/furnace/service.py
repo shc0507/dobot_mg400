@@ -52,6 +52,10 @@ LINK_ERRORS = (OSError, termios.error)
 MAX_HOLD_MIN = 43_200
 # The end-gas plan ends after this time even if PV stays above its threshold.
 COOLING_MAX_S = 24 * 3600
+# A raw MFC read batch: at most 700 commands (all R[A-Z][A-Z] minus the denylist on 1 unit),
+# with an RFR control read first, before every 20th command and after the last one.
+MFC_RAW_READ_MAX_COMMANDS = 700
+MFC_RAW_READ_CONTROL_EVERY = 20
 # A step that has not reached its target after this multiple of its ramp time raises a
 # warning, never sooner than STEP_REACH_MIN_S. A warning never stops the run.
 STEP_REACH_FACTOR = 2
@@ -219,6 +223,8 @@ class FurnaceService:
         self._step_started_at = self._step_reach_s = None
         self._warning = None
         self._gas_targets = {}
+        # Summary of the last read_mfc_raw batch; the event log holds every raw reply.
+        self._mfc_raw_read = None
         self._last_persist_at = self.clock()
         self._stop_retry_at = None
         self._read_failures = 0
@@ -730,6 +736,135 @@ class FurnaceService:
         )
         return self.flow_status()
 
+    def _raw_read_blocker(self):
+        """Return why gas could be flowing now, or None. Call under the operation lock."""
+        if self._sequence_running or self._sequence_phase == "cooling":
+            return "a furnace sequence is running"
+        for channel, percent in sorted(self._gas_targets.items()):
+            if percent:
+                return f"gas {channel + 1} has a target above 0 %"
+        for channel, valve in sorted(self._gas_valves.items()):
+            if valve.get("open") is True:
+                return f"gas {channel + 1} valve is open"
+        return None
+
+    def check_mfc_raw_read(self, channel, commands, timeout=0.6, attempts=1, *, client=None):
+        """Refuse a raw read batch before it starts; return the checked arguments."""
+        channel = MFCFlowController._gas_channel(channel)
+        if not isinstance(commands, list) or not commands:
+            raise ValueError("commands must be a nonempty list")
+        if len(commands) > MFC_RAW_READ_MAX_COMMANDS:
+            raise ValueError(f"A raw read batch has at most {MFC_RAW_READ_MAX_COMMANDS} commands")
+        for command in commands:
+            MFCFlowController.check_raw_read(command, timeout, attempts)
+        if client is None or self.lease.holder != client:
+            raise ServiceError(409, "Acquire the control lease before sending a command.")
+        controller = self._identity_controller()
+        with self._operation_lock:
+            if self._locked:
+                raise ServiceError(409, "Acknowledge the furnace fault before control.")
+            if (self._mfc_raw_read or {}).get("state") == "running":
+                raise ServiceError(409, "A raw MFC read is running. Wait for its result.")
+            blocker = self._raw_read_blocker()
+            if blocker:
+                raise ServiceError(409, f"Raw MFC reads need all gas off: {blocker}.")
+        return controller, channel, list(commands), float(timeout), attempts
+
+    def read_mfc_raw(self, channel, commands, timeout=0.6, attempts=1, *, client=None):
+        """Send a batch of whitelisted raw reads (``^R[A-Z]{2}$``, no data) to 1 MFC.
+
+        Needs the lease and all gas off, with no sequence. An RFR control read goes first,
+        before every 20th command and after the last; the batch stops when a control read is
+        not answered, on a stop, a lost lease, a new gas box connection, or gas that starts.
+        Runs outside the operation lock, so a stop does not wait. Never sends data or a write.
+        """
+        controller, channel, commands, timeout, attempts = self.check_mfc_raw_read(
+            channel, commands, timeout, attempts, client=client
+        )
+        unit = GAS_UNIT_IDS[channel]
+        with self._operation_lock:
+            stops = self._stop_requests
+            summary = dict(
+                state="running",
+                unit_id=unit,
+                channel_index=channel,
+                client=client,
+                requested=len(commands),
+                sent=0,
+                timeout_s=timeout,
+                attempts=attempts,
+                started_at=self.wall_clock(),
+                finished_at=None,
+                stop_reason=None,
+                answered=[],
+                control_reads=0,
+            )
+            self._mfc_raw_read = summary
+        replies, controls = [], []
+
+        def stopped():
+            if self._stop_requests != stops:
+                return "a stop arrived"
+            if self.lease.holder != client:
+                return "the control lease was lost"
+            with self._operation_lock:
+                if self._flow_controller is not controller:
+                    return "the gas box connection changed"
+                return self._raw_read_blocker()
+
+        def control():
+            read = controller.read_raw_command(unit, "RFR", timeout, attempts)
+            controls.append(dict(read, after=len(replies)))
+            return read["reply"] == "answered"
+
+        reason = None
+        try:
+            if not control():
+                reason = "the control read RFR was not answered"
+            for index, command in enumerate(commands):
+                if reason:
+                    break
+                reason = stopped()
+                if reason:
+                    break
+                if index and index % MFC_RAW_READ_CONTROL_EVERY == 0 and not control():
+                    reason = "the control read RFR was not answered"
+                    break
+                replies.append(controller.read_raw_command(unit, command, timeout, attempts))
+            else:
+                if not reason and not control():
+                    reason = "the control read RFR after the last command was not answered"
+        except Exception as error:
+            reason = f"error: {error}"
+        answered = [read for read in replies if read["reply"] != "silent"]
+        with self._operation_lock:
+            summary.update(
+                state="stopped" if reason else "done",
+                sent=len(replies),
+                finished_at=self.wall_clock(),
+                stop_reason=reason,
+                answered=answered,
+                control_reads=len(controls),
+            )
+        self.events.add(
+            "warning" if reason else "info",
+            "MFC raw read",
+            client=client,
+            unit_id=unit,
+            requested=len(commands),
+            sent=len(replies),
+            stop_reason=reason,
+            timeout_s=timeout,
+            attempts=attempts,
+            replies=[
+                {key: read[key] for key in ("command", "reply", "raw", "error")} for read in replies
+            ],
+            control_reads=[
+                {key: read[key] for key in ("after", "reply", "raw")} for read in controls
+            ],
+        )
+        return self.flow_status()
+
     def stop_gas_flow(self, channel):
         channel = MFCFlowController._gas_channel(channel)
         ticket = self._stop_ticket()
@@ -854,6 +989,7 @@ class FurnaceService:
                     ],
                     gas_valves=list(self._gas_valves.values()),
                     gas_box=self._gas_box,
+                    mfc_raw_read=self._mfc_raw_read,
                 )
             )
 

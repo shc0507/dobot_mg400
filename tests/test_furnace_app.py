@@ -483,7 +483,7 @@ def test_mfc_identity_read_is_an_any_client_command_with_a_raw_reply_message(ser
     assert service.describe()["commands"]["inspect_gas_flow"]["any_client"] is False
     assert post(client, "/api/heartbeat").status_code == 200
     assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
-    service.lifecycle.flow_controller.serial.identity_replies = {7: {"RFK": "N+00100.00"}}
+    service.lifecycle.flow_controller.serial.read_replies = {7: {"RFK": "N+00100.00"}}
     service.lease.release("page-test")
     body = {"action": "read_mfc_identity", "channel_index": 0}
     response = post(client, "/api/command", body, actor="observer")
@@ -552,3 +552,39 @@ def test_mfc_identity_read_runs_after_the_request_returns(service, monkeypatch):
     assert finished[-1]["message_detail"].startswith("MFC 07 full scale unknown")
     rows = state["flow"]["gas_channels"]
     assert all(row["identity"]["reads"]["RFK"]["reply"] == "silent" for row in rows)
+
+
+def test_mfc_raw_read_command_needs_the_lease_and_reports_answered_replies(service):
+    client = create_app(service).test_client()
+    spec = service.describe()["commands"]["read_mfc_raw"]
+    assert spec["any_client"] is False
+    assert spec["params"]["required"] == ["channel_index", "commands"]
+    assert spec["params"]["properties"]["commands"]["maxItems"] == 700
+    assert post(client, "/api/heartbeat").status_code == 200
+    assert post(client, "/api/command", {"action": "connect_flow"}).status_code == 202
+    service.lifecycle.flow_controller.serial.read_replies = {8: {"RAB": "N0042"}}
+    body = {"action": "read_mfc_raw", "channel_index": 1, "commands": ["RAA", "RAB"]}
+    refused = post(client, "/api/command", body, actor="observer")
+    assert refused.status_code == 409
+    denied = post(client, "/api/command", {**body, "commands": ["RST"]})
+    assert denied.status_code == 400
+    assert "denylist" in denied.get_json()["error"]
+    response = post(client, "/api/command", {**body, "timeout": 0.3, "attempts": 2})
+    assert response.status_code == 202
+    last = response.get_json()["state"]["last_command"]
+    assert last["result"] == "ok"
+    assert last["message"] == "MFC 08 raw read: 2 of 2 sent, answered: RAB N0042"
+    service.lifecycle.flow_controller.serial.reply_ascii = False
+    response = post(client, "/api/command", body)
+    last = response.get_json()["state"]["last_command"]
+    assert last["result"] == "failed"
+    assert last["message"].endswith("stopped: the control read RFR was not answered")
+
+
+def test_mfc_raw_read_is_not_in_the_console_view_or_the_agent_catalog(service):
+    from orchestrator.agent_connect.actions import ACTION_SPECS
+    from orchestrator.web.workspaces.process import furnace_view
+
+    assert "mfc_raw_read" in service.status()["flow"]
+    assert "mfc_raw_read" not in furnace_view(service.status())["flow"]
+    assert not [item for item in ACTION_SPECS if "read_mfc_raw" in str(item)]

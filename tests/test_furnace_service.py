@@ -1592,3 +1592,44 @@ def test_gas_box_probe_requires_the_lease(lab):
     lab.service.lease.release("operator")
     with pytest.raises(ServiceError):
         lab.service.probe_gas_box(client="other")
+
+
+def test_mfc_identity_read_needs_no_lease_and_only_reads(lab):
+    with pytest.raises(ServiceError, match="connect_flow"):
+        lab.service.read_mfc_identity(client="observer")
+    lab.service.connect_flow_controller(client="operator")
+    gas_box = lab.service.flow_status()["gas_box"]["state"]
+    lab.mfc.identity_replies = {8: {"RFK": "N+00200.00", "RSR": "NSN-0042", "RGT": "N3"}}
+    lab.mfc.requests.clear()
+    controller = lab.service.flow_controller
+    original = controller.read_identity
+
+    def read_identity(unit, **kwargs):
+        # A stop must never wait behind the reads.
+        assert not lab.service._operation_lock._is_owned()
+        return original(unit, **kwargs)
+
+    controller.read_identity = read_identity
+    lab.service.lease.release("operator")
+    flow = lab.service.read_mfc_identity(client="observer")
+    assert {packet[3:6] for packet in lab.mfc.requests} == {b"RFK", b"RSR", b"RGT"}
+    rows = flow["gas_channels"]
+    assert [row["identity"]["full_scale_sccm"] for row in rows] == [None, 200.0, None]
+    assert rows[1]["identity"]["serial_number"] == "SN-0042"
+    assert rows[1]["identity"]["gas_table"] == "3"
+    assert rows[1]["identity"]["reads"]["RFK"]["raw"] == "N+00200.00"
+    assert rows[1]["identity"]["reads"]["RFK"]["status"] == "N"
+    assert rows[1]["identity"]["read_at"] == lab.clock.wall()
+    assert [read["reply"] for read in rows[0]["identity"]["reads"].values()] == ["silent"] * 3
+    # Unsupported commands are silent by design: the gas box state does not change.
+    assert flow["gas_box"]["state"] == gas_box
+    assert not lab.service.status()["locked"]
+    # One channel reads only that MFC.
+    lab.mfc.requests.clear()
+    lab.service.read_mfc_identity(2, client="observer")
+    assert {packet[1:3] for packet in lab.mfc.requests} == {b"09"}
+    # A new connection forgets the identity read before it.
+    lab.service.disconnect_flow_controller()
+    lab.service.lease.acquire("operator")
+    lab.service.connect_flow_controller(client="operator")
+    assert all(row["identity"] is None for row in lab.service.flow_status()["gas_channels"])

@@ -53,6 +53,8 @@
       "gas.unverified": "unverified", "gas.unreadable": "not readable (unverified)",
       "gas.named": "Gas {n} · {gas}", "gasName.O2": "O2 oxygen", "gasName.H2": "H2 hydrogen (flammable)", "gasName.AR": "Ar argon",
       "mfcStatus.N": "normal", "mfcStatus.Z": "zero calibration", "mfcStatus.A": "alarm",
+      "gas.fullScale": "full scale {value}", "gas.fullScaleUnknown": "unknown",
+      "mfcReply.silent": "no reply", "mfcReply.rejected": "NG", "mfcReply.error": "error", "mfcReply.skipped": "not sent",
       "gas.close": "Close", "gas.closeLabel": "Close {gas}", "gas.closeResult": "{gas} close: {outcome}",
       "valve.open": "valve open", "valve.closed": "valve closed", "valve.unknown": "valve unknown", "valve.unverified": "{state} (not confirmed)",
       "tile.ramp": "Ramp °C/min",
@@ -155,6 +157,8 @@
       "gas.unverified": "未确认", "gas.unreadable": "无法读取（未确认）",
       "gas.named": "气体 {n} · {gas}", "gasName.O2": "O2 氧气", "gasName.H2": "H2 氢气（易燃）", "gasName.AR": "Ar 氩气",
       "mfcStatus.N": "正常", "mfcStatus.Z": "零点校准", "mfcStatus.A": "报警",
+      "gas.fullScale": "满量程 {value}", "gas.fullScaleUnknown": "未知",
+      "mfcReply.silent": "无回复", "mfcReply.rejected": "NG", "mfcReply.error": "错误", "mfcReply.skipped": "未发送",
       "gas.close": "关闭", "gas.closeLabel": "关闭 {gas}", "gas.closeResult": "{gas} 关闭：{outcome}",
       "valve.open": "阀门开", "valve.closed": "阀门关", "valve.unknown": "阀门未知", "valve.unverified": "{state}（未确认）",
       "tile.ramp": "速率 °C/min",
@@ -1051,6 +1055,19 @@
     return t("gas.unmeasured", { value: t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified") });
   }
 
+  /** Full scale from RFK in sccm, otherwise unknown, with each identity read's raw reply. */
+  function gasIdentityText(item) {
+    const { t } = view.api;
+    const identity = item.identity && typeof item.identity === "object" ? item.identity : null;
+    const scale = finite(identity?.full_scale_sccm);
+    const value = scale === null ? t("gas.fullScaleUnknown") : fmt(scale, Number.isInteger(scale) ? 0 : 2) + " sccm";
+    const reads = Object.values(identity?.reads || {}).map(read => {
+      const reply = read.reply === "answered" ? String(read.raw ?? "") : t("mfcReply." + read.reply);
+      return `${read.command} ${reply}`;
+    });
+    return t("gas.fullScale", { value }) + (reads.length ? ` (${reads.join(", ")})` : "");
+  }
+
   function chartNode() {
     const doc = view.global.document;
     const { el, t } = view.api;
@@ -1178,7 +1195,8 @@
       const valve = valveState((furnace?.flow?.gas_valves || []).find(value => value.channel_index === channel));
       const setpoint = finite(item.target_percent) !== null ? " · " + t("gas.setpoint", { value: fmt(item.target_percent) + " %" }) : "";
       setText(row.state, gasFlowText(item) + setpoint
-        + " · " + t(valve.key, { state: valve.state ? t(valve.state) : "" }));
+        + " · " + t(valve.key, { state: valve.state ? t(valve.state) : "" })
+        + " · " + gasIdentityText(item));
       // Amber only when the flow is not measured or the valve is not confirmed.
       const doubt = item.readback !== "measured" || finite(item.actual_percent) === null || !["valve.open", "valve.closed"].includes(valve.key);
       row.state.className = "pr-gas-state" + (doubt ? " pr-doubt" : "");

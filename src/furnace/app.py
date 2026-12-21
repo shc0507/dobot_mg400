@@ -36,6 +36,8 @@ STOP_RETRY_S = 0.25
 GAS_STOP_ZERO_BAND_PERCENT = 2.0
 # A state read waits at most this long for the operation lock, then returns the last state.
 STATE_WAIT_S = 0.5
+# Read-only commands that any client may send without the control lease.
+ANY_CLIENT_COMMANDS = frozenset({"read_mfc_identity"})
 
 
 class FurnaceWebService:
@@ -58,6 +60,8 @@ class FurnaceWebService:
         self._background = True
         self._started = False
         self._start_attempted = False
+        self._identity_lock = threading.Lock()
+        self._identity_thread = None
 
     def start(self, *, background=True):
         self._background = background
@@ -121,6 +125,7 @@ class FurnaceWebService:
             },
             "inspect_gas_flow": {"channel_index": parameter("integer", minimum=0, maximum=2)},
             "probe_gas_box": {},
+            "read_mfc_identity": {"channel_index": parameter("integer", minimum=0, maximum=2)},
             "acknowledge": {},
         }
         required = {
@@ -148,6 +153,7 @@ class FurnaceWebService:
                         required=required.get(name, []),
                         additionalProperties=False,
                     ),
+                    any_client=name in ANY_CLIENT_COMMANDS,
                     recovery=name == "acknowledge",
                 )
                 for name, properties in schema.items()
@@ -247,6 +253,9 @@ class FurnaceWebService:
                 self.lifecycle.set_gas_valve(args["channel_index"], args["open"], client=client)
             elif action == "probe_gas_box":
                 self.lifecycle.probe_gas_box(client=client)
+            elif action == "read_mfc_identity":
+                self._start_identity_read(serial, args, client)
+                return str(serial)
             else:
                 self.lifecycle.inspect_gas_flow(args["channel_index"], client=client)
         except (ValueError, ServiceError) as error:
@@ -263,8 +272,59 @@ class FurnaceWebService:
         return str(serial)
 
     def command(self, action, args, client):
-        with self.lifecycle.lease.control(client):
+        # A read-only command needs no lease; a pending lease expiry still blocks it.
+        holder = action not in ANY_CLIENT_COMMANDS
+        with self.lifecycle.lease.control(client, require_holder=holder):
             return self._execute(action, args, client)
+
+    def _start_identity_read(self, serial, args, client):
+        """Check now, then read in the background: the route holds the lease lock meanwhile.
+
+        The reads last up to 6 s; holding the lease lock that long would delay the
+        holder's renewals past the lease time.
+        """
+        channel = args.get("channel_index")
+        with self._identity_lock:
+            if self._identity_thread is not None and self._identity_thread.is_alive():
+                raise ServiceError(409, "An MFC identity read is running. Wait for its result.")
+            self.lifecycle.check_mfc_identity_read(channel)
+
+            def run():
+                action = "read_mfc_identity"
+                try:
+                    flow = self.lifecycle.read_mfc_identity(channel, client=client)
+                except Exception as error:
+                    self._finish(serial, action, client, "failed", str(error), args)
+                    return
+                self._finish(
+                    serial, action, client, "ok", self._identity_message(flow, channel), args
+                )
+
+            if self._background:
+                self._identity_thread = threading.Thread(
+                    target=run, name="furnace-mfc-identity", daemon=True
+                )
+                self._identity_thread.start()
+                return
+        run()
+
+    @staticmethod
+    def _identity_message(flow, channel=None):
+        parts = []
+        for item in flow["gas_channels"]:
+            identity = item.get("identity")
+            if not identity or channel not in (None, item["channel_index"]):
+                continue
+            scale = identity.get("full_scale_sccm")
+            replies = ", ".join(
+                f"{name} {read['reply']}" for name, read in identity["reads"].items()
+            )
+            parts.append(
+                f"MFC {item['unit_id']:02d} full scale "
+                + (f"{scale:g} sccm" if scale is not None else "unknown")
+                + f" ({replies})"
+            )
+        return "; ".join(parts)
 
     @staticmethod
     def _gas_stop_evidence(flow, channels):

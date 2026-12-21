@@ -229,6 +229,8 @@ class FurnaceService:
                 # None: not read yet; "measured": the MFC answered RFR;
                 # "unverified": the MFC did not answer (or not read since a stop).
                 readback=None,
+                # Last read_mfc_identity result (RFK full scale, RSR, RGT); None until read.
+                identity=None,
             )
             for channel, unit in enumerate(GAS_UNIT_IDS)
         }
@@ -361,6 +363,7 @@ class FurnaceService:
                 measured_at=None,
                 available=False,
                 readback=None,
+                identity=None,
             )
 
     def _ensure_flow_controller(self):
@@ -541,6 +544,54 @@ class FurnaceService:
         except Exception as error:
             self._fail(error)
             raise
+        return self.flow_status()
+
+    def _identity_controller(self):
+        with self._operation_lock:
+            if self._closed:
+                raise ServiceError(409, "The service is closed.")
+            controller = self._flow_controller
+            if controller is None or not controller.connected:
+                raise ServiceError(409, "Connect the gas box first (connect_flow).")
+            return controller
+
+    def check_mfc_identity_read(self, channel=None):
+        """Refuse an identity read before it starts: bad channel or no gas box connection."""
+        if channel is not None:
+            MFCFlowController._gas_channel(channel)
+        self._identity_controller()
+
+    def read_mfc_identity(self, channel=None, *, client=None):
+        """Read MFC full scale (RFK), serial number (RSR) and gas table (RGT). Read only.
+
+        Needs a connected gas box, but no lease, heating or gas state. The reads run outside
+        the operation lock, so a stop never waits behind them; the bus lock holds each read
+        for at most 1 s, and all reads of one request stop after 6 s. A silent or refused
+        read does not mark the gas box silent: MFCW does not answer commands it lacks.
+        """
+        channels = range(3) if channel is None else [MFCFlowController._gas_channel(channel)]
+        controller = self._identity_controller()
+        deadline = self.clock() + protocol.IDENTITY_READ_TOTAL_SECONDS
+        results = {}
+        for item in channels:
+            unit = GAS_UNIT_IDS[item]
+            value = controller.read_identity(unit, deadline=deadline, clock=self.clock)
+            value["read_at"] = self.wall_clock()
+            results[unit] = value
+        with self._operation_lock:
+            # A reconnect during the reads may reach other MFCs: keep only this connection's.
+            if self._flow_controller is controller:
+                for unit, value in results.items():
+                    self._flow_channels[("gas", unit)]["identity"] = value
+        self.events.add(
+            "info",
+            "MFC identity read",
+            client=client,
+            replies={
+                f"{unit:02d}": {name: read["reply"] for name, read in value["reads"].items()}
+                for unit, value in results.items()
+            },
+        )
         return self.flow_status()
 
     def stop_gas_flow(self, channel):

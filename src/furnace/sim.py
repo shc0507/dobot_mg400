@@ -18,7 +18,9 @@ This model is deterministic, not a calibrated model of the lab furnace.
 MFC readback is instantaneous. The external solenoid and the MFC override
 both affect flow. Gas names default to the bench box's RGN replies (O2, H2, AR).
 RFR replies are signed 4-digit hex of percent x 100; flow_offsets adds a zero
-offset in hundredths of a percent, like a real MFC with its cylinder closed. Missing replies can be
+offset in hundredths of a percent, like a real MFC with its cylinder closed. Identity reads
+(RFK, RSR, RGT) get no reply, like an MFC without the command, unless identity_replies gives
+the reply body for a unit and command. Missing replies can be
 modeled without undoing accepted commands, which preserves unknown outcomes.
 """
 
@@ -358,6 +360,7 @@ class MFCSerial(_Serial):
         reply_ascii: bool = True,
         echo_solenoids: bool = True,
         flow_offsets: Mapping[int, int] | None = None,
+        identity_replies: Mapping[int, Mapping[str, str]] | None = None,
     ):
         super().__init__("sim://mfc")
         names = dict(zip(p.GAS_UNIT_IDS, ("O2", "H2", "AR"), strict=True))
@@ -374,6 +377,15 @@ class MFCSerial(_Serial):
         self.flow_offsets = dict(flow_offsets or {})
         if any(unit not in names for unit in self.flow_offsets):
             raise ValueError("MFC units must be 7, 8, or 9")
+        self.identity_replies = {
+            unit: dict(replies) for unit, replies in (identity_replies or {}).items()
+        }
+        if any(unit not in names for unit in self.identity_replies) or any(
+            command not in p.IDENTITY_COMMANDS
+            for replies in self.identity_replies.values()
+            for command in replies
+        ):
+            raise ValueError("Identity replies need units 7, 8, 9 and commands RFK, RSR, RGT")
         self.reply_ascii = reply_ascii
         self.echo_solenoids = echo_solenoids
 
@@ -412,6 +424,9 @@ class MFCSerial(_Serial):
             return f"N{measured & 0xFFFF:04X}\r".encode("ascii")
         elif command == b"RGN" and data is None:
             return b"N" + channel.name.encode("ascii") + b"\r"
+        elif command.decode("ascii") in p.IDENTITY_COMMANDS and data is None:
+            reply = self.identity_replies.get(unit, {}).get(command.decode("ascii"))
+            return b"" if reply is None else reply.encode("ascii") + b"\r"
         else:
             return b"NG\r"
         return b"OK\r"

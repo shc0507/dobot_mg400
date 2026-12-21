@@ -22,18 +22,27 @@ from .config import FurnaceConfig, resolve_slave_address, serial_port
 # Serial protocol and polling settings for the furnace controller.
 FLOW_BAUDRATE = 9600
 FLOW_TIMEOUT_SECONDS = 0.2
-FLOW_RESPONSE_ATTEMPTS = 4
-# Reads (RGN, RFR) on the bench box answered within a 1 s listen, except the first frame after
-# power-up, which needed a resend. Wait up to 1 s per try, 3 tries: at most 3 s under the bus lock.
-FLOW_READ_TIMEOUT_SECONDS = 1.0
-FLOW_READ_ATTEMPTS = 3
+# The first MFC reply after relay (Modbus) traffic is often lost; the resend answers. The
+# vendor software (CAP) listens 150 ms per try and resends SFR up to 8 times. Each try here
+# waits up to 150 ms; the try count bounds the time under the bus lock.
+FLOW_TRY_SECONDS = 0.15
+# Writes that wait for a reply (SCM, SVC, SFR, SVN in set_flow_percent): at most 6 tries, 0.9 s.
+FLOW_RESPONSE_ATTEMPTS = 6
+# Reads (RGN, RFR, RFS): at most 8 tries, 1.2 s. A read has no side effect: resending is safe.
+FLOW_READ_TIMEOUT_SECONDS = FLOW_TRY_SECONDS
+FLOW_READ_ATTEMPTS = 8
+# SFR setpoints are confirmed by an "OK" reply: at most 6 tries (0.9 s). SFR is idempotent (it
+# sets an absolute value), so a resend after a lost reply cannot add flow. A stop sends SFR 0
+# with at most 2 tries (0.3 s) so the relay close that follows is not delayed.
+FLOW_SETPOINT_ATTEMPTS = 6
+FLOW_STOP_SETPOINT_ATTEMPTS = 2
 # MFCW identity reads (manual command table): RFS full scale, RSN serial number, RCF gas factor.
 # An unknown command gets no reply. Send each read once, wait at most 1 s, and stop all
 # identity reads of one request after 6 s in total.
 IDENTITY_COMMANDS = ("RFS", "RSN", "RCF")
 # RFS: full scale in sccm x 100 as up to 8 hexadecimal digits (N0000C350 is 500.00 sccm).
-# Read once per gas box connection: 1 s per try, at most 2 tries.
-FULL_SCALE_READ_ATTEMPTS = 2
+# Read once per gas box connection, like the other reads: 150 ms per try, at most 8 tries.
+FULL_SCALE_READ_ATTEMPTS = FLOW_READ_ATTEMPTS
 # Full scale of the bench MFCs (RFS of 07, 08, 09); used when the MFC does not answer RFS.
 CONFIGURED_FULL_SCALE_SCCM = {7: 500.0, 8: 100.0, 9: 500.0}
 # CAP (the vendor software) gives 2 % of full scale as the minimum setpoint above 0.
@@ -308,13 +317,15 @@ class MFCFlowController:
         if data is not None:
             payload += f"${data}"
         packet = (payload + "\r").encode("ascii")
+        # A complete reply (also NG) ends the tries: a command is never resent after a reply.
+        # Only a missing or incomplete reply is resent; every MFCW command sent here is
+        # idempotent (reads; SFR, SCM absolute values; SVC, SVO, SVN valve modes).
 
         with self._io_lock:
             self.serial.reset_output_buffer()
             response = b""
             saved_timeout = self.serial.timeout
-            if timeout is not None:
-                self.serial.timeout = timeout
+            self.serial.timeout = FLOW_TRY_SECONDS if timeout is None else timeout
             try:
                 for _ in range(attempts or FLOW_RESPONSE_ATTEMPTS):
                     # Drop the tail of a late reply so it cannot read as the next reply.
@@ -336,6 +347,23 @@ class MFCFlowController:
         if body == "NG":
             raise RuntimeError(f"MFC unit {unit_id} rejected {command} (NG response)")
         return body
+
+    def send_setpoint(self, unit_id, raw_hex, attempts=FLOW_SETPOINT_ATTEMPTS):
+        """Send SFR (setpoint, hexadecimal 0.01 % of full scale) until the MFC answers "OK".
+
+        Returns True for "OK", False when no complete "OK" came in ``attempts`` tries of
+        150 ms. Raises on NG. A reply ends the tries; only a lost reply is resent (SFR is
+        idempotent). A missing reply leaves the setpoint unconfirmed, not failed.
+        """
+        try:
+            body = self._exchange(
+                unit_id, "SFR", raw_hex, timeout=FLOW_TRY_SECONDS, attempts=attempts
+            )
+        except RuntimeError as error:
+            if str(error).endswith("(NG response)"):
+                raise
+            return False
+        return body == "OK"
 
     def _send_without_response(self, unit_id, command, data=None):
         """Transmit one idempotent CAP ASCII command without awaiting a reply."""
@@ -643,7 +671,7 @@ class MFCFlowController:
         return value if value > 0 else None
 
     def read_full_scale(self, unit_id):
-        """Read RFS once per connection (1 s per try, 2 tries) and keep the result.
+        """Read RFS once per connection (150 ms per try, 8 tries) and keep the result.
 
         Returns ``{"full_scale_sccm", "raw", "reply"}``; ``full_scale_sccm`` is None when the
         MFC did not answer, refused, or sent data that is not RFS data. A transport error
@@ -737,7 +765,7 @@ class MFCFlowController:
         raw = round(percent * 100)
         self._controlled_unit_ids.add(unit_id)
         self._restore_normal_valve(unit_id)
-        self._send_without_response(unit_id, "SFR", f"{raw:X}")
+        self.send_setpoint(unit_id, f"{raw:X}")
         return percent
 
     def stop_flow_unconfirmed(self, unit_id):
@@ -745,7 +773,7 @@ class MFCFlowController:
         unit_id = self._unit_id(unit_id)
         self._controlled_unit_ids.add(unit_id)
         # Zero first: SVN before SFR 0 would restore the old flow if SFR 0 is lost.
-        self._send_without_response(unit_id, "SFR", "0")
+        self.send_setpoint(unit_id, "0", FLOW_STOP_SETPOINT_ATTEMPTS)
         self._restore_normal_valve(unit_id)
         return 0.0
 

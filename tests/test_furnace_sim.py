@@ -697,3 +697,19 @@ def test_other_reads_are_silent_unless_a_reply_is_configured():
     assert flow.read_raw_command(9, "RFR")["raw"] == "N0000"
     with pytest.raises(ValueError, match="not RFR, RGN"):
         MFCSerial(read_replies={9: {"RFR": "N1"}})
+
+
+def test_first_reply_after_relay_traffic_is_lost_and_the_resend_answers():
+    transport = MFCSerial(lose_reply_after_relay=True)
+    flow = MFCFlowController(serial_connection=transport)
+    assert flow.set_gas_solenoid(0, True)["verified"] is True
+    # The first ASCII reply after the relay frame is lost; the MFC still runs the command.
+    assert flow.send_setpoint(7, "7D0") is True
+    assert transport.lost_replies == 1
+    assert list(transport.requests)[-2:] == [b"\x0207SFR$7D0\r"] * 2
+    assert transport.channel_state(7)["target_percent"] == 20
+    assert flow.read_flow_percent(7) == 20
+    assert transport.lost_replies == 1
+    flow.set_gas_solenoid(1, False)
+    assert flow.read_flow_percent(8) == 0
+    assert transport.lost_replies == 2

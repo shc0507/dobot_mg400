@@ -357,7 +357,9 @@ BENCH_READ_REPLIES = {
 class MFCSerial(_Serial):
     """Simulate CAP units 7/8/9 and the three coils on valve unit 4.
 
-    reply_ascii=False simulates MFCs that do not answer (a silent box). echo_solenoids=False
+    reply_ascii=False simulates MFCs that do not answer (a silent box). lose_reply_after_relay=True
+    loses the first ASCII reply after each relay (Modbus) frame, as on the bench box: the MFC
+    still executes the command, and the resend gets the reply. echo_solenoids=False
     simulates a silent relay board: no FC05 echo and no FC01 reply. Both still
     apply valid commands.
     respond=False suppresses every reply on either transport.
@@ -371,6 +373,7 @@ class MFCSerial(_Serial):
         echo_solenoids: bool = True,
         flow_offsets: Mapping[int, int] | None = None,
         read_replies: Mapping[int, Mapping[str, str]] | None = None,
+        lose_reply_after_relay: bool = False,
     ):
         super().__init__("sim://mfc")
         names = dict(zip(p.GAS_UNIT_IDS, ("O2", "H2", "AR"), strict=True))
@@ -398,6 +401,9 @@ class MFCSerial(_Serial):
             raise ValueError("Read replies need units 7, 8, 9 and R + 2 letters (not RFR, RGN)")
         self.reply_ascii = reply_ascii
         self.echo_solenoids = echo_solenoids
+        self.lose_reply_after_relay = lose_reply_after_relay
+        self._relay_since_ascii = False
+        self.lost_replies = 0
 
     def channel_state(self, unit: int) -> dict:
         """Return a snapshot. The setpoint is separate from the effective flow."""
@@ -444,7 +450,13 @@ class MFCSerial(_Serial):
     def _respond(self, packet: bytes) -> bytes:
         if packet.startswith(b"\x02"):
             response = self._ascii(packet)
+            lose = self.lose_reply_after_relay and self._relay_since_ascii
+            self._relay_since_ascii = False
+            if lose and response:
+                self.lost_replies += 1
+                return b""
             return response if self.reply_ascii else b""
+        self._relay_since_ascii = True
         if len(packet) < 4 or _frame(packet[:-2]) != packet or packet[0] != 4:
             return b""
         function = packet[1]

@@ -1575,14 +1575,14 @@ def test_stop_skips_flow_readback_on_a_silent_mfc(lab):
     before = reads()
     lab.service.stop_gas_flow(0)
     assert reads() == before
-    # Channels 1 and 2 were never read: 1 read each (RGN, 3 attempts), then none.
+    # Channels 1 and 2 were never read: 1 read each (RGN, 8 tries), then none.
     lab.service.stop_sequence()
-    assert reads() == before + 6
+    assert reads() == before + 16
     lab.service.stop_sequence()
     lab.service.set_gas_flow(1, 20, client="operator")
-    assert reads() == before + 6
+    assert reads() == before + 16
     lab.service.inspect_gas_flow(0, client="operator")
-    assert reads() == before + 9
+    assert reads() == before + 24
     assert lab.mfc.channel_state(7)["target_percent"] == 0
 
 
@@ -1937,8 +1937,8 @@ def test_silent_full_scale_uses_the_configured_value_and_keeps_connect_short(lab
     lab.mfc.read_replies = {unit: {"RFS": None} for unit in (7, 8, 9)}
     lab.mfc.requests.clear()
     rows = lab.service.connect_flow_controller(client="operator")["gas_channels"]
-    # After the first silent MFC (2 tries) the others wait for their first flow read.
-    assert raw_reads(lab.mfc) == [b"\x0207RFS\r"] * 2
+    # After the first silent MFC (8 tries of 150 ms) the others wait for their first flow read.
+    assert raw_reads(lab.mfc) == [b"\x0207RFS\r"] * 8
     assert [(row["full_scale_sccm"], row["full_scale_source"]) for row in rows] == [
         (500.0, "configured"),
         (100.0, "configured"),
@@ -1969,3 +1969,36 @@ def test_setpoint_below_two_percent_of_full_scale_is_refused(lab):
     assert lab.mfc.channel_state(8)["target_percent"] == 2
     lab.service.set_gas_flow(1, 0, client="operator")
     assert lab.mfc.channel_state(8)["target_percent"] == 0
+
+
+def test_gas_flow_survives_a_lost_first_reply_and_reports_the_confirmed_setpoint(lab):
+    lab.mfc.lose_reply_after_relay = True
+    lab.service.connect_flow_controller(client="operator")
+    row = lab.service.set_gas_flow(0, 20, client="operator")["gas_channels"][0]
+    assert row["setpoint_verified"] is True
+    assert (row["readback"], row["actual_percent"]) == ("measured", 20)
+    assert lab.mfc.lost_replies >= 1
+    assert not lab.service.status()["locked"]
+    # A measured flow read does not clear the setpoint confirmation.
+    row = lab.service.inspect_gas_flow(0, client="operator")["gas_channels"][0]
+    assert row["setpoint_verified"] is True
+    row = lab.service.stop_gas_flow(0)["gas_channels"][0]
+    assert (row["target_percent"], row["setpoint_verified"]) == (0, True)
+    assert lab.mfc.channel_state(7)["target_percent"] == 0
+
+
+def test_a_silent_mfc_gets_one_setpoint_try_once_it_is_known_silent(lab):
+    lab.mfc.reply_ascii = False
+    lab.service.set_gas_flow(0, 20, client="operator")
+    sfr = lambda: sum(b"SFR" in packet for packet in lab.mfc.requests)  # noqa: E731
+    assert sfr() == p.FLOW_SETPOINT_ATTEMPTS
+    row = lab.service.flow_status()["gas_channels"][0]
+    assert (row["readback"], row["setpoint_verified"]) == ("unverified", False)
+    lab.mfc.requests.clear()
+    lab.service.stop_gas_flow(0)
+    assert sfr() == 1
+    lab.mfc.requests.clear()
+    lab.service.set_gas_flow(0, 10, client="operator")
+    assert sfr() == 1
+    # The commands still reached the MFC.
+    assert lab.mfc.channel_state(7)["target_percent"] == 10

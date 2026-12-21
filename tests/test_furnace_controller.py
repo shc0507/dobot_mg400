@@ -51,11 +51,12 @@ class FakeSerial:
     def flush(self):
         pass
 
+    # No scripted response left: the device is silent.
     def read_until(self, delimiter):
-        return self.responses.pop(0)
+        return self.responses.pop(0) if self.responses else b""
 
     def read(self, size):
-        return self.responses.pop(0)
+        return self.responses.pop(0) if self.responses else b""
 
     def close(self):
         self.is_open = False
@@ -73,7 +74,7 @@ class MFCFlowControllerTests(unittest.TestCase):
             def flush(self):
                 events.append(("flush",))
 
-        controller = MFCFlowController(serial_connection=RecordingSerial([]))
+        controller = MFCFlowController(serial_connection=RecordingSerial([b"OK\r"]))
         with patch(
             "furnace.controller.time.sleep",
             side_effect=lambda delay: events.append(("wait", delay)),
@@ -90,9 +91,9 @@ class MFCFlowControllerTests(unittest.TestCase):
                 ("write", b"\x0209SVN\r"),
                 ("flush",),
                 ("wait", 0.08),
+                # SFR waits for its "OK" instead of a fixed settle time.
                 ("write", b"\x0209SFR$7D0\r"),
                 ("flush",),
-                ("wait", 0.08),
             ],
         )
 
@@ -134,6 +135,7 @@ class MFCFlowControllerTests(unittest.TestCase):
         controller = MFCFlowController(serial_connection=serial)
 
         controller.set_gas_valve(0, True)
+        serial.responses = [b"OK\r"]
         controller.set_flow_percent_unconfirmed(7, 60)
 
         self.assertEqual(
@@ -154,6 +156,7 @@ class MFCFlowControllerTests(unittest.TestCase):
 
         controller.set_gas_valve(0, True)
         controller.set_gas_valve(0, False)
+        serial.responses = [b"OK\r"]
         controller.set_flow_percent_unconfirmed(7, 60)
 
         self.assertEqual(
@@ -176,7 +179,7 @@ class MFCFlowControllerTests(unittest.TestCase):
 
         controller = MFCFlowController(serial_connection=LateTail([b"N0F", b"A0\r", b"N0FA0\r"]))
         self.assertEqual(controller.read_flow_percent(7), 40.0)
-        controller = MFCFlowController(serial_connection=FakeSerial([b"N0F"] * 4))
+        controller = MFCFlowController(serial_connection=FakeSerial([b"N0F"] * 8))
         with self.assertRaisesRegex(RuntimeError, "incomplete response"):
             controller.read_flow_percent(7)
 
@@ -205,7 +208,7 @@ class MFCFlowControllerTests(unittest.TestCase):
         self.assertEqual(serial.writes, [])
 
     def test_stop_after_valve_override_sends_zero_before_normal_regulation(self):
-        serial = FakeSerial([])
+        serial = FakeSerial([b"OK\r"])
         controller = MFCFlowController(serial_connection=serial)
         controller.set_valve_override(7, False)
         controller.stop_flow_unconfirmed(7)
@@ -259,7 +262,7 @@ class MFCFlowControllerTests(unittest.TestCase):
 
     def test_furnace_sets_fixed_channel_flow_then_opens_its_solenoid(self):
         solenoid = bytes.fromhex("04 05 00 00 FF 00 8C 6F")
-        serial = FakeSerial([solenoid, b"OK\r"])
+        serial = FakeSerial([b"OK\r", solenoid])
         flow = MFCFlowController(serial_connection=serial)
         furnace = Furnace.__new__(Furnace)
         furnace.flow_controller = flow
@@ -275,7 +278,7 @@ class MFCFlowControllerTests(unittest.TestCase):
 
     def test_furnace_sets_full_scale_as_100_percent_without_mfc_reply(self):
         solenoid = bytes.fromhex("04 05 00 00 FF 00 8C 6F")
-        serial = FakeSerial([solenoid, b"OK\r"])
+        serial = FakeSerial([b"OK\r", solenoid])
         flow = MFCFlowController(serial_connection=serial)
         furnace = Furnace.__new__(Furnace)
         furnace.flow_controller = flow
@@ -307,7 +310,35 @@ class MFCFlowControllerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "invalid flow data"):
                 controller.read_flow_percent(7)
 
-    def test_reads_wait_longer_but_stay_bounded(self):
+    def test_setpoint_is_resent_only_while_the_ok_reply_is_lost(self):
+        serial = FakeSerial([b"", b"", b"OK\r"])
+        controller = MFCFlowController(serial_connection=serial)
+        self.assertTrue(controller.send_setpoint(7, "7D0"))
+        self.assertEqual(serial.writes, [b"\x0207SFR$7D0\r"] * 3)
+        # A silent MFC: 6 tries of 150 ms, then unconfirmed (not an error).
+        serial = FakeSerial([])
+        controller = MFCFlowController(serial_connection=serial)
+        self.assertFalse(controller.send_setpoint(7, "7D0"))
+        self.assertEqual(len(serial.writes), driver.FLOW_SETPOINT_ATTEMPTS)
+        # A stop zero uses at most 2 tries.
+        serial = FakeSerial([])
+        controller = MFCFlowController(serial_connection=serial)
+        self.assertFalse(controller.send_setpoint(7, "0", driver.FLOW_STOP_SETPOINT_ATTEMPTS))
+        self.assertEqual(serial.writes, [b"\x0207SFR$0\r"] * 2)
+
+    def test_setpoint_is_never_resent_after_a_complete_reply(self):
+        serial = FakeSerial([b"NG\r", b"OK\r"])
+        controller = MFCFlowController(serial_connection=serial)
+        with self.assertRaisesRegex(RuntimeError, "NG response"):
+            controller.send_setpoint(7, "7D0")
+        self.assertEqual(len(serial.writes), 1)
+        # A complete reply that is not OK: unconfirmed, and not resent.
+        serial = FakeSerial([b"N0000\r", b"OK\r"])
+        controller = MFCFlowController(serial_connection=serial)
+        self.assertFalse(controller.send_setpoint(7, "7D0"))
+        self.assertEqual(len(serial.writes), 1)
+
+    def test_reads_resend_fast_and_stay_bounded(self):
         timeouts = []
 
         class Recording(FakeSerial):
@@ -315,13 +346,14 @@ class MFCFlowControllerTests(unittest.TestCase):
                 timeouts.append(self.timeout)
                 return super().read_until(delimiter)
 
-        serial = Recording([b""] * 5)
+        serial = Recording([b""] * 9)
         serial.timeout = 0.2
         controller = MFCFlowController(serial_connection=serial)
         with self.assertRaisesRegex(RuntimeError, "empty response"):
             controller.read_flow_percent(7)
-        self.assertEqual(timeouts, [1.0] * 3)
-        self.assertEqual(len(serial.writes), 3)
+        # 8 tries of 150 ms: at most 1.2 s under the bus lock.
+        self.assertEqual(timeouts, [0.15] * 8)
+        self.assertEqual(len(serial.writes), 8)
         # Writes keep the port timeout.
         self.assertEqual(serial.timeout, 0.2)
 
@@ -388,7 +420,7 @@ class MFCFlowControllerTests(unittest.TestCase):
         self.assertEqual([factor("03E0"), factor("03F2"), factor("0587")], [0.992, 1.01, 1.415])
         self.assertIsNone(factor("0000"))
 
-    def test_full_scale_is_read_once_with_two_tries_and_falls_back_when_silent(self):
+    def test_full_scale_is_read_once_and_falls_back_when_silent(self):
         timeouts = []
 
         class Recording(FakeSerial):
@@ -396,7 +428,7 @@ class MFCFlowControllerTests(unittest.TestCase):
                 timeouts.append(self.timeout)
                 return super().read_until(delimiter)
 
-        serial = Recording([b"N0000C350\r", b"", b"", b"E0000\r"])
+        serial = Recording([b"N0000C350\r"] + [b""] * 8 + [b"E0000\r"])
         controller = MFCFlowController(serial_connection=serial)
         self.assertEqual(controller.full_scale(7), (500.0, "configured"))
         self.assertEqual(controller.read_full_scale(7)["full_scale_sccm"], 500.0)
@@ -408,13 +440,11 @@ class MFCFlowControllerTests(unittest.TestCase):
         error = controller.read_full_scale(9)
         self.assertEqual(error["reply"], "error")
         self.assertEqual(controller.full_scale(9), (500.0, "configured"))
-        # Each unit is read once per connection: RFS to 07, 2 tries to 08, 1 to 09.
-        self.assertEqual(
-            serial.writes, [b"\x0207RFS\r", b"\x0208RFS\r", b"\x0208RFS\r", b"\x0209RFS\r"]
-        )
-        self.assertEqual(timeouts, [1.0] * 4)
+        # Each unit is read once per connection: RFS to 07, 8 tries to 08, 1 to 09.
+        self.assertEqual(serial.writes, [b"\x0207RFS\r"] + [b"\x0208RFS\r"] * 8 + [b"\x0209RFS\r"])
+        self.assertEqual(timeouts, [0.15] * 10)
         controller.read_full_scale(8)
-        self.assertEqual(len(serial.writes), 4)
+        self.assertEqual(len(serial.writes), 10)
 
     def test_raw_reads_accept_only_bounded_r_commands_without_data(self):
         serial = FakeSerial([])
@@ -490,7 +520,7 @@ class MFCFlowControllerTests(unittest.TestCase):
         self.assertEqual(serial.writes, [])
 
     def test_unconfirmed_percent_setpoint_uses_percent_register_scale(self):
-        serial = FakeSerial([])
+        serial = FakeSerial([b"OK\r"])
         controller = MFCFlowController(serial_connection=serial)
 
         self.assertEqual(controller.set_flow_percent_unconfirmed(7, 37.5), 37.5)

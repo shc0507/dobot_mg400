@@ -130,7 +130,9 @@ Accepted edits are persisted, including future gas plans.
 The gas area names each gas as its MFC reports it: O2 (oxygen), H2 (hydrogen, flammable), or Ar (argon). Until the MFC answers, the row shows the configured label.
 Each row shows the setpoint and the measured flow in separate columns. A measured flow shows the percent. Its tooltip gives the MFC reply status and the reply time. A flow controller that does not answer shows **No reply**. A channel that was not read yet shows —.
 In `flow.gas_channels[]`, `readback` is `null` (not read yet), `measured` (the MFC answered), or `unverified` (the MFC did not answer, or no read since a stop). A measurement sets `actual_percent`, `controller_status`, and `measured_at` (Unix time). `mfc_gas_name` is the name from `RGN`. `target_percent` is the setpoint.
-**Send flow** applies the entered percent.
+Each row shows the setpoint and the measured flow in sccm. The tooltip gives the percent of full scale. Enter the flow in sccm. **Send** converts it to percent of full scale for `set_gas_flow`, which takes `flow_percent`.
+Each channel has `full_scale_sccm` and `full_scale_source`. `connect_flow` reads `RFS` from each MFC 1 time for each connection: 1 s for each try, at most 2 tries. If the relay board did not answer, it does not read. After the first MFC that does not answer, the others are read at their first flow read. `full_scale_source` is `RFS` (read from the MFC) or `configured` (not read: 500, 100, and 500 sccm for units `7`, `8`, and `9`). `actual_sccm` and `target_sccm` are the percent × `full_scale_sccm` / `100`.
+A setpoint above `0` % but below `2` % of full scale is refused with a message, as in the vendor software (CAP). This applies to `set_gas_flow`, sequence step gas, end gas, and the idle gas setting. `0` stops the gas. A gas plan saved before this rule is restored unchanged.
 **Stop all gas** sends `POST /api/stop` `{"gas_channel": N}` for each channel. It stops all gas channels and does not require control.
 **Close** on a gas row stops that channel and does not require control. It is sent 1 time. The result is confirmed, not confirmed, or unknown.
 `set_gas_valve` with `open: true` sends full-scale flow (`100` %). `open: false` is the same as a stop of that channel.
@@ -145,13 +147,13 @@ Check physical flow and use independent isolation when required.
 
 ### MFC identity read
 
-`read_mfc_identity` reads the full scale (`RFK`), serial number (`RSR`), and gas table (`RGT`) of each MFC. Add `channel_index` (`0` to `2`) to read 1 MFC only.
+`read_mfc_identity` reads the full scale (`RFS`), serial number (`RSN`), and gas conversion factor (`RCF`) of each MFC. Add `channel_index` (`0` to `2`) to read 1 MFC only.
 The command only reads. It does not need the control lease, heating, or a gas state. The gas box must be connected (`connect_flow`). The service runs it only on request, never in the poll.
 Each read is sent 1 time and waits up to `1` s for a reply. All reads of 1 request stop after `6` s. A read that cannot start in that time shows `skipped`.
 The command returns before the reads finish. The result shows in `last_command` and in the events. While 1 identity read runs, another request gets `409`. A locked service refuses the command.
 The reads do not hold the operation lock or the lease lock, so a stop and a lease renewal do not wait for them. A gas write waits up to `1` s for the read on the bus.
-The result is in `flow.gas_channels[].identity`: `full_scale_sccm`, `serial_number`, `gas_table`, `read_at` (Unix time), and `reads`. Each item of `reads` has `reply` (`answered`, `silent`, `rejected`, `error`, or `skipped`), the raw reply `raw`, the status character `status`, and `data`.
-`full_scale_sccm` is set only when `RFK` answers in the A-protocol format, a decimal number in sccm such as `+00100.00`. Otherwise it is `null`, and the Console shows the full scale as unknown.
+The result is in `flow.gas_channels[].identity`: `full_scale_sccm`, `serial_number`, `gas_factor`, `read_at` (Unix time), and `reads`. Each item of `reads` has `reply` (`answered`, `silent`, `rejected`, `error`, or `skipped`), the raw reply `raw`, the status character `status`, and `data`.
+`RFS` data is the full scale in sccm × `100` as up to 8 hexadecimal digits: `0000C350` is `500.00` sccm. `RCF` data is the gas factor × `1000` in hexadecimal: `03E0` is `0.992`. Data in another format gives `null`, and the Console shows the full scale as unknown.
 An MFC does not answer a command that it does not support. A silent identity read does not change `flow.gas_box`. A new gas box connection clears `identity`.
 
 ### Raw MFC reads
@@ -261,7 +263,7 @@ If connection fails, check the configured stable device paths and access permiss
 The furnace uses `9600` baud, `8` data bits, no parity, and `1` stop bit. Match its configured slave address. The driver supports the AI-808 and AI-518P controllers.
 The gas line uses `9600` baud, `8` data bits, no parity, and `1` stop bit. The MFC addresses are `7`, `8`, and `9`. A Modbus relay at address `4` on the same line controls the gas solenoids.
 On the bench gas box, unit `7` reports O2, unit `8` reports H2, and unit `9` reports Ar.
-The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow. `read_mfc_identity` sends `RFK`, `RSR`, and `RGT` only on request.
+The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow. `RFS` returns the full scale, 1 time for each connection. `read_mfc_identity` sends `RFS`, `RSN`, and `RCF` only on request. The MFCs do not answer `RFK`, `RSR`, or `RGT`.
 A reply is a status character, the data, and CR. Status `N` (normal), `Z` (zero calibration), and `A` (alarm) carry valid data. `E` and `X` are errors.
 `RFR` data is signed 16-bit hexadecimal of percent × `100`: `FF92` is `-1.10` %.
 Each read waits up to `1` s for a reply and sends the request at most `3` times. The first request after a power-up can need a second send.

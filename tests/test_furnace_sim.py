@@ -558,14 +558,20 @@ def test_rfr_replies_are_signed_four_digit_hex_with_a_zero_offset():
         MFCSerial(flow_offsets={4: 1})
 
 
-def test_identity_reads_are_silent_unless_a_reply_is_configured():
-    transport = MFCSerial(read_replies={7: {"RFK": "N+00500.00", "RSR": "NAB1234"}})
+def test_identity_reads_answer_like_the_bench_unless_replaced():
+    transport = MFCSerial(read_replies={7: {"RSN": "NAB1234", "RCF": None}})
     flow = MFCFlowController(serial_connection=transport)
     result = flow.read_identity(7)
     assert result["full_scale_sccm"] == 500.0
     assert result["serial_number"] == "AB1234"
-    assert result["reads"]["RGT"]["reply"] == "silent"
-    assert [read["reply"] for read in flow.read_identity(8)["reads"].values()] == ["silent"] * 3
+    assert result["reads"]["RCF"]["reply"] == "silent"
+    bench = flow.read_identity(8)
+    assert (bench["full_scale_sccm"], bench["serial_number"], bench["gas_factor"]) == (
+        100.0,
+        "O010422003",
+        1.01,
+    )
+    assert flow.read_raw_command(9, "RFK")["reply"] == "silent"
     # Identity reads never change flow.
     assert transport.channel_state(7)["target_percent"] == 0
     with pytest.raises(ValueError, match=r"R \+ 2 letters"):

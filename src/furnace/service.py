@@ -527,7 +527,27 @@ class FurnaceService:
         self._ensure_flow_controller()
         self._persist_or_fail()
         self._probe_gas_box()
+        self._read_full_scales()
         return self.flow_status()
+
+    def _read_full_scales(self):
+        """Read RFS of each MFC once per connection. Reads only; never fails the service.
+
+        Skipped when the relay board did not answer. After the first MFC that gives no reply
+        (2 s), the others wait for their first flow read: connect stays short.
+        """
+        if (self._gas_box or {}).get("state") != "answering":
+            return
+        for unit in GAS_UNIT_IDS:
+            try:
+                result = self._flow_controller.read_full_scale(unit)
+            except Exception as error:
+                self.events.add(
+                    "warning", "MFC full scale read failed", unit_id=unit, error=str(error)
+                )
+                return
+            if result["reply"] != "answered":
+                return
 
     def disconnect_flow_controller(self, stop_output=True):
         if not stop_output:
@@ -556,7 +576,26 @@ class FurnaceService:
             result[channel] = label.strip()
         return result
 
-    def _gas_plan(self, value, *, complete=False):
+    def _full_scale(self, unit):
+        """Full scale in sccm and its source ("RFS" read at connect, or "configured")."""
+        controller = getattr(self, "_flow_controller", None)
+        if controller is not None:
+            return controller.full_scale(unit)
+        return protocol.CONFIGURED_FULL_SCALE_SCCM.get(unit), "configured"
+
+    def _check_setpoint(self, channel, percent):
+        """Refuse a setpoint above 0 but below the MFC minimum (2 % of full scale, per CAP)."""
+        minimum = protocol.MIN_SETPOINT_PERCENT
+        if 0 < percent < minimum:
+            scale, _ = self._full_scale(GAS_UNIT_IDS[channel])
+            sccm = f" ({minimum * scale / 100:g} sccm)" if scale else ""
+            raise ValueError(
+                f"Gas {channel + 1} setpoint {percent:g} % is below the MFC minimum of "
+                f"{minimum:g} % of full scale{sccm}. Send 0 to stop the gas."
+            )
+        return percent
+
+    def _gas_plan(self, value, *, complete=False, check_minimum=True):
         if not isinstance(value, dict):
             raise ValueError("Gas plan must be a channel-to-percent object")
         result = {}
@@ -565,6 +604,8 @@ class FurnaceService:
             if channel in result:
                 raise ValueError("Duplicate gas channel")
             result[channel] = self._number(percent, "Flow percentage", minimum=0, maximum=100)
+            if check_minimum:
+                self._check_setpoint(channel, result[channel])
         if complete:
             result = {channel: result.get(channel, 0.0) for channel in range(3)}
         return result
@@ -587,6 +628,13 @@ class FurnaceService:
                 setpoint_verified=False,
             )
         else:
+            # The first answered flow read of a connection also reads RFS (cached; reads only).
+            try:
+                self._flow_controller.read_full_scale(unit)
+            except Exception as error:
+                self.events.add(
+                    "warning", "MFC full scale read failed", unit_id=unit, error=str(error)
+                )
             # A closed MFC reads a small signed zero offset, and flow can overshoot above
             # 100 % for a moment: only refuse invalid numbers.
             self._number(current["actual_percent"], "Flow readback")
@@ -666,6 +714,7 @@ class FurnaceService:
     def set_gas_flow(self, channel, flow_percent):
         channel = MFCFlowController._gas_channel(channel)
         percent = self._number(flow_percent, "Flow percentage", minimum=0, maximum=100)
+        self._check_setpoint(channel, percent)
         self._transition(lambda: self._set_gas_flow(channel, percent))
         return self.flow_status()
 
@@ -972,6 +1021,25 @@ class FurnaceService:
                 self._fail(error)
         return self.flow_status()
 
+    def _gas_channel_view(self, unit):
+        """One gas channel with its full scale and the flows in sccm (percent x scale / 100)."""
+        value = copy.deepcopy(self._flow_channels[("gas", unit)])
+        scale, source = self._full_scale(unit)
+
+        def sccm(percent):
+            if scale is None or not isinstance(percent, (int, float)) or isinstance(percent, bool):
+                return None
+            return round(percent * scale / 100, 3)
+
+        value.update(
+            full_scale_sccm=scale,
+            full_scale_source=source,
+            actual_sccm=sccm(value.get("actual_percent")),
+            target_sccm=sccm(value.get("target_percent")),
+            min_setpoint_percent=protocol.MIN_SETPOINT_PERCENT,
+        )
+        return value
+
     def flow_status(self):
         with self._operation_lock:
             return copy.deepcopy(
@@ -983,7 +1051,7 @@ class FurnaceService:
                     else None,
                     locked=self._locked,
                     fault=self._fault,
-                    gas_channels=[self._flow_channels[("gas", unit)] for unit in GAS_UNIT_IDS],
+                    gas_channels=[self._gas_channel_view(unit) for unit in GAS_UNIT_IDS],
                     water_channels=[
                         value for (kind, _), value in self._flow_channels.items() if kind == "water"
                     ],
@@ -1409,7 +1477,8 @@ class FurnaceService:
                 raise StateError("Saved active step differs from its target")
             if phase == "holding" and (hold_wall is None or state != 2):
                 raise StateError("Saved hold does not match controller HOLD")
-        gas = self._gas_plan(saved["gas_plan"])
+        # A saved plan is restored as it was accepted, even below today's minimum.
+        gas = self._gas_plan(saved["gas_plan"], check_minimum=False)
         self._steps, self._end_gas, self._end_gas_until_c = steps, end_gas, until
         self._sequence_index, self._sequence_phase = index, phase
         self._sequence_running = phase != "manual"
@@ -1444,7 +1513,7 @@ class FurnaceService:
         )
         if end_gas is None:
             raise StateError("Saved cooling phase has no end-gas plan")
-        gas = self._gas_plan(saved.get("gas_plan"))
+        gas = self._gas_plan(saved.get("gas_plan"), check_minimum=False)
         started = saved.get("cooling_started_at")
         now = self.wall_clock()
         if started is None or self._number(started, "Cooling start", minimum=0) > now:

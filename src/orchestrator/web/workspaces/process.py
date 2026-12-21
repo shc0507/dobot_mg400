@@ -71,6 +71,11 @@ CHANNEL_KEYS = (
     "controller_status",
     "measured_at",
     "identity",
+    "full_scale_sccm",
+    "full_scale_source",
+    "actual_sccm",
+    "target_sccm",
+    "min_setpoint_percent",
 )
 VALVE_KEYS = ("channel_index", "open", "verified")
 MICROSCOPE_KEYS = (

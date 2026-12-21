@@ -285,14 +285,15 @@ def test_furnace_demo_heats_and_sends_gas_only_through_the_relay(demos):
     # The simulated MFC reports its gas name (RGN), which replaces the configured label.
     row = body["furnace"]["flow"]["gas_channels"][0]
     assert (row["gas_name"], row["mfc_gas_name"], row["readback"]) == ("O2", "O2", "measured")
-    # The read-only MFC identity read needs no control; the demo MFCs do not answer it.
+    # The read-only MFC identity read needs no control; the demo MFCs answer like the bench.
     identity = {"action": "read_mfc_identity", "params": {"channel_index": 0}}
     sent = post(demos, "command/furnace", identity, page="console-page-b")
     assert sent.status_code == 202, sent.get_json()
     demos.service.devices.fresh("furnace")
     row = status(demos)["furnace"]["flow"]["gas_channels"][0]
-    assert row["identity"]["full_scale_sccm"] is None
-    assert row["identity"]["reads"]["RFK"]["reply"] == "silent"
+    assert row["identity"]["full_scale_sccm"] == 500.0
+    assert row["identity"]["reads"]["RFS"]["raw"] == "N0000C350"
+    assert row["identity"]["gas_factor"] == 0.992
     stopped = post(demos, "stop/furnace", page="console-page-b")
     assert stopped.get_json()["outcome"] == "confirmed"
     assert demos.furnace.status()["control_mode"] == "STOPPED"

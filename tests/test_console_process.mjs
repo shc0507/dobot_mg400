@@ -461,16 +461,22 @@ test("gas values are amber only when the flow is not readable or the valve is no
 test("gas rows show the setpoint and measured flow as numbers; a silent MFC says No reply, a channel not read shows a dash", async () => {
   const at = 1766190577;
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "Ar", readback: "unverified", target_percent: 20 }, { channel_index: 1, gas_name: "H2", readback: null },
-    { channel_index: 2, gas_name: "N2", actual_percent: -1.1, readback: "measured", controller_status: "N", measured_at: at, target_percent: 0 } ],
+    { channel_index: 0, gas_name: "Ar", readback: "unverified", target_percent: 20, target_sccm: 100, full_scale_sccm: 500, full_scale_source: "RFS" },
+    { channel_index: 1, gas_name: "H2", readback: null, full_scale_sccm: 100, full_scale_source: "RFS" },
+    { channel_index: 2, gas_name: "N2", actual_percent: -1.1, actual_sccm: -5.5, readback: "measured", controller_status: "N", measured_at: at,
+      target_percent: 0, target_sccm: 0, full_scale_sccm: 500, full_scale_source: "configured" } ],
     gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
   const time = new Date(at * 1000).toTimeString().slice(0, 8);
-  assert.deepEqual(gasCells(root, "set").map(node => node.ownText), ["20.0", "—", "0.0"]);
-  assert.deepEqual(gasCells(root, "flow").map(node => node.ownText), ["No reply", "—", "-1.10"]);
+  // Values are sccm; the percent of full scale is the tooltip.
+  assert.deepEqual(gasCells(root, "set").map(node => node.ownText), ["100.0", "—", "0.0"]);
+  assert.deepEqual(gasCells(root, "set").map(node => node.getAttribute("title")),
+    ["20.00 % of full scale 500 sccm", "", "0.00 % of full scale 500 sccm (configured: the MFC did not answer RFS)"]);
+  assert.deepEqual(gasCells(root, "flow").map(node => node.ownText), ["No reply", "—", "-5.5"]);
   assert.deepEqual(gasCells(root, "flow").map(node => node.getAttribute("title")),
-    ["The MFC does not answer the flow read.", "Not read yet", `Measured at ${time} · MFC status: normal`]);
+    ["The MFC does not answer the flow read.", "Not read yet",
+      `Measured at ${time} · MFC status: normal · -1.10 % of full scale 500 sccm (configured: the MFC did not answer RFS)`]);
   // No explanatory sentence about unverified flow, valves or full scale in the gas rows.
   const text = walk(root).map(node => node.ownText).join("\n");
   for (const gone of ["unverified", "not confirmed", "full scale", "valve unknown", "No samples"]) assert.equal(text.includes(gone), false, gone);
@@ -483,7 +489,8 @@ test("an MFC alarm shows loud next to the measured flow", async () => {
   const base = statusBody();
   const { root } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
   const [alarm, zero] = gasCells(root, "flow");
-  assert.equal(alarm.ownText, "3.00 alarm");
+  // Without a full scale the value stays in percent.
+  assert.equal(alarm.ownText, "3.00 % alarm");
   assert.equal(alarm.className, "pr-gas-value pr-bad");
   assert.equal(zero.className, "pr-gas-value pr-doubt");
 });
@@ -493,10 +500,10 @@ test("MFC identity is hidden until it is read, then shows folded with full scale
   assert.equal(role(fresh.root, "group-mfc-identity").hidden, true);
   const read = (command, reply, raw = null) => ({ command, reply, raw });
   const flow = { connected: true, gas_channels: [
-    { channel_index: 0, gas_name: "O2", identity: { full_scale_sccm: 500, serial_number: "AB12", reads: {
-      RFK: read("RFK", "answered", "N+00500.00"), RSR: read("RSR", "answered", "NAB12"), RGT: read("RGT", "silent") } } },
+    { channel_index: 0, gas_name: "O2", identity: { full_scale_sccm: 500, serial_number: "AB12", gas_factor: 0.992, reads: {
+      RFS: read("RFS", "answered", "N0000C350"), RSN: read("RSN", "answered", "NAB12"), RCF: read("RCF", "silent") } } },
     { channel_index: 1, gas_name: "H2", identity: { full_scale_sccm: null, reads: {
-      RFK: read("RFK", "rejected", "NG"), RSR: read("RSR", "error"), RGT: read("RGT", "skipped") } } },
+      RFS: read("RFS", "rejected", "NG"), RSN: read("RSN", "error"), RCF: read("RCF", "skipped") } } },
     { channel_index: 2, gas_name: "AR", identity: null } ],
     gas_valves: [0, 1, 2].map(channel_index => ({ channel_index, open: false, verified: true })) };
   const base = statusBody();
@@ -506,8 +513,31 @@ test("MFC identity is hidden until it is read, then shows folded with full scale
   assert.equal(group.open, false);
   const rows = walk(group).filter(node => node.className === "pr-identity-row").map(node => node.children.map(child => child.ownText));
   assert.deepEqual(rows, [
-    ["O2", "Full scale 500 sccm · serial AB12", "RFK N+00500.00 · RSR NAB12 · RGT no reply"],
-    ["H2", "Full scale unknown", "RFK NG · RSR error · RGT not sent"]]);
+    ["O2", "Full scale 500 sccm · serial AB12 · gas factor 0.992", "RFS N0000C350 · RSN NAB12 · RCF no reply"],
+    ["H2", "Full scale unknown", "RFS NG · RSN error · RCF not sent"]]);
+});
+
+test("the gas entry is sccm and is sent as percent of full scale; an entry above full scale is not sent", async () => {
+  const base = statusBody();
+  const flow = { ...base.furnace.flow, gas_channels: [
+    { channel_index: 0, gas_name: "O2", full_scale_sccm: 500, full_scale_source: "RFS" },
+    { channel_index: 1, gas_name: "H2", full_scale_sccm: 100, full_scale_source: "RFS" },
+    { channel_index: 2, gas_name: "AR" } ] };
+  const { root, calls, notices } = await load({ status: { ...base, furnace: { ...base.furnace, flow } } });
+  const entry = walk(root).filter(node => node.className === "pr-input pr-gas-input");
+  assert.equal(entry[1].getAttribute("aria-label"), "Flow sccm for H2");
+  assert.equal(entry[1].getAttribute("max"), "100");
+  assert.equal(entry[1].getAttribute("title"), "0, or 2.0 to 100 sccm (2 % to 100 % of full scale)");
+  entry[1].type("12.5");
+  role(root, "send-flow-1").click();
+  await flush();
+  entry[0].type("600");
+  role(root, "send-flow-0").click();
+  entry[2].type("5");
+  role(root, "send-flow-2").click();
+  await flush();
+  assert.deepEqual(calls.filter(call => call[2] === "set_gas_flow").map(call => call[3]), [{ channel_index: 1, flow_percent: 12.5 }]);
+  assert.equal(notices.filter(([level, text]) => level === "error" && text.startsWith("Refused:")).length, 2);
 });
 
 test("gas names come from the MFC when it reports them, and H2 is named as flammable hydrogen", async () => {

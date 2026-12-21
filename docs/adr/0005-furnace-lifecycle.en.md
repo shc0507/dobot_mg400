@@ -24,6 +24,7 @@ Preserve ramp, HOLD, and hold-timer behavior. Apply configured temperature and r
 | Startup reads RUN or HOLD with matching persisted state | Resume only when the serial paths, slave address, and gas map match the saved state and the controller target matches within 2 °C. Record an event. |
 | Startup reads RUN or HOLD without matching state | Stop heating, apply idle gas, and lock until a person acknowledges. |
 | Startup reads STOP | Remain idle. If saved state has a fault or an interrupted command, lock until a person acknowledges. |
+| Controller link is lost | Report `connected` false with the loss time. Keep the poll fault and stop rules. While locked, reopen the port read-only. A reopen sends no output command and keeps the lock. |
 | Service receives SIGTERM | Stop heating and gas. |
 
 Persist `/var/lib/mg400/furnace/state.json` atomically at each phase change and every 60 s during a hold. Store steps, index, phase, hold start as wall-clock time, elapsed time, gas plan, and orphan time.

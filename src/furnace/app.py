@@ -36,6 +36,8 @@ STOP_RETRY_S = 0.25
 GAS_STOP_ZERO_BAND_PERCENT = 2.0
 # A state read waits at most this long for the operation lock, then returns the last state.
 STATE_WAIT_S = 0.5
+# The problem that a locked service adds to a stop check. The stop message names it as the reason.
+SERVICE_LOCKED = "service locked"
 
 
 class FurnaceWebService:
@@ -280,9 +282,12 @@ class FurnaceWebService:
         problems, unread, readings = [], [], []
         if flow.get("connected") is not True:
             problems.append("gas box not connected")
-        if flow.get("locked") is not False or flow.get("fault") is not None:
-            problems.append("service locked")
-        if flow.get("error") is not None:
+        locked = flow.get("locked") is not False or flow.get("fault") is not None
+        if locked:
+            problems.append(SERVICE_LOCKED)
+        fault = str((flow.get("fault") or {}).get("message") or "")
+        # While locked, the error is the fault's own cause, which the lock reason names.
+        if flow.get("error") is not None and not (locked and fault.startswith(str(flow["error"]))):
             problems.append(str(flow["error"]))
         gas_rows, valve_rows = flow.get("gas_channels", ()), flow.get("gas_valves", ())
         for channel in channels:
@@ -327,16 +332,34 @@ class FurnaceWebService:
             parts.append(f"MFC flow not readable on gas {names} (unverified)")
         return "; ".join(parts)
 
+    @staticmethod
+    def _unconfirmed(subject, problems, fault):
+        """Return the message of an unconfirmed stop. A lock is the first reason."""
+        problems = list(dict.fromkeys(problems))
+        if SERVICE_LOCKED not in problems:
+            return f"{subject} is unconfirmed: " + "; ".join(problems)
+        message = f"{subject} is unconfirmed because the service is locked after a fault"
+        cause = (fault or {}).get("message")
+        if cause:
+            message += f" ({cause})"
+        message += ". Make sure the controller shows STOP, then acknowledge the fault"
+        others = [problem for problem in problems if problem != SERVICE_LOCKED]
+        if others:
+            message += ". Also: " + "; ".join(others)
+        return message
+
     @classmethod
     def _stop_confirmed(cls, status):
         """Return (confirmed, message) for a full stop."""
         problems, unread, readings = cls._gas_stop_evidence(status["flow"], range(3))
         if status["run_state_code"] != 1:
             problems.insert(0, "controller not in STOP")
+        if (status.get("controller_link") or {}).get("state") == "lost":
+            problems.insert(0, "controller link lost")
         if status["locked"]:
-            problems.insert(0, "service locked")
+            problems.insert(0, SERVICE_LOCKED)
         if problems:
-            return False, "Output stop is unconfirmed: " + "; ".join(dict.fromkeys(problems))
+            return False, cls._unconfirmed("Output stop", problems, status.get("fault"))
         return True, cls._flow_message(unread, readings)
 
     def _gas_stop(self, client, channel):
@@ -354,7 +377,7 @@ class FurnaceWebService:
         if confirmed:
             result, message = "stopped", self._flow_message(unread, readings)
         else:
-            result, message = "failed", "Gas stop is unconfirmed: " + "; ".join(problems)
+            result, message = "failed", self._unconfirmed("Gas stop", problems, flow.get("fault"))
         self._finish(serial, "gas_stop", client, result, message)
         return "confirmed" if confirmed else "unconfirmed"
 

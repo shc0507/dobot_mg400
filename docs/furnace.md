@@ -74,7 +74,7 @@ MG400_FURNACE_IDLE_GAS='{}'
 
 服务启动时尝试只读连接炉控器，并执行下文的恢复规则。
 炉控器未连接时，卡片显示 **Connect furnace**。修复连接后，明确点击它。
-服务不自动重连。气体连接须由 **Connect gas flow** 或明确的气体操作触发。
+启动连接失败时，服务不自动重试。控制器连接中断后，服务自动重新连接，见[控制器连接](#控制器连接)。气体连接须由 **Connect gas flow** 或明确的气体操作触发。
 
 ## 炉温与状态
 
@@ -178,12 +178,13 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 炉子锁定时，卡片显示 **Acknowledge fault…**。它要求炉子控制权和页面内确认。
 只有检查设备并确认控制器显示 STOP 后，才能点击并确认。
 `acknowledge` 命令不带参数，只接受当前租约持有者。它是恢复命令，炉子锁定时也可发送。
-启动恢复完成前，服务以 HTTP 409 拒绝确认。炉子未连接或未读到 STOP 时，服务也以 HTTP 409 拒绝确认。
+启动恢复完成前，服务以 HTTP 409 拒绝确认。炉子未连接或未读到 STOP 时，服务也以 HTTP 409 拒绝确认。控制器连接中断时，拒绝信息为 `Controller link lost`。
 存储失败会锁定运行中的控制，服务仍分别尝试停止各类输出。
 若所有持久写入和失效处理均失败，服务不能保证故障记录持久保存。
 
 控制台的 **Stop heat and gas**，以及 `POST /api/stop`，取消剩余步骤，并尝试停止两类输出。
 只有验证加热和气体均已停止，响应才确认停止。否则响应保持未确认，`last_command.message` 给出原因。
+服务锁定时，停止始终保持未确认。此时信息以 `Output stop is unconfirmed because the service is locked after a fault` 开头，给出故障，并在 `Also:` 后列出其他问题。确认控制器显示 STOP 后，再确认故障。
 气体继电器回显阀门关闭（`gas_valves[].verified`），且零流量设定值被接受（`target_percent` 为 `0`，服务未锁定）时，该路气体视为已停止。
 停止后 MFC 回复流量读取（`readback` 为 `measured`）时，实测流量必须在 `-2` % 至 `2` % 之间。关闭的 MFC 读数有较小的带符号零点偏差。实测流量超出该范围时，停止保持未确认。
 MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。这不会使停止变为未确认。`last_command.message` 列出这些通道，并给出每路的实测流量。
@@ -194,6 +195,21 @@ MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。�
 另一个停止正在执行时到达的停止，等待其完成并返回其结果，不再重发命令。
 命令等待租约或操作锁时如果有停止到达，服务以 `409` 拒绝该命令。停止后请重新发送。
 停止不受租约归属或到期回调失败的限制。JSON、`X-MG400-Client` 和请求体格式检查仍然适用。
+
+### 控制器连接
+
+出现以下任一情况时，服务把控制器连接标记为中断：
+
+- 控制器读取因串口错误失败，例如 `Input/output error`。
+- 配置的 `/dev/serial/by-id/` 路径不存在，或指向的设备节点与已打开的端口不同。
+- 控制器读取连续失败 `10` s。
+
+连接中断时，`connected` 为 `false`。`controller_link` 显示 `state` 为 `lost`、中断时间 `lost_at` 和最后的 `error`。PV、SV 和运行状态保留最后的值，`sample_time` 显示其时间。
+炉子卡片显示 **Controller link lost at HH:MM:SS**，不显示 **Connect furnace**。
+连接中断不改变故障规则。服务未锁定时，连续 `3` 次轮询失败才锁定，然后按上文停止加热和气体。
+服务锁定且没有待重发的停止时，只要配置的路径存在，服务每 `2` s 重新打开一次。重新打开只读取控制器，不发送加热或气体命令，锁定保持不变。
+重新打开成功后，`controller_link` 显示 `state` 为 `connected`、设备节点 `device` 和恢复时间 `restored_at`。`connect` 命令立即重新打开该路径。
+连接恢复且控制器读到 STOP 后，才确认故障。
 
 主机维护前，必须与所有客户端协调关闭操作。
 `labctl stop furnace` 和 `labctl restart furnace` 拒绝中断活动序列或冷却气体计划。

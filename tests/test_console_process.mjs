@@ -490,6 +490,20 @@ test("a silent gas box shows a loud power-cycle warning in the gas area", async 
   assert.equal(warning.ownText, "Gas box silent: no relay echo. Power cycle the gas box.");
 });
 
+test("a lost controller link shows its time and hides Connect", async () => {
+  const base = statusBody();
+  const fine = await load();
+  assert.equal(role(fine.root, "controller-link-lost").hidden, true);
+  const lostAt = 1_797_881_225;
+  const link = { state: "lost", lost_at: lostAt, restored_at: null, error: "Controller adapter is absent", device: "/dev/ttyUSB1" };
+  const { root } = await load({ status: { ...base, furnace: { ...base.furnace, connected: false, locked: true, control_mode: "DISCONNECTED", controller_link: link } } });
+  const warning = role(root, "controller-link-lost");
+  assert.equal(warning.hidden, false);
+  const time = new Date(lostAt * 1000).toTimeString().slice(0, 8);
+  assert.equal(warning.ownText, `Controller link lost at ${time}. The readings are old. The service reconnects when the cable is back.`);
+  assert.equal(role(root, "connect").hidden, true);
+});
+
 test("old data dims the readings and the chart; a sent command shows its button label", async () => {
   const fresh = await load();
   assert.doesNotMatch(walk(fresh.root).find(node => node.className.startsWith("pr-tile-value pr-tone-pv")).className, /pr-stale/);

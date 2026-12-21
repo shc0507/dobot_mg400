@@ -31,6 +31,7 @@
       "control.take": "Take control", "control.release": "Release",
       "control.takeLabel": "Take control of the {device}", "control.releaseLabel": "Release the {device}",
       "furnace.stop": "Stop heat and gas", "furnace.connect": "Connect furnace", "furnace.connectFlow": "Connect gas flow",
+      "furnace.linkLost": "Controller link lost at {time}. The readings are old. The service reconnects when the cable is back.",
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "Mode", "tile.crucible": "Crucible (thermal)",
       "mode.HOLD": "Hold", "mode.RUN": "Run", "mode.STOPPED": "Stopped", "mode.DISCONNECTED": "Disconnected", "mode.UNKNOWN": "Unknown", "mode.RAMP": "Ramping",
       "chart.label": "Temperature over the last 60 minutes: PV {pv}, SV {sv}", "chart.start": "−60 min", "chart.now": "now",
@@ -133,6 +134,7 @@
       "control.take": "获取控制权", "control.release": "释放",
       "control.takeLabel": "获取{device}控制权", "control.releaseLabel": "释放{device}",
       "furnace.stop": "停止加热和气体", "furnace.connect": "连接炉子", "furnace.connectFlow": "连接气体流量计",
+      "furnace.linkLost": "控制器连接在 {time} 中断。读数是旧的。线缆接回后，服务自动重新连接。",
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "模式", "tile.crucible": "坩埚（热像）",
       "mode.HOLD": "保持", "mode.RUN": "运行", "mode.STOPPED": "已停止", "mode.DISCONNECTED": "未连接", "mode.UNKNOWN": "未知", "mode.RAMP": "升温中",
       "chart.label": "最近 60 分钟温度：PV {pv}，SV {sv}", "chart.start": "−60 分钟", "chart.now": "现在",
@@ -805,6 +807,7 @@
     // Furnace.
     n.furnaceSub = el("span", { class: "lc-muted" });
     n.furnaceNote = messageNode("furnace-note", "pr-note");
+    n.linkLost = el("p", { class: "pr-warn", "data-role": "controller-link-lost", hidden: true });
     n.tiles = {};
     const tiles = ["pv", "sv", "crucible"].map(key => {
       n.tiles[key] = el("span", { class: "pr-tile-value" });
@@ -859,6 +862,7 @@
         el("div", { class: "pr-head" }, el("h2", { id: "pr-furnace-title", text: t("furnace.title") }), n.furnaceSub),
         el("div", { class: "pr-row" }, ...controlButtons("furnace"))),
       el("button", { type: "button", class: "lc-stop pr-stop-wide", "data-role": "stop-furnace", text: t("furnace.stop"), onclick: stopFurnace }),
+      n.linkLost,
       n.furnaceNote,
       n.seqWarning,
       n.ack = button(t("fault.ack"), () => ask("ack"), { class: "lc-danger pr-danger", "data-role": "acknowledge", hidden: true }),
@@ -1036,16 +1040,21 @@
     return t("gas.named", { n: channel + 1, gas: i18n.en[key] ? t(key) : mfc });
   }
 
+  /** Local clock time (HH:MM:SS) of a Unix time in seconds, or "—". */
+  function clockTime(seconds) {
+    const stamp = finite(seconds);
+    return stamp === null ? "—" : new Date(stamp * 1000).toTimeString().slice(0, 8);
+  }
+
   /** Measured flow (RFR reply) apart from a flow not read yet and an MFC that does not answer. */
   function gasFlowText(item) {
     const { t } = view.api;
     if (item.readback === "measured" && finite(item.actual_percent) !== null) {
       const status = String(item.controller_status || "?");
-      const stamp = finite(item.measured_at);
       return t("gas.measured", {
         value: fmt(item.actual_percent, 2) + " %",
         status: i18n.en["mfcStatus." + status] ? t("mfcStatus." + status) : status,
-        time: stamp === null ? "—" : new Date(stamp * 1000).toTimeString().slice(0, 8),
+        time: clockTime(item.measured_at),
       });
     }
     return t("gas.unmeasured", { value: t(item.readback === "unverified" ? "gas.unreadable" : "gas.unverified") });
@@ -1126,7 +1135,12 @@
     setDisabled("take-furnace", fMine || fHolder === "other" || busy("take-furnace"));
     setDisabled("release-furnace", !fMine || busy("release-furnace"));
     const ready = fMine && furnace?.connected === true && !furnace?.locked;
-    n.connect.hidden = !furnace || furnace.connected === true;
+    // A lost controller link reconnects by itself; Connect is for a service that never connected.
+    const link = furnace?.controller_link;
+    const lost = link?.state === "lost";
+    n.linkLost.hidden = !lost;
+    setText(n.linkLost, lost ? t("furnace.linkLost", { time: clockTime(link.lost_at) }) : "");
+    n.connect.hidden = !furnace || furnace.connected === true || lost;
     n.connect.disabled = !fMine || busy("connect");
     n.connectRow.hidden = n.connect.hidden;
     n.connectFlow.hidden = !furnace || furnace.flow?.connected === true;

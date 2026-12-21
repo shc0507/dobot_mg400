@@ -81,6 +81,9 @@ class ControlHost:
                 "outcome": "disabled",
                 "reason": "Physical agent commands are disabled.",
             }
+        chips = getattr(self.service, "chip_transfer", None)
+        if chips is not None and device in {"robot", "stage"}:
+            chips.cancel("A device stop was requested.", other_than=device)
         if self._commands is not None:
             target = "furnace" if device.startswith("gas_") else device
             self._commands.interrupt_devices([target], "A device Stop was requested.")

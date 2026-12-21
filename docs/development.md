@@ -47,6 +47,74 @@ node --test tests/test_console_turret.mjs
 使用现有的[本地 Console 预览](dashboard.md#离线运行)。[本地智能体门户](agent-connect.md#本地连接页)是独立程序，可以连接真机。
 修改 Python 代码时，运行 Ruff 和格式检查。
 
+### 在本地预览账户
+
+在不同的终端分别运行以下命令。打开 `http://127.0.0.1:8790/lab/#account` 和 `http://127.0.0.1:8791/lab/#account`。
+
+```sh
+python scripts/console_preview.py --port 8790 --storage-root work/mark/account/preview
+python scripts/console_preview.py --port 8791 --storage-root work/mark/account/preview
+```
+
+这 2 个预览实例共用 `account-demo` 中的模拟账户数据。在其中 1 个端口签名启用 API。在另一个端口核对签名人，选择**测试连接**，再停用会话。在两个端口核对用量和活动记录。 测试 Claude Code 时，两个端口使用同一浏览器用户配置和主机名。
+
+如需测试真实连接，添加 `--live-account`。该选项将账户数据单独保存在 `account-live`。设备和芯片搬运恢复仍由程序模拟。只有选择“测试连接”时，控制台才会向所选服务商发送固定提示词。测试可能产生费用或消耗订阅额度。账户数据库不保存提示词或回复正文。
+
+每个配置保存服务商和模型。控制台在同一事务中读取凭证和模型。用量报告记录每次请求所选的模型。
+
+- Token Station 列出 `gateway.MODELS` 中的模型。控制台从 `https://physics.bytefuture.ai/v1/chat/completions` 读取流式响应。已有配置保留 Token Station 和完整的模型 ID。如果配置没有指定模型，控制台使用 `anthropic/claude-opus-5-5`。
+- Claude Code 列出 `claude_code.MODELS` 中的模型。默认模型为 `claude-code/default`。还可以选择 `claude-code/opus`、`claude-code/sonnet` 和 `claude-code/haiku`。输入 Token 数包含缓存读写量。订阅费用显示“暂无数据”。
+
+#### 配置 Claude Code
+
+在控制台主机上安装[官方 CLI](https://code.claude.com/docs/en/setup)。服务用户必须能运行 `PATH` 或 `~/.local/bin` 中的 `claude`。在 Windows 上使用 `claude.exe`。以服务用户身份检查 `claude --version` 和 `claude --help`。操作员在自己的电脑上运行 `claude setup-token` 生成令牌。参见[账户工作区](dashboard.md#账户工作区)。
+
+控制台使用临时主目录、配置和工作目录启动 `claude -p`。控制台只通过子进程的 `CLAUDE_CODE_OAUTH_TOKEN` 环境变量传递令牌。提示词通过标准输入传递。[CLI 选项](https://code.claude.com/docs/en/cli-reference)禁用内置工具、MCP 和自定义功能，并禁止保存会话。控制台检查 JSON 结果中的错误。如果会话失效或运行时间达到 45 秒，控制台会停止进程。
+
+每个订阅配置绑定所有者 ID 和 `mg400_personal_account` Cookie 的摘要。Cookie 带有 `HttpOnly` 和 `SameSite=Strict` 属性。Cookie 只含随机值，不含订阅令牌。要继续使用订阅，请保留原主机名和浏览器用户配置。如果清除了 Cookie，请新建配置。
+
+如果出现 `claude_unavailable`，检查可执行文件和服务权限。如果出现 `claude_auth`，检查订阅并更换过期令牌。如果出现 `claude_limit`，检查订阅额度。如果出现 `claude_timeout`，检查主机网络。如果请求失败或回复无效，芯片搬运会要求操作员检查。控制台不会换用其他服务商重试。
+
+#### 保存账户数据
+
+在预览环境之外共享账户时，将两个控制台进程的 `MG400_ACCOUNT_DIR` 设为同一个本地私有目录。未设置时，控制台无法使用共享账户。
+
+账户数据存放在 `account.sqlite3`，加密密钥单独存放在 `account.key`。如需将密钥保存在数据库目录之外，可设置 `MG400_ACCOUNT_KEY_FILE`。两个进程必须使用同一份密钥文件。Windows 使用当前用户的 DPAPI 保护密钥。在 Linux 上，仅允许服务用户访问密钥文件。备份数据库时，单独保管密钥。如果密钥丢失或不正确，控制台无法打开已有的账户数据。
+
+### 在控制台函数中调用智能体
+
+在预先编写的服务端函数中使用 `service.agent_api`。任务开始时，调用一次 `active_session_id()`，整个任务都用这个会话 ID。日志记录发起请求的控制台端口和固定的操作名称。以下示例使用 Token Station。
+
+```python
+api = service.agent_api
+session_id = api.active_session_id()
+result = api.complete(
+    session_id=session_id,
+    operation="example.review",
+    origin="8082",
+    messages=[{"role": "user", "content": "Reply with OK only."}],
+)
+text = result["text"]
+```
+
+函数收到完整回复和用量数据，无法获取凭证。会话结束或切换时，调用会抛出 `AccountError`。不要换用其他签名人的会话重试。浏览器只能发起固定的连接测试。账户接口不能发送设备命令。
+
+Claude Code 仅接受 `connection_test` 和 `chip_transfer.review`。发送用户消息，或先发系统消息再发用户消息。如果要在后台检查错误，在初始请求中调用 `service.agent_api.browser()`。调用 `complete()` 时，将返回值作为 `browser` 参数，并传入原会话 ID。将这份摘要副本保留在服务器内存中。不要把摘要写入提示词或搬运记录。
+
+### 测试控制台的芯片搬运
+
+在工作进程的服务单元模板中，将 `@BENCH_USER@` 替换为工作台账户，将 `@BENCH_ROOT@` 替换为工作台仓库的绝对路径。
+
+[芯片搬运面板](dashboard.md#芯片搬运)使用端口 8082 的测试控制台。只在该主机安装 `deploy/chip-transfer/` 目录中的服务单元和 `mg400-twin-test.service` 的补充配置。将 `MG400_CHIP_SOCKET` 设为专用套接字路径。将 `MG400_CHIP_DIR` 设为保存最新搬运记录的专用目录。缺少这些设置时，控制台无法执行实机搬运。
+
+将 `chip_transfer_bridge.py` 和 `chip_transfer_bench.py` 安装到 `/usr/local/lib/mg400-chip-transfer-test/`。每次请求都会通过套接字单独启动工作进程。该进程使用已安装的 `work/chip-transfer/chipxfer.py`、原有标定数据和程序锁。使用工作进程的 `check` 操作检查模块和文件，不发送设备命令。将 `agent-chip-transfer` 会话保留在测试控制台。操作员通过该会话控制机械臂、位移台和视觉服务。
+
+要在后台运行，请将 `/lab/api/console/socket` 转发到控制用的 WebSocket。控制台接受 `chip/heartbeat` 后，会将该连接绑定到当前页面和本次获取的控制权。服务器收到匹配的 pong 应答后，会通过心跳接口核验原凭据和控制版本。即使浏览器降低计时器频率，芯片搬运也能继续。如果套接字不可用，HTTP 心跳仍依赖页面计时器。这两种方式的超时时间都是 3 秒。心跳不能获取控制权或重新启动搬运。
+
+浏览器发送图像标识和芯片编号，服务器提供坐标。遇到未解决的事件时，`chip_transfer.review` 使用原账户会话发送指定字段。智能体返回选项和简短的解决方案。服务器可请求原位复拍，或在符合条件时继续对准 1 次。执行程序会检查原搬运任务、设备标识和测量值。命令结果不明时，禁止重发。重启后无法继续上次搬运。
+
+将 `chip-history.sqlite3` 和 SQLite 辅助文件保存在 `MG400_CHIP_DIR`。日志保存事件摘要、结果、用量和修复备注，与 `latest.json` 分开存放。最多保留 128 张 JPEG 预览图，每张不超过 128 KiB。备份运行中的数据库时，使用 SQLite 备份接口。预览使用内存日志。`/api/console/ws/sample-transfer/chip/history` 下的日志接口不能启动运动。
+
 ### 重大修改
 
 重大结构、共用接口、底层设备机制或固件代码修改继续执行完整验证流程：

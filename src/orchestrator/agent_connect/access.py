@@ -20,6 +20,7 @@ STOP_PATHS = {
     "/api/dashboard/gas",
     "/api/console/ws/process/gas-stop",
     "/api/console/ws/sample-transfer/stop",
+    "/api/console/ws/sample-transfer/chip/stop",
     "/api/console/ws/sample-search/stop",
     "/api/console/ws/sample-search/scan/stop",
     "/api/console/ws/motion/stage/release",
@@ -147,6 +148,10 @@ def protect_request(app, prefix):
         return
     if principal is not None:
         raise ServiceError(403, "Send agent commands through the documented command catalog.")
+    if path in {"/api/console/ws/account/action", "/api/console/ws/account/test"}:
+        # Human account management never dispatches hardware commands. A streaming
+        # connection test must not hold the device dispatch lock or block sign-out.
+        return
     epoch = request.headers.get(EPOCH_HEADER)
     if epoch is not None and (not epoch or len(epoch) > 256):
         raise ServiceError(409, "Refresh Console control before sending a new command.")

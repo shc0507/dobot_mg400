@@ -204,6 +204,9 @@ class Dashboard:
             return any(not operation["done"].is_set() for operation in self.operations)
 
     def reserve(self, action):
+        chips = getattr(self.service, "chip_transfer", None)
+        if action == "motion" and chips is not None:
+            chips.cancel("STOP ALL MOTION requested.", external=True)
         transfer = getattr(self.service, "sample_transfer", None)
         if action == "motion" and transfer is not None:
             transfer.cancel()

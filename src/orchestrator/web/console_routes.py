@@ -136,11 +136,17 @@ def console_blueprints(service, prefix):
     @blueprint.post("/api/console/control/<name>/take")
     def take(name):
         _empty()
+        chips = getattr(service, "chip_transfer", None)
+        if chips is not None and _page() == "agent-chip-transfer":
+            chips.admit(name, setup=True)
         return jsonify(control=console().take(_device(name), _page()))
 
     @blueprint.post("/api/console/control/<name>/release")
     def release(name):
         _empty()
+        chips = getattr(service, "chip_transfer", None)
+        if chips is not None and _page() == "agent-chip-transfer":
+            chips.admit(name, setup=True)
         return jsonify(console().release(_device(name), _page()))
 
     @blueprint.post("/api/console/release-page")
@@ -152,6 +158,9 @@ def console_blueprints(service, prefix):
     def release_all():
         _empty()
         _page()
+        chips = getattr(service, "chip_transfer", None)
+        if chips is not None:
+            chips.cancel("Console control released.")
         return jsonify(results=console().release_all())
 
     @blueprint.post("/api/console/command/<name>")

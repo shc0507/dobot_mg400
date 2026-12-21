@@ -34,10 +34,11 @@ General multi-step planning and generic physical outcome verification remain fut
 | Motion | Dobot MG400 arm, vacuum suction, wrist view, keyboard jog, encoder stage controls and the manual microscope map. |
 | Cameras | Bench camera, thermal camera, and Toupcam previews. |
 | Furnace | Furnace and gas operation, microscope operation, recordings, and human calibration. |
-| Sample Transfer | Encoder stage moves and saved positions. It implements neither chip recognition nor robot transfer. |
+| Sample Transfer | Move the stage to saved positions. On a configured Console, use Chip Transfer to move a chip between the tray and the crucible. |
 | Sample Search | Find a marked chip feature at 5x and refine its position at 20x and 50x. Start each objective separately. |
 | Twin | A read-only 3D bench view with calibrated stage geometry. Unknown axis positions stay unverified. |
 | Agent Connect | Invitations, connected agents, operator control, and test views. |
+| Account | Manage shared Token Station keys and personal Claude Code subscription profiles. Track the active session and usage by signer. The signature grants no equipment control. |
 | Optional | Position Finder (legacy), disabled by default. Its image measurements do not drive Motion or Sample Transfer. |
 
 The chip passport at `/chip` shows saved records for the exact chip identifier. Historical records do not establish a chip's current location.
@@ -64,6 +65,7 @@ Use short labels and omit descriptions that the layout makes unnecessary. Keep S
 | STOP ALL MOTION | Direct targets are the robot, stage, and microscope. Heat and gas have separate Stop controls. The dashboard also holds an active run and cancels recovery. Native run-hold behavior can stop outputs acquired by that run. |
 | Robot | Preserve the speed cap. Refuse movement while the robot reports an alarm. The robot service does not check obstacles. `labctl robot move` uses the separate collision check. |
 | Stage | The active stage measures shaft rotations: X is Top, Y is Bottom, and Insert carries the crucible. Preserve configured soft limits. Absolute motion requires calibration, valid bounds, and fresh healthy encoder feedback. |
+| Chip Transfer | The operator selects the chip, starts the transfer and supervises recovery. The routine corrects known start positions. A signed agent can request a stationary inspection or 1 eligible alignment resume through the Console. Changed selections, unexpected chips and unknown outcomes require review. The Error Log retains corrections, proposed remedies, results and patch notes. |
 | Furnace | Preserve temperature and ramp caps, fixed gas channels, and explicit heat and gas Stop. Command completion can precede thermal sequence completion. |
 | Agent control loss | Revoke the grant, cancel further agent work, release its device leases, and show a warning. Preserve native device recovery. Do not add automatic furnace shutdown or change cooling or gas policy. |
 

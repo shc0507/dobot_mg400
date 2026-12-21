@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="{{ base_path }}/console-static/{{ item.id }}.css">
   {% if item.id == 'process' %}<link rel="stylesheet" href="{{ base_path }}/console-static/turret.css">{% endif %}
   {% if item.id == 'sample-search' %}<link rel="stylesheet" href="{{ base_path }}/console-static/sample-search-matching.css">{% endif %}
+  {% if item.id == 'sample-transfer' %}<link rel="stylesheet" href="{{ base_path }}/console-static/chip-transfer.css">{% endif %}
   {% endif %}{% endfor %}
 </head>
 <body data-base-path="{{ base_path }}" data-commit="{{ commit }}"{% if camera_port %} data-camera-port="{{ camera_port }}"{% endif %}>
@@ -75,6 +76,7 @@
   <script src="{{ base_path }}/console-static/sample-search-scan.js" defer></script>
   <script src="{{ base_path }}/console-static/sample-search-profiles.js" defer></script>
   <script src="{{ base_path }}/console-static/sample-search-window.js" defer></script>{% endif %}
+  {% if item.id == 'sample-transfer' %}<script src="{{ base_path }}/console-static/chip-transfer.js" defer></script>{% endif %}
   <script src="{{ base_path }}/console-static/{{ item.id }}.js" defer></script>
   {% endif %}{% endfor %}
 </body>

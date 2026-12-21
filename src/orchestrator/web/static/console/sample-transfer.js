@@ -1,9 +1,9 @@
 /* Sample Transfer uses server measurements and bounded stage commands. */
 (function (root, factory) {
-  const exported = factory(root);
+  const exported = factory(root, typeof module === "object" && module.exports ? require("./chip-transfer.js") : root.LabChipTransfer);
   if (typeof module === "object" && module.exports) module.exports = exported;
   if (root.LabConsole) root.LabConsole.register(exported.workspace());
-})(typeof window === "undefined" ? globalThis : window, function (root) {
+})(typeof window === "undefined" ? globalThis : window, function (root, chipTransfer) {
   "use strict";
   const ENDPOINTS = ["fully_out", "fully_in"];
   const STAGE_TARGETS = ["out_stage", "microscope"];
@@ -11,7 +11,7 @@
   const MAX_UPLOAD = 128 * 1024;
   const i18n = {
     en: {
-      title: "Sample Transfer", operate: "Operate", calibrationTab: "Calibration", calibration: "Calibration profile", profiles: "Saved profiles",
+      title: "Sample Transfer", operate: "Operate", chip: "Chip Transfer", calibrationTab: "Calibration", calibration: "Calibration profile", profiles: "Saved profiles",
       extract: "Extract Sample", insert: "Insert Sample", stop: "STOP", stopLabel: "Stop stage motion", stopOutcome: "Stage stop is {outcome}.",
       fully_out: "Fully out", fully_in: "Fully in", motionNote: "Move Insert to 0 for extraction or to its current upper limit for insertion.",
       moveOutStage: "Move Out Stage", moveMicroscope: "Move to Microscope", stageSequence: "Bottom (Y) → Top (X)",
@@ -41,7 +41,7 @@
       discard: "Discard the unsaved name?", deleteConfirm: "Delete {name}?", confirm: "Continue", cancel: "Cancel", dismiss: "Clear message", outcomeUnknown: "Command outcome unknown. Refresh before another action.",
     },
     zh: {
-      title: "样品转移", operate: "操作", calibrationTab: "校准", calibration: "校准配置", profiles: "已存配置",
+      title: "样品转移", operate: "操作", chip: "芯片搬运", calibrationTab: "校准", calibration: "校准配置", profiles: "已存配置",
       extract: "取出样品", insert: "插入样品", stop: "停止", stopLabel: "停止位移台", stopOutcome: "位移台停止结果：{outcome}。",
       fully_out: "完全移出", fully_in: "完全移入", motionNote: "取出时将插入轴移到 0，插入时移到当前上限。",
       moveOutStage: "移出位移台", moveMicroscope: "移到显微镜", stageSequence: "底层 (Y) → 顶层 (X)",
@@ -78,7 +78,7 @@
     let api, host, state = null, visible = false, timer = null, polling = false, pending = false, measuring = false;
     let available = false, generation = 0, stopping = 0, ownMotion = null, error = "", formName = "", dirty = false, confirmation = null;
     let nodes = {}, profileSignature = "", positionSignature = "", positionName = "";
-    let section = "operate", namedSignature = "";
+    let section = "operate", namedSignature = "", chip;
     let pollError = "", dismissedPollError = "", dismissedOperation = "", availabilityKnown = false, outcomeUnknown = false, stopOutcome = null;
     const h = (tag, props, ...children) => api.el(tag, props, ...children);
     const t = (key, values = {}) => (i18n[api.lang?.() || "en"]?.[key] || i18n.en[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
@@ -107,22 +107,40 @@
     }
     function ask(message, action) { confirmation = { message, action }; render(); nodes.confirmYes.focus?.(); }
     function replaceName(action) { if (dirty) ask(t("discard"), action); else return action(); }
+    async function selectSection(key) {
+      if (section === key) return;
+      const leavingChip = section === "chip";
+      section = key; confirmation = null;
+      if (leavingChip) available = false;
+      render();
+      if (key === "chip") {
+        if (ownMotion) await stopMotion(true);
+        if (visible && section === key) await chip.show();
+      } else if (leavingChip) {
+        await chip.hide();
+        await refresh();
+      }
+    }
     function build() {
       nodes = {}; profileSignature = positionSignature = namedSignature = "";
       nodes.control = button("take", control, "control");
       nodes.demo = h("span", { class: "st-badge", text: t("demo"), hidden: true });
       nodes.sectionTabs = {};
-      for (const [key, label] of [["operate", "operate"], ["calibration", "calibrationTab"]]) {
-        const tab = button(label, () => { section = key; render(); }, "tab-" + key, "st-tab");
+      for (const [key, label] of [["operate", "operate"], ["chip", "chip"], ["calibration", "calibrationTab"]]) {
+        const tab = button(label, () => selectSection(key), "tab-" + key, "st-tab");
         tab.setAttribute("id", "st-tab-" + key); tab.setAttribute("role", "tab");
         tab.setAttribute("aria-controls", "st-panel-" + key);
         nodes.sectionTabs[key] = tab;
       }
       nodes.calibrationStop = button("stop", () => stopMotion(), "stop-calibration", "st-stop");
       nodes.calibrationStop.setAttribute("aria-label", t("stopLabel"));
+      nodes.stageControls = h("div", { class: "st-row" }, nodes.demo, nodes.control, nodes.calibrationStop);
+      nodes.chipControls = h("div", { class: "st-row" });
+      nodes.chipPanel = h("div", { id: "st-panel-chip", role: "tabpanel", "aria-labelledby": "st-tab-chip" });
+      chip.mount(nodes.chipPanel, nodes.chipControls);
       const toolbar = h("div", { class: "st-toolbar" },
         h("div", { class: "st-tabs", role: "tablist", "aria-label": t("title") }, ...Object.values(nodes.sectionTabs)),
-        h("div", { class: "st-row" }, nodes.demo, nodes.control, nodes.calibrationStop));
+        nodes.stageControls, nodes.chipControls);
       nodes.reference = h("span", { class: "st-muted", "data-role": "st-reference" });
       const actions = ENDPOINTS.map(id => {
         const move = button(id === "fully_out" ? "extract" : "insert", () => moveTo(id), "move-" + id, "st-primary st-move");
@@ -167,7 +185,7 @@
         h("div", { class: "st-actions" }, actions), nodes.help,
         h("div", { class: "st-stage-actions" }, h("p", { class: "st-muted", text: t("stageSequence") }),
           h("div", { class: "st-actions" }, stageActions), nodes.stageHelp));
-      const positionCard = h("section", { class: "st-card st-position", "aria-labelledby": "st-position-title" },
+      nodes.positionCard = h("section", { class: "st-card st-position", "aria-labelledby": "st-position-title" },
         h("div", { class: "st-heading" }, h("h2", { id: "st-position-title", text: t("position") }), nodes.measure),
         h("div", { class: "st-coordinates" }, coordinates), h("div", { class: "st-source-row" }, nodes.source), nodes.operation);
       nodes.name = h("input", { type: "text", maxlength: "120", "data-role": "st-name", value: formName, oninput: event => {
@@ -230,7 +248,7 @@
       const namedCard = h("section", { class: "st-card st-named" }, h("div", { class: "st-heading" }, h("h2", { text: t("named") }), nodes.selected), h("p", { class: "st-muted", text: t("sequence") }), nodes.named);
       nodes.operatePanel = h("div", { id: "st-panel-operate", role: "tabpanel", "aria-labelledby": "st-tab-operate" }, operationCard, namedCard);
       nodes.calibrationPanel = h("div", { id: "st-panel-calibration", class: "st-lower", role: "tabpanel", "aria-labelledby": "st-tab-calibration" }, calibration, profiles);
-      host.replaceChildren(toolbar, nodes.errorBox, nodes.confirm, nodes.operatePanel, positionCard, nodes.calibrationPanel); render();
+      host.replaceChildren(toolbar, nodes.errorBox, nodes.confirm, nodes.operatePanel, nodes.positionCard, nodes.chipPanel, nodes.calibrationPanel); render();
     }
     function renderProfiles() {
       const catalog = state?.profiles || [];
@@ -296,6 +314,8 @@
     function render() {
       if (!host || !nodes.control) return;
       nodes.operatePanel.hidden = section !== "operate";
+      nodes.chipControls.hidden = nodes.chipPanel.hidden = section !== "chip";
+      nodes.stageControls.hidden = nodes.positionCard.hidden = section === "chip";
       nodes.calibrationPanel.hidden = section !== "calibration";
       nodes.calibrationStop.hidden = section !== "calibration";
       for (const [key, tab] of Object.entries(nodes.sectionTabs)) {
@@ -364,11 +384,11 @@
       for (const node of nodes.profileActions || []) node.disabled = !canWrite || Boolean(node._selected);
       for (const node of nodes.downloads || []) node.disabled = !available;
       nodes.upload.disabled = nodes.uploadFile.disabled = !canWrite;
-      nodes.errorBox.hidden = !error; setText(nodes.error, error);
+      nodes.errorBox.hidden = section === "chip" || !error; setText(nodes.error, error);
       nodes.confirm.hidden = !confirmation; setText(nodes.confirmText, confirmation?.message || "");
     }
     async function refresh() {
-      if (!visible || polling || pending || measuring) return;
+      if (section === "chip" || !visible || polling || pending || measuring) return;
       polling = true; const version = generation;
       try { const value = await api.request("state"); if (visible && version === generation) apply(value); }
       catch (failure) { if (visible && version === generation) { available = false; availabilityKnown = true; pollError = failure.message; if (pollError !== dismissedPollError) { dismissedPollError = ""; issue(failure); } else { error = ""; render(); } } }
@@ -459,17 +479,29 @@
         link.click(); environment.setTimeout(() => environment.URL.revokeObjectURL(url), 0);
       } catch (failure) { issue(failure); }
     }
-    function leave(keepalive = false) { generation++; if (ownMotion) return stopMotion(true, keepalive); }
+    function leave(keepalive = false) {
+      generation++;
+      if (section === "chip") return chip.hide();
+      if (ownMotion) return stopMotion(true, keepalive);
+    }
+    function loseFocus(keepalive = false) {
+      // A background tab still owns Chip Transfer. Only leaving the panel or page ends it.
+      if (section !== "chip") return leave(keepalive);
+    }
+    function returnToChip() {
+      if (visible && section === "chip" && !environment.document?.hidden) return chip.show();
+    }
     return {
       id: "sample-transfer", i18n: {},
       mount(node, shellApi) {
-        host = node; api = shellApi; build(); api.onLanguage?.(build);
-        environment.addEventListener?.("blur", () => leave());
+        host = node; api = shellApi; chip = chipTransfer.create(api, environment); build(); api.onLanguage?.(build);
+        environment.addEventListener?.("blur", () => loseFocus());
+        environment.addEventListener?.("focus", returnToChip);
         environment.addEventListener?.("pagehide", () => leave(true));
-        environment.document?.addEventListener?.("visibilitychange", () => { if (environment.document.hidden) leave(); });
+        environment.document?.addEventListener?.("visibilitychange", () => environment.document.hidden ? loseFocus(true) : returnToChip());
       },
       async show() {
-        visible = true; await refresh();
+        visible = true; await (section === "chip" ? chip.show() : refresh());
         if (!visible) return;
         if (!timer) timer = environment.setInterval(() => { if (!environment.document?.hidden) refresh(); }, 500);
       },

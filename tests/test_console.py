@@ -307,6 +307,7 @@ def test_state_reports_frame_data_without_secrets(rig):
         "sample-transfer",
         "twin",
         "agent-connect",
+        "account",
         "position-finder",
     ]
     assert "readiness" not in body
@@ -677,6 +678,7 @@ def test_workspace_registry_needs_unique_ids_and_both_titles():
         ("sample-transfer", 50),
         ("twin", 60),
         ("agent-connect", 90),
+        ("account", 95),
         ("position-finder", 100),
     ]
     legacy = next(item for item in workspaces if item.id == "position-finder")

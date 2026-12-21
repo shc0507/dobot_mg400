@@ -1,0 +1,146 @@
+#ws-account {
+  --acct-gap: clamp(14px, 1.65vw, 24px);
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: var(--acct-gap);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#ws-account :is(h1, p, dl, dd, figure) { margin: 0; }
+#ws-account h1 { font-size: 26px; line-height: 1.25; }
+#ws-account h2 { font-size: 18px; font-weight: 700; }
+#ws-account .lc-card { gap: 18px; padding: var(--acct-gap); min-width: 0; border-radius: 16px; }
+#ws-account .lc-card > *, #ws-account .acct-line > * { min-width: 0; }
+#ws-account .acct-heading, #ws-account .acct-line, #ws-account .acct-tabs,
+#ws-account .acct-intro { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+#ws-account .acct-heading { margin-bottom: var(--acct-gap); justify-content: space-between; }
+#ws-account .acct-tabs { border-radius: 12px; background: var(--lc-fill); padding: 4px; gap: 3px; }
+#ws-account button, #ws-account a.lc-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 9px 15px;
+  min-height: 42px;
+  border-radius: 10px;
+  background: var(--lc-fill);
+  color: var(--lc-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+#ws-account button:disabled { cursor: not-allowed; }
+#ws-account button:enabled:hover, #ws-account a.lc-button:hover { background: var(--lc-fill-hover); }
+#ws-account .acct-tabs button { min-height: 38px; padding: 8px 14px; border-radius: 8px; }
+#ws-account button[aria-selected="true"], #ws-account .acct-primary {
+  background: var(--lc-action);
+  color: var(--lc-on-action);
+}
+#ws-account button[aria-selected="true"]:hover, #ws-account .acct-primary:enabled:hover { background: var(--lc-action-hover); }
+#ws-account .acct-danger { color: var(--lc-stop); }
+#ws-account .acct-danger:enabled:hover { background: var(--lc-stop-soft); }
+#ws-account .acct-link { color: var(--lc-action); background: var(--lc-action-soft); }
+#ws-account .acct-link:enabled:hover { background: var(--lc-action); color: var(--lc-on-action); }
+#ws-account input:not([type="checkbox"]), #ws-account select {
+  min-height: 42px;
+  padding: 8px 11px;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--lc-edge);
+  border-radius: 10px;
+  color: var(--lc-text);
+  background: var(--lc-card);
+  text-overflow: ellipsis;
+}
+#ws-account input[type="checkbox"] { margin: 0; width: 18px; height: 18px; accent-color: var(--lc-action); }
+#ws-account :is(summary, select, input[type="checkbox"]) { cursor: pointer; }
+#ws-account :is(summary, .acct-scroll):focus-visible { outline: 2px solid var(--lc-action); outline-offset: 2px; }
+
+#acct-panel, #ws-account :is(.acct-form, .acct-report, .acct-stats, .acct-session) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+#acct-panel { gap: var(--acct-gap); }
+#ws-account .acct-overview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(330px, 1fr); gap: var(--acct-gap); }
+#ws-account .acct-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--lc-fill);
+  border-radius: 9px;
+  padding: 6px 11px;
+  color: var(--lc-text);
+  font-weight: 600;
+}
+#ws-account .acct-badge.tone-info { background: var(--lc-action-soft); color: var(--lc-action); }
+#ws-account .acct-badge.tone-ok { color: var(--lc-ok); background: color-mix(in srgb, var(--lc-ok) 14%, transparent); }
+#ws-account .acct-intro { padding: 16px; border-radius: 12px; background: var(--lc-surface); justify-content: space-between; }
+#ws-account .acct-fields { display: flex; flex-wrap: wrap; gap: 14px; }
+#ws-account .acct-field { display: grid; gap: 6px; flex: 1 1 160px; min-width: 0; font-weight: 600; }
+#ws-account .acct-field :is(input, select) { font-weight: 400; width: 100%; }
+#ws-account .acct-fields > :first-child { flex-grow: 1.5; }
+#ws-account .acct-fields > :only-child { max-width: 380px; }
+#ws-account .acct-field:has(select[name="model"]) { flex-basis: 270px; }
+#ws-account .acct-meta, #ws-account .acct-totals { display: grid; gap: 14px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#ws-account .acct-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#ws-account .acct-summary .acct-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#ws-account dd { font-size: 16px; font-weight: 600; }
+#ws-account .acct-totals > div { background: var(--lc-surface); border-radius: 12px; padding: 12px 16px; }
+#ws-account .acct-totals dd { font-size: clamp(19px, 1.55vw, 25px); line-height: 1.25; margin-top: 6px; font-weight: 700; }
+#ws-account .acct-summary { flex: 1 1 auto; }
+#ws-account progress { width: 100%; height: 9px; accent-color: var(--lc-action); }
+#ws-account .acct-editor:not(:empty), #ws-account .acct-message:not(:empty), #ws-account > p.acct-warning {
+  margin-bottom: var(--acct-gap);
+}
+#ws-account .acct-editor { scroll-margin-top: calc(var(--lc-top, 0px) + 12px); }
+#ws-account .acct-editor .lc-card { border-color: var(--lc-action); }
+#ws-account :is(.acct-warning, .acct-error, .acct-notice) {
+  border-radius: 12px;
+  padding: 12px 16px;
+  background: var(--lc-action-soft);
+}
+#ws-account .acct-error { background: var(--lc-stop-soft); color: var(--lc-stop); }
+#ws-account .acct-warning { background: var(--lc-warn-soft); color: var(--lc-warn); }
+
+#ws-account .acct-empty { text-align: center; border-radius: 12px; background: var(--lc-surface); padding: 28px 12px; }
+#ws-account .acct-scroll { overflow: auto; max-height: 60vh; }
+#ws-account table { border-spacing: 0; width: 100%; text-align: left; }
+#ws-account th { position: sticky; top: 0; background: var(--lc-surface); font-weight: 600; white-space: nowrap; z-index: 1; }
+#ws-account :is(td, th) { padding: 11px 13px; }
+#ws-account th:first-child { border-radius: 10px 0 0 10px; }
+#ws-account th:last-child { border-radius: 0 10px 10px 0; }
+#ws-account td { min-width: 84px; max-width: 360px; overflow-wrap: anywhere; }
+#ws-account .acct-profile { display: grid; gap: 4px; min-width: 110px; }
+#ws-account td :is(.acct-model, .acct-badge) { white-space: nowrap; }
+#ws-account tr + tr td { border-top: 1px solid var(--lc-line); }
+#ws-account td .acct-line { min-width: 210px; gap: 6px; }
+#ws-account td button { min-height: 37px; padding: 7px 12px; }
+#ws-account summary { color: var(--lc-action); font-weight: 600; padding: 10px 0; }
+#ws-account .acct-chart { display: grid; gap: 6px; }
+#ws-account .acct-bars { display: flex; align-items: end; gap: 3px; height: 90px; border-bottom: 1px solid var(--lc-edge); overflow-x: auto; }
+#ws-account .acct-bars span { background: var(--lc-action); border-radius: 4px 4px 0 0; flex: 1 0 2px; }
+#ws-account .acct-bars span:hover { background: var(--lc-action-hover); }
+@media (max-width: 1100px) {
+  #ws-account .acct-key-list thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  #ws-account .acct-key-list tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  #ws-account .acct-key-list tr + tr { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--lc-line); }
+  #ws-account .acct-key-list td { min-width: 0; max-width: none; border: 0; padding: 0; }
+  #ws-account .acct-key-list td:not(:last-child)::before { content: attr(data-label); display: block; font-weight: 600; margin-bottom: 4px; }
+  #ws-account .acct-key-list td:last-child { grid-column: 1 / -1; }
+  #ws-account .acct-key-list .acct-model { white-space: normal; }
+}
+@media (max-width: 960px) {
+  #ws-account .acct-overview { grid-template-columns: minmax(0, 1fr); }
+  #ws-account .acct-summary .acct-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  #ws-account .acct-key-list tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #ws-account .acct-tabs button { flex: 1 1 auto; padding-inline: 9px; }
+  #ws-account .acct-summary .acct-totals, #ws-account .acct-meta, #ws-account .acct-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  }
+  #ws-account .acct-fields .acct-field { flex-basis: 100%; }
+  #ws-account .acct-totals > div { padding: 10px 12px; }
+}

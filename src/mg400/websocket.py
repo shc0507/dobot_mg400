@@ -289,11 +289,11 @@ class Connection:
         """Wait for the writer to end. Call after abort() or after the close was written."""
         self._writer.join(timeout)
 
-    def receive(self):
+    def receive(self, *, on_pong=None):
         """Return the next text message, or None after the peer closes.
 
-        Answer pings and echo the peer's close. Raise ProtocolError, EOFError or OSError
-        when the connection breaks.
+        Answer pings, notify an optional listener of pong payloads and echo the peer's
+        close. Raise ProtocolError, EOFError or OSError when the connection breaks.
         """
         while True:
             kind, *rest = self._reader.next()
@@ -304,6 +304,8 @@ class Connection:
                     self._queue(PONG, rest[0])
                 except ConnectionClosed:
                     pass
+            elif kind == "pong" and on_pong is not None:
+                on_pong(rest[0])
             elif kind == "close":
                 code, _reason = rest
                 self.close_received = code if code is not None else 1005

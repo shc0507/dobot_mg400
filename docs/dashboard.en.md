@@ -11,7 +11,7 @@ The proxy uses `/lab/` and redirects `/` to `/lab/`. On Olares, connect the VPN 
 The console is the only operator web page.
 
 - Row 1 of the header shows the console name, the workspace tabs, the **Chip passport** link, the devices that this page controls and the language switch. Hover over the console name to see the deployed commit. The controlled devices show only while this page holds 1 or more devices. Row 2 is the status strip. **STOP ALL MOTION** is the tall button at the right of the header and spans the 2 rows.
-- The workspaces are **Overview**, **Motion**, **Cameras**, **Furnace**, **Sample Search**, **Sample Transfer**, **Twin**, **Agent Connect** and **Optional**. The Optional tab is last and contains Position Finder (legacy), which starts disabled. Sample Transfer uses live encoder rotations and saved named positions.
+- The workspaces are **Overview**, **Motion**, **Cameras**, **Furnace**, **Sample Search**, **Sample Transfer**, **Twin**, **Agent Connect**, **Account** and **Optional**. The Optional tab is last and contains Position Finder (legacy), which starts disabled. Sample Transfer uses live encoder rotations and saved named positions.
 - The language switch changes between English and 中文. The browser keeps the selected language.
 - Select **Dark mode** or **Light mode** beside the language switch to change the dashboard appearance. Light mode is the default. The browser saves the choice for this Console address.
 - The status strip shows 1 chip for each service: a dot and a text. The **Runs** chip shows only while a run exists. A state that needs attention (for example stale, fault or unavailable) has a colored background. A status older than 3 seconds shows as stale.
@@ -240,7 +240,7 @@ In **Calibration**, record the X/Y positions for **Move Out Stage** and **Move t
 
 In **Calibration**, adjust the motors to the required position. Each manual button moves 0.1 rotations. The X/Y buttons do not depend on the Insert position. Enter a position name, then select **Record position**. The server records fresh, idle encoder coordinates for all axes. **Record again** replaces that draft record. Save the profile before using its positions in Operate.
 
-In **Operate**, **Move to position** uses the selected saved profile. It moves Bottom, then Top, then Insert, without an extra extraction move. Only 1 axis moves at a time. Each axis must finish within its reported tolerance before the next starts. An axis already within tolerance is skipped. The firmware controls each absolute movement. Stale feedback, faults, lost control or Stop cancel the remaining sequence. Chip recognition and robot transfer are not implemented in this workspace.
+In **Operate**, **Move to position** uses the selected saved profile. It moves Bottom, then Top, then Insert, without an extra extraction move. Only 1 axis moves at a time. Each axis must finish within its reported tolerance before the next starts. The Console skips axes already within tolerance. The firmware controls each absolute movement. Stale feedback, faults, lost control or Stop cancel the remaining sequence.
 
 New profiles default to `Stage Coordinate Calibration YYYY-MM-DD`, using the current local date in the browser. **Save profile** saves a new profile and selects it when it contains named positions or X/Y targets. Saving edits to the selected profile also selects an empty result, so removing all saved targets disables their actions. Extract/Insert remain independent of profiles. **Load draft** resumes editing without selecting another profile. The list supports **Select**, **Delete**, **Upload JSON** and **Download**. Delete individual named positions or X/Y targets from a draft, then save it. Draft edits do not change the saved targets until saved. Selecting a profile does not move the stage.
 
@@ -248,7 +248,48 @@ Transfer files use `sample-transfer.calibration-profile`, schema version `5`, wi
 
 Schema versions `1` and `2` retain their millimetre coordinates and source metadata. Version `1` endpoints load as **Fully out** and **Fully in** named positions. Unknown X or Y values stay unknown. These legacy profiles remain available for review, export and deletion. They cannot record encoder positions or command movements. Create a new rotation profile instead. Loading does not rewrite the original files. Existing `motion-scale.json` files remain on disk but are not used.
 
-**STOP** and **STOP ALL MOTION** need no control lease. Leaving the workspace or hiding the page requests a stop for motion started by that page.
+**STOP** and **STOP ALL MOTION** need no control lease. For manual Sample Transfer moves, leaving the workspace or hiding the page requests a stop.
+
+#### Chip Transfer
+
+Open **Sample Transfer** → **Chip Transfer** on the test Console at port 8082. Release separate control of the arm, stage and vision service first. Select **Take control**. Other pages can monitor the transfer.
+
+Keep **Chip Transfer** open in the original tab. You can switch browser tabs or applications, or minimize the window. The Console continues the transfer while the controlling page stays connected. Return to the tab to see the latest progress. Leaving **Chip Transfer** within the Console, reloading the page or closing it requests a stop. If the Console receives no heartbeat or valid connection reply for 3 seconds, it requests a stop. Inspect the transfer before continuing.
+
+Supervise the transfer at the bench. Keep the physical emergency stop within reach. The furnace must read 50 °C or less.
+
+**Start transfer in** and **Start transfer out** automatically extract the crucible if Insert reads 0.05 rotations or more. Only Insert moves during extraction. The panel shows **Extracting** while Insert moves to 0 rotations. The routine waits for the stage to finish, then checks the transfer conditions again. The same transfer continues with your original selection. If extraction fails or you stop the transfer, the arm does not start pickup. Camera checks do not extract the crucible.
+
+To load the crucible, select **Transfer Chip In**.
+
+1. If the wrist camera faces the tray, select **Capture tray**. Otherwise, select **Move arm and stage to tray view**. This action moves equipment.
+2. Select a numbered chip in the captured image. Use **Enlarge image** to check the selection. **Refresh tray** clears the selection.
+3. Select **Start transfer in**. The routine checks the chip again before pickup. If the selection moved or has multiple matches, select a chip from a fresh image.
+4. Review the placement image and any reported wall gaps, center offset and chip angle.
+
+To unload the crucible, select **Transfer Chip Out**. **Start transfer out** can move the arm and stage to inspect the groove before pickup. The arm returns the chip to a free tray position. Check the final chip position visually. The Console reports only the release coordinates.
+
+**Check crucible** and **Check again** request a stationary image with the arm parked and the stage out. An empty groove, an unclear view and an object outside the pickup limits give different results. If the groove contains an unexpected chip, the routine stops for owner review. It does not move a second chip.
+
+- **Stop transfer** requires no control. Check the arm and stage results separately. The cup may still hold a chip.
+- After a stop, check **Activity**, **Cup hold** and the actual chip location. If available, **Refresh record** reads the saved location without a camera check. Never repeat a command with an unknown outcome.
+- Use **Resume once** only when the routine offers it. If the transfer stops again, inspect the equipment. **New transfer** clears the panel when available. It preserves the saved chip location.
+
+**Recovery** applies only to Chip Transfer. Program corrections run first and use no AI tokens. Both transfer directions can recover from the intermediate tray position. Insert must be out. X must be within 0.01 rotations of 0.2854 and Y within 0.01 rotations of 0.6. With the arm at the tray view or park, the routine moves only Y to 2.3916 rotations. It then repeats the start checks.
+
+After a stage axis stops, the transfer worker waits for the remaining cooldown before the next absolute move. If the stage explicitly refuses that move because of the 1-second cooldown, the worker waits, checks control and the stage reference, and tries the same target 1 more time. The **Error Log** records the retry under `STAGE_COOLDOWN`. An unknown result prevents a retry.
+
+**AI recovery for new transfers** defaults to on. Activate **Account** before starting. For Claude Code, start the transfer in the browser profile that saved your subscription token. To change this setting, take control and open **Recovery** between transfers.
+
+The Console sends the error code, phase and selected measurements to the original signer’s provider. Images stay local. A signed transfer can resume motion automatically.
+
+- For an eligible alignment stop, the agent can request 1 continuation with the original chip. The worker checks the arm, cup and stage again before motion.
+- For an unclear crucible view during unloading, the agent can request 1 stationary inspection. Review the result before starting another pickup.
+- If the outcome is unknown, the agent can suggest what to check. The Console cannot repeat the command. Stop, loss of control, an expired session or an invalid reply prevents automatic continuation. Supervise the transfer throughout recovery.
+
+Open **Error Log** to see program corrections, AI solutions, actual results and reported usage. Select an error code to filter incidents. Expand an incident for measurements and recovery steps. Select **Patch candidate** and save notes for a future code change. Marking a patch does not change device behavior. The log shows incident counts before and after you mark the patch.
+
+**New transfer** preserves the log. Export records as CSV or JSON. **Log storage** keeps up to 128 local previews. Removing log images keeps the records and the original bench files. Daily trends use UTC.
 
 ### Twin workspace
 
@@ -264,19 +305,55 @@ The Twin workspace shows a 3D bench model with live robot, microscope turret and
 - The turret turns 72 degrees for each objective from objective 1. The turn direction is not checked. The focus does not move in the model.
 - Above 50 °C the furnace glows. The glow is full at 1000 °C. A tag above the furnace shows PV.
 
+### Account workspace
+
+If the Consoles on ports 8080 and 8082 use the same Account database, they share 1 API session. The Console attributes requests to the signer. It does not verify the selected name. The signature grants no equipment control.
+
+Choose a provider when you add a profile. Anyone with Console access can manage and use shared **Token Station** keys. **Claude Code** uses your personal subscription for connection tests and Chip Transfer error review only. Use your own browser profile. Other operators can see the signer, end a session, or disable or delete a profile. They cannot use your subscription from another browser.
+
+#### Add a profile and start a session
+
+1. In **Users**, select **Add user** if your name is missing.
+2. Select **API Keys** → **Add API key**. Select a **Provider**. Name the profile. Select your name and a **Model**.
+3. In simulated mode, keep **Use a sample key** selected. For live use, follow the instructions for your provider.
+   - **Token Station** uses a key that starts with `gw-`. The default model is `anthropic/claude-opus-5-5`.
+   - **Claude Code** requires a subscription with Claude Code access. Install [Claude Code](https://code.claude.com/docs/en/setup) on your computer if necessary. Run `claude setup-token` in a terminal on your computer. Complete [Anthropic’s sign-in process](https://code.claude.com/docs/en/authentication) with your own account. Paste only the resulting `sk-ant-oat01-` token into **Claude setup token**. Choose **Claude Code default**, **Opus**, **Sonnet** or **Haiku**.
+4. Select **Add API key**. The Console encrypts the credential and shows a masked value.
+5. In **Overview**, select the profile and your name. The session lasts 60 minutes by default. You can select a custom duration or **Unlimited · until disabled**. Select **Sign and enable API**.
+6. A live test can incur charges or consume subscription usage. Select **Test connection**. With **Simulated · no API calls**, the Console simulates the reply and token counts locally.
+7. To end the session for everyone, select your name. Select **Disable API**. Only the signer can extend a timed session. After expiry, sign again.
+
+#### Manage access and usage
+
+For Claude Code, use the original name and browser profile to edit, enable or sign for a profile. **Other browser** indicates a missing or different browser cookie. Return to the original browser profile and Console hostname. If the cookie is lost, create a new profile. If the token expires, run `claude setup-token` again. Use **Edit** to replace the token.
+
+To change providers, add a separate profile. To change models, go to **API Keys**. Select **Edit** beside the profile. Select your name and a **Model**. Leave the replacement field blank. Select **Save changes**. The next request uses the new model, including **Test connection** and **Chip Transfer** recovery. A request in progress keeps its original model. Changing the model clears the previous connection test result.
+
+Renaming the profile or changing its model keeps the session active. If you replace the credential, disable the profile or delete it, the Console ends that profile’s session. End the session before you rename or archive the signer.
+
+**Activity Log** shows who enabled or disabled the API. **Usage & Cost** shows requests by signer, key profile, operation, model, Console, session or day. Date ranges use the Console host’s local calendar.
+
+Claude Code reports token counts when available. The Console leaves subscription costs unavailable. If a request lacks a token count or cost, the corresponding total is unavailable. Use **Export CSV** in either report to save the records for the selected dates.
+
 ### Run offline
 
 For a local dashboard preview on Windows or Linux, run this command from the repository root:
 
 ```sh
-uv run --no-default-groups --group vision --group stage python scripts/console_preview.py
+uv run --no-default-groups --group vision --group stage --with "cryptography>=44,<51" python scripts/console_preview.py
 ```
 
 Open `http://127.0.0.1:8790/lab/#motion`. The preview uses the real dashboard assets and requires no VPN or Olares connection. Open **Optional** (`#position-finder`). Use the activation toggle to inspect the legacy monitor and calibration with synthetic camera images.
 
+The local preview simulates **Account** by default. For live connection tests with either provider, add `--live-account` to the preview command. This mode uses a separate credential store. Equipment remains simulated.
+
 Open `http://127.0.0.1:8790/lab/#process` to preview turret calibration. Select **Start calibration**. The simulator supplies encoder readings when you set zero and record each objective. It requires no physical microscope control. It saves profiles under `work/console-preview/calibration/microscope/turret_profiles/`.
 
-Open `http://127.0.0.1:8790/lab/#sample-transfer` to inspect both views, saved profiles, manual adjustment and STOP. Calibrate the simulated stage in Motion before recording or moving to positions. Transfer profiles persist under `work/console-preview/calibration/sample-transfer/`.
+Open `http://127.0.0.1:8790/lab/#sample-transfer` to inspect saved profiles, manual adjustment and STOP. Calibrate the simulated stage in Motion before recording or moving to positions. Transfer profiles persist under `work/console-preview/calibration/sample-transfer/`.
+
+In **Chip Transfer**, select **Take control**. Select **Capture tray**. Chip 1 loads normally. Chip 2 tests 1 alignment resume. With a signed session and AI recovery on, the simulation resumes automatically. Otherwise, select **Resume once**. Chip 3 requires a new selection. Select **New transfer** after a completed transfer. Use **Transfer Chip Out** to return a chip to the tray. The preview simulates recovery even with `--live-account`.
+
+In the preview, stop while the cup holds a chip. If you cannot resume, select **Refresh record** to simulate a manual return to the tray. On the live Console, this button only reads the saved location.
 
 Legacy mock profiles use `3840 × 2880` images. Existing `640 × 480` profiles remain unchanged. To reset the local profile store, stop the preview and rename `work/console-preview/calibration/twin/` to an unused backup name. The next legacy activation creates `Mock stage` again.
 

@@ -90,7 +90,7 @@ def seed_profile(root):
     ProfileStore(root).save(profile)
 
 
-def create_app(storage_root=ROOT / "work" / "console-preview"):
+def create_app(storage_root=ROOT / "work" / "console-preview", *, live_account=False):
     """Mount production workspaces with a simulated Stage and local profiles."""
     operations = []
     stage = StagePreview()
@@ -120,6 +120,7 @@ def create_app(storage_root=ROOT / "work" / "console-preview"):
     )
     service = SimpleNamespace(
         demo=True,
+        live_account=live_account,
         settings={},
         # The Twin demo route uses this name as its storage root. It is not temporary here.
         temporary=SimpleNamespace(name=str(storage_root)),
@@ -223,12 +224,18 @@ def create_app(storage_root=ROOT / "work" / "console-preview"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8790)
+    parser.add_argument("--storage-root", type=Path, default=ROOT / "work" / "console-preview")
+    parser.add_argument(
+        "--live-account",
+        action="store_true",
+        help="Allow signed provider tests with a separate live credential store.",
+    )
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be from 1 to 65535")
     from waitress import serve
 
-    app = create_app()
+    app = create_app(args.storage_root, live_account=args.live_account)
     print(f"Local preview: http://127.0.0.1:{args.port}/lab/#motion", flush=True)
     try:
         serve(app, host="127.0.0.1", port=args.port)

@@ -6,6 +6,19 @@ import test from "node:test";
 const require = createRequire(import.meta.url);
 const shellPath = require.resolve("../src/orchestrator/web/static/console/shell.js");
 
+test("Account status shows the shared signer, expiry warning and lost updates", () => {
+  const { accountChip } = require(shellPath).logic;
+  const status = { now: 100, session: { user_name: "Mark", expires_at: 403 }, simulated: true };
+  assert.equal(accountChip(status, 0, "en").detail, "Mark · 6 min");
+  assert.equal(accountChip(status, 3, "en").tone, "warn");
+  assert.equal(accountChip(status, 8, "en").detail, "Unknown");
+  status.session.expires_at = 102;
+  assert.equal(accountChip(status, 2, "en").detail, "Off");
+  status.session.expires_at = null;
+  assert.equal(accountChip(status, 1, "zh").detail, "Mark · ∞");
+  assert.equal(accountChip(null, 0, "en").tone, "warn");
+});
+
 class Element {
   constructor(tag, id = "") {
     this.tagName = tag.toUpperCase();
@@ -375,9 +388,9 @@ class FakeSocket {
 }
 FakeSocket.made = [];
 
-function withSocket(run) {
+function withSocket(run, options) {
   return async () => {
-    const loaded = load();
+    const loaded = load(options);
     FakeSocket.made = [];
     globalThis.WebSocket = FakeSocket;
     globalThis.location = { hash: "", href: "http://100.64.0.1:8080/lab/#motion" };
@@ -459,13 +472,14 @@ test("a failed control status read sends no equipment command and never delays S
   assert.equal(calls[1].init.headers["X-MG400-Control-Epoch"], undefined);
 });
 
-test("the Sample Search panel and scan STOP buttons use the Stop path", async () => {
+test("Chip Transfer, Sample Search and scan STOP buttons use the Stop path", async () => {
   // No authority state is known: a normal command would read it first, a Stop never does.
   const { LabConsole, calls } = load({ authority: null });
-  for (const path of ["/api/console/ws/sample-search/stop", "/api/console/ws/sample-search/scan/stop"]) {
+  for (const path of ["/api/console/ws/sample-search/stop", "/api/console/ws/sample-search/scan/stop", "/api/console/ws/sample-transfer/chip/stop"]) {
     assert.equal(LabConsole.logic.isStop(path, {}), true, path);
   }
   assert.equal(LabConsole.logic.isStop("/api/console/ws/sample-search/scan/start", {}), false);
+  assert.equal(LabConsole.logic.isStop("/api/console/ws/sample-transfer/chip/start", {}), false);
   await LabConsole._internal.request("/api/console/ws/sample-search/scan/stop", {});
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /\/api\/console\/ws\/sample-search\/scan\/stop$/);
@@ -496,7 +510,21 @@ test("socket messages carry an opaque control epoch and stops omit it", withSock
   await stopping;
 }));
 
+test("the first control status keeps the socket ready for Chip Transfer", withSocket(async ({ LabConsole, calls, internal }) => {
+  internal.connect();
+  const ws = FakeSocket.made[0];
+  ws.onopen();
+  LabConsole.setAuthority({ boot_id: "boot-a", control_epoch: "boot-a:0" });
+  const path = "/api/console/ws/sample-transfer/chip/heartbeat";
+  const beat = internal.request(path, {}, { socket: true, keepalive: true });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(ws.sent, [{ seq: 1, path, body: {}, control_epoch: "boot-a:0" }]);
+  ws.onmessage({ data: JSON.stringify({ seq: 1, status: 200, body: { ok: true } }) });
+  await beat;
+}, { authority: null }));
+
 test("a Console restart reconnects the socket and uses the new control epoch", withSocket(async ({ LabConsole, calls, internal }) => {
+  LabConsole.setAuthority({ boot_id: "boot-a", control_epoch: "boot-a:0" });
   internal.connect();
   const ws = FakeSocket.made[0];
   ws.onopen();

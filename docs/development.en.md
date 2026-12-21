@@ -48,6 +48,74 @@ Check documentation links and bilingual pairs. For appearance-only work, inspect
 Use the existing [local Console preview](dashboard.en.md#run-offline). The [local Agent Portal](agent-connect.en.md#local-portal) is separate and can connect to live equipment.
 Run Ruff and format checks for changed Python code.
 
+### Local Account preview
+
+Run these commands in separate terminals. Open `http://127.0.0.1:8790/lab/#account` and `http://127.0.0.1:8791/lab/#account`.
+
+```sh
+python scripts/console_preview.py --port 8790 --storage-root work/mark/account/preview
+python scripts/console_preview.py --port 8791 --storage-root work/mark/account/preview
+```
+
+The 2 previews share the simulated Account store in `account-demo`. Sign in on 1 port. Check the signer on the other port. Run **Test connection** and disable the session. Check the usage and activity on both ports. For Claude Code, use the same browser profile and hostname on both ports.
+
+For a live connection test, add `--live-account`. This option uses a separate store in `account-live`. Equipment and Chip Transfer recovery stay simulated. Only **Test connection** sends a fixed prompt to the selected provider. The test can incur charges or consume subscription usage. The Account store does not save prompts or response text.
+
+Each profile stores a provider and a model. The Console reads the credential and model in the same transaction. The usage report records the selected model for each request.
+
+- Token Station lists `gateway.MODELS`. The Console reads a streamed reply from `https://physics.bytefuture.ai/v1/chat/completions`. Existing profiles retain Token Station and their full model IDs. Profiles without a model receive `anthropic/claude-opus-5-5`.
+- Claude Code lists `claude_code.MODELS`. The default is `claude-code/default`. The other choices are `claude-code/opus`, `claude-code/sonnet` and `claude-code/haiku`. Input counts include cache reads and writes. Subscription costs remain unavailable.
+
+#### Configure Claude Code
+
+Install the [official CLI](https://code.claude.com/docs/en/setup) on the Console host. The service user must have access to `claude` on `PATH` or in `~/.local/bin`. On Windows, use `claude.exe`. Check `claude --version` and `claude --help` as the service user. The operator generates the token with `claude setup-token` on their computer. See [Account workspace](dashboard.en.md#account-workspace).
+
+The Console starts `claude -p` with a temporary home, configuration and working directory. It passes the token in `CLAUDE_CODE_OAUTH_TOKEN` only to the child process. The prompt goes through standard input. The [CLI options](https://code.claude.com/docs/en/cli-reference) disable built-in tools, MCP, customizations and session persistence. The Console checks the JSON result for errors. It stops the process on session loss or after 45 seconds.
+
+The Console binds each subscription profile to its owner ID and the digest of the `mg400_personal_account` cookie. The cookie is `HttpOnly` and `SameSite=Strict`. It contains a random value. It contains no subscription token. Use the same hostname and browser profile to retain access. If you clear the cookie, add a new profile.
+
+If `claude_unavailable` occurs, check the executable and service permissions. For `claude_auth`, check the subscription and replace an expired token. For `claude_limit`, check the subscription limits. For `claude_timeout`, check host connectivity. If a request fails or the reply is invalid, Chip Transfer requests operator review. It never retries with another provider.
+
+#### Store Account data
+
+For shared operation outside preview, set `MG400_ACCOUNT_DIR` to the same private local directory for both Console processes. Without this setting, shared Account access is unavailable.
+
+The store uses `account.sqlite3` and a separate `account.key` file. Set `MG400_ACCOUNT_KEY_FILE` to store the encryption key outside the database directory. Both processes must use the same file. Windows protects the key with DPAPI for the current user. On Linux, restrict file access to the service user. Protect the key separately when you back up the database. A missing or incorrect key prevents the Console from opening the existing store.
+
+### Call the agent from a Console function
+
+Use `service.agent_api` in a predefined server function. At the start of the task, call `active_session_id()` once. Keep that ID for all calls in the task. Use the originating Console port and a fixed operation name in the log. This example uses Token Station.
+
+```python
+api = service.agent_api
+session_id = api.active_session_id()
+result = api.complete(
+    session_id=session_id,
+    operation="example.review",
+    origin="8082",
+    messages=[{"role": "user", "content": "Reply with OK only."}],
+)
+text = result["text"]
+```
+
+The function receives the complete response and usage data. It does not receive the credential. If the session ends or changes, the call raises `AccountError`. Do not retry with a different signer. The browser can send only the fixed connection test. The Account interface cannot dispatch equipment commands.
+
+Claude Code accepts only `connection_test` and `chip_transfer.review`. Use a user message or a system message followed by a user message. For a background review, obtain `service.agent_api.browser()` in the initiating request. Pass the result as `browser` to `complete()` with the original session ID. Keep this copy of the browser digest in server memory. Do not include it in prompts or transfer records.
+
+### Chip Transfer on the test Console
+
+In the worker unit template, replace `@BENCH_USER@` with the bench account and `@BENCH_ROOT@` with the absolute path to the bench repository.
+
+The [Chip Transfer panel](dashboard.en.md#chip-transfer) uses the test Console on port 8082. Install the units in `deploy/chip-transfer/` and the drop-in for `mg400-twin-test.service` only on this host. Set `MG400_CHIP_SOCKET` to the private socket. Set `MG400_CHIP_DIR` to a private directory for the latest transfer record. The Console has no live transfer function without these settings.
+
+Install `chip_transfer_bridge.py` and `chip_transfer_bench.py` in `/usr/local/lib/mg400-chip-transfer-test/`. The socket starts a separate worker for each request. It uses the installed `work/chip-transfer/chipxfer.py`, its calibration and the native lock. Use the worker's `check` action to check imports and files without equipment commands. Keep the `agent-chip-transfer` session on the test Console. The operator controls the robot, stage and vision service through this session.
+
+For background operation, route `/lab/api/console/socket` to the control WebSocket. An accepted `chip/heartbeat` binds that socket to the current page and its control generation. The server checks each matching pong through the heartbeat route with the original credentials and control epoch. This keeps Chip Transfer active when browser timers slow down. If the socket is unavailable, HTTP heartbeats depend on page timers. Both paths use the same 3-second timeout. A heartbeat cannot acquire control or restart a transfer.
+
+The browser sends a frame ID and a chip number. The server supplies the coordinates. For an unresolved incident, `chip_transfer.review` sends selected fields under the original Account session. The agent returns a choice and a short solution. The server can request a stationary inspection or 1 eligible alignment resume. The worker checks the original transfer, device identity and measurements. Never repeat a command with an unknown result. A restart cancels permission to resume.
+
+Keep `chip-history.sqlite3` and its SQLite side files in `MG400_CHIP_DIR`. The log stores incident summaries, outcomes, usage and patch notes separately from `latest.json`. It keeps at most 128 JPEG previews of up to 128 KiB each. Use the SQLite backup interface for a live database. The preview uses an in-memory log. The history routes under `/api/console/ws/sample-transfer/chip/history` cannot start motion.
+
 ### Major changes
 
 For major structural changes, shared interfaces, underlying device mechanics, or firmware code, retain the full validation workflow:

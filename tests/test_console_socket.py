@@ -6,14 +6,18 @@ import os
 import socket
 
 import pytest
-from test_console_motion import HOLD, mode, sim, stage_ready, wait_for  # noqa: F401
+from test_console_motion import HOLD, mode, post, sim, stage_ready, wait_for  # noqa: F401
+from websockets.sync.client import connect
 
 from mg400.websocket import Connection
 from orchestrator.app import create_app
+from orchestrator.web.chip_transfer import BEAT_TIMEOUT_S
 from orchestrator.web.control_socket import ControlSocket
 
 PAGE = "console-page-a"
 SOCKET = "/lab/api/console/socket"
+CHIP = "ws/sample-transfer/chip/"
+CHIP_BEAT = "/api/console/" + CHIP + "heartbeat"
 
 
 @pytest.fixture
@@ -113,3 +117,87 @@ def test_socket_accepts_the_console_origin(served):
     status, connection = handshake(served.port, origin=f"http://127.0.0.1:{served.port}")
     assert status == 101
     connection.close()
+
+
+def _chip_browser(served, page=PAGE):
+    # The WebSocket implementation answers server pings even while the page sends no JSON.
+    url = f"ws://127.0.0.1:{served.port}{SOCKET}?client={page}"
+    origin = f"http://127.0.0.1:{served.port}"
+    return connect(url, origin=origin, proxy=None, ping_interval=None, close_timeout=1)
+
+
+def _chip_heartbeat(browser, status=200, *, detach=False, **fields):
+    body = {"detach": True} if detach else {}
+    browser.send(json.dumps({"seq": 2 if detach else 1, "path": CHIP_BEAT, "body": body, **fields}))
+    assert json.loads(browser.recv(timeout=2))["status"] == status
+
+
+def _start_transfer(served):
+    def run(action, payload, emit, cancelled):
+        wait_for(cancelled, timeout=12)
+        return {"status": "stopped", "held": False, "chip_at": "trench"}
+
+    manager = served.service.chip_transfer
+    manager.bench.run = run
+    result = post(served, CHIP + "start", {"direction": "out", "revision": manager.revision})
+    assert result.status_code == 200, result.data
+    assert manager.run["status"] == "running"
+    return manager
+
+
+def _check_watchdog_stop(manager):
+    wait_for(
+        lambda: not manager.active() and not manager.stopping and manager.holder is None,
+        timeout=BEAT_TIMEOUT_S + 2,
+    )
+    assert manager.run["code"] == "CANCELLED"
+    assert manager.stops == {"robot": "confirmed", "stage": "confirmed"}
+
+
+def test_chip_transfer_survives_suspended_page_timers_until_socket_disconnect(served):
+    assert post(served, CHIP + "take").status_code == 200
+    with _chip_browser(served) as browser:
+        _chip_heartbeat(browser)
+        manager = _start_transfer(served)
+        first = manager.beat
+        wait_for(lambda: manager.beat - first > BEAT_TIMEOUT_S, timeout=BEAT_TIMEOUT_S + 3)
+        assert manager.holder == PAGE and manager.run["status"] == "running"
+    _check_watchdog_stop(manager)
+
+
+def test_chip_transfer_stops_without_pongs_even_with_another_page_connected(served):
+    assert post(served, CHIP + "take").status_code == 200
+    _, connection = handshake(served.port)
+    try:
+        assert call(connection, CHIP_BEAT, {})["status"] == 200
+        # This client stops reading frames and thus sends no more pongs.
+        manager = _start_transfer(served)
+        with _chip_browser(served, "console-page-b") as other, _chip_browser(served) as stale:
+            _chip_heartbeat(other, 409)
+            _chip_heartbeat(stale, 409, control_epoch="previous-boot:1")
+            _check_watchdog_stop(manager)
+    finally:
+        connection.abort()
+
+
+def test_old_chip_socket_cannot_renew_a_new_take_by_the_same_page(served):
+    assert post(served, CHIP + "take").status_code == 200
+    with _chip_browser(served) as browser:
+        _chip_heartbeat(browser)
+        assert post(served, CHIP + "release").status_code == 200
+        assert post(served, CHIP + "take").status_code == 200
+        manager = _start_transfer(served)
+        first = manager.beat
+        _check_watchdog_stop(manager)
+        assert manager.beat == first
+
+
+def test_chip_socket_detach_ends_renewal_while_the_browser_stays_open(served):
+    assert post(served, CHIP + "take").status_code == 200
+    with _chip_browser(served) as browser:
+        _chip_heartbeat(browser)
+        manager = _start_transfer(served)
+        first = manager.beat
+        wait_for(lambda: manager.beat > first, timeout=BEAT_TIMEOUT_S)
+        _chip_heartbeat(browser, detach=True)
+        _check_watchdog_stop(manager)

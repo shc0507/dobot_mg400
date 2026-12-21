@@ -17,6 +17,7 @@ furnace = ["flask>=3.1,<4", "minimalmodbus>=2.1,<3", "pyserial>=3.5,<4", "waitre
 microscope = ["numpy>=1.26,<3", "opencv-python-headless>=4.9,<5", "pyserial>=3.5,<4", "flask>=3.1,<4", "waitress>=3.0.2,<4", "minimalmodbus>=2.1,<3"]
 notebook = ["ipykernel==7.4.0"]
 orchestrator = [
+  "cryptography>=44,<51",
   "flask>=3.1,<4",
   "pillow>=10.1,<13",
   "python-fcl>=0.7.0.8,<0.8",

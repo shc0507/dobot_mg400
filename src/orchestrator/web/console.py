@@ -604,6 +604,9 @@ class Console:
 
     def command(self, device, page, action, params):
         """Forward one described command once. Return accepted, refused or unknown."""
+        chips = getattr(self.service, "chip_transfer", None)
+        if chips is not None and page == "agent-chip-transfer":
+            chips.admit(device)
         if not isinstance(action, str) or not action or action in LEASE_ACTIONS:
             raise ValueError("Unknown command action.")
         if not isinstance(params, dict):
@@ -842,6 +845,9 @@ class Console:
 
     def stop(self, device):
         """Stop one device without control or a lease wait. Send once; never retry."""
+        chips = getattr(self.service, "chip_transfer", None)
+        if device in {"stage", "robot"} and chips is not None:
+            chips.cancel(f"Stop requested for {device}.", other_than=device)
         search = getattr(self.service, "sample_search", None)
         if device in {"stage", "microscope"} and search is not None:
             search.cancel()

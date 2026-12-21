@@ -143,6 +143,17 @@ A failed controller read in the 1 s poll locks control only when `3` polls in a 
 After a gas channel gives no flow reply, the service does not read it again after each write. `inspect_gas_flow` reads it again.
 Check physical flow and use independent isolation when required.
 
+### MFC identity read
+
+`read_mfc_identity` reads the full scale (`RFK`), serial number (`RSR`), and gas table (`RGT`) of each MFC. Add `channel_index` (`0` to `2`) to read 1 MFC only.
+The command only reads. It does not need the control lease, heating, or a gas state. The gas box must be connected (`connect_flow`). The service runs it only on request, never in the poll.
+Each read is sent 1 time and waits up to `1` s for a reply. All reads of 1 request stop after `6` s. A read that cannot start in that time shows `skipped`.
+The command returns before the reads finish. The result shows in `last_command` and in the events. While 1 identity read runs, another request gets `409`. A locked service refuses the command.
+The reads do not hold the operation lock or the lease lock, so a stop and a lease renewal do not wait for them. A gas write waits up to `1` s for the read on the bus.
+The result is in `flow.gas_channels[].identity`: `full_scale_sccm`, `serial_number`, `gas_table`, `read_at` (Unix time), and `reads`. Each item of `reads` has `reply` (`answered`, `silent`, `rejected`, `error`, or `skipped`), the raw reply `raw`, the status character `status`, and `data`.
+`full_scale_sccm` is set only when `RFK` answers in the A-protocol format, a decimal number in sccm such as `+00100.00`. Otherwise it is `null`, and the Console shows the full scale as unknown.
+An MFC does not answer a command that it does not support. A silent identity read does not change `flow.gas_box`. A new gas box connection clears `identity`.
+
 ## Microscope recording
 
 While you hold the microscope control lease, start recording on the microscope card of the same workspace. Or use **Record next furnace sequence** to arm recording of the next furnace sequence.
@@ -215,7 +226,7 @@ All paths follow the configured base prefix.
 | `GET /api/state` | Furnace, sequence, and gas state |
 | `GET /api/events` | Service events after sequence number `since` |
 | `POST /api/heartbeat`, `POST /api/renew`, `POST /api/release` | Acquire, renew, or release the contract lease |
-| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, `probe_gas_box`, or `acknowledge` |
+| `POST /api/command` | Submit `connect`, `connect_flow`, `apply_setpoint`, `set_sequence`, `start_sequence`, `set_gas_flow`, `set_gas_valve`, `inspect_gas_flow`, `probe_gas_box`, `read_mfc_identity`, or `acknowledge` |
 | `POST /api/stop` | Stop heat and gas, and cancel the sequence. With `gas_channel`, stop only that gas channel |
 
 `POST /api/stop` accepts an optional `wait_s` from `0` to `15`. The furnace service repeats the stop until the stop is confirmed, the service locks, or `wait_s` ends. It returns `stop` and `state`.
@@ -225,7 +236,7 @@ If connection fails, check the configured stable device paths and access permiss
 The furnace uses `9600` baud, `8` data bits, no parity, and `1` stop bit. Match its configured slave address. The driver supports the AI-808 and AI-518P controllers.
 The gas line uses `9600` baud, `8` data bits, no parity, and `1` stop bit. The MFC addresses are `7`, `8`, and `9`. A Modbus relay at address `4` on the same line controls the gas solenoids.
 On the bench gas box, unit `7` reports O2, unit `8` reports H2, and unit `9` reports Ar.
-The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow.
+The service reads 2 MFC values. `RGN` returns the gas name, 1 time for each connection. `RFR` returns the flow. `read_mfc_identity` sends `RFK`, `RSR`, and `RGT` only on request.
 A reply is a status character, the data, and CR. Status `N` (normal), `Z` (zero calibration), and `A` (alarm) carry valid data. `E` and `X` are errors.
 `RFR` data is signed 16-bit hexadecimal of percent × `100`: `FF92` is `-1.10` %.
 Each read waits up to `1` s for a reply and sends the request at most `3` times. The first request after a power-up can need a second send.

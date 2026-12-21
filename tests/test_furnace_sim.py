@@ -558,6 +558,22 @@ def test_rfr_replies_are_signed_four_digit_hex_with_a_zero_offset():
         MFCSerial(flow_offsets={4: 1})
 
 
+def test_identity_reads_are_silent_unless_a_reply_is_configured():
+    transport = MFCSerial(identity_replies={7: {"RFK": "N+00500.00", "RSR": "NAB1234"}})
+    flow = MFCFlowController(serial_connection=transport)
+    result = flow.read_identity(7)
+    assert result["full_scale_sccm"] == 500.0
+    assert result["serial_number"] == "AB1234"
+    assert result["reads"]["RGT"]["reply"] == "silent"
+    assert [read["reply"] for read in flow.read_identity(8)["reads"].values()] == ["silent"] * 3
+    # Identity reads never change flow.
+    assert transport.channel_state(7)["target_percent"] == 0
+    with pytest.raises(ValueError, match="RFK, RSR, RGT"):
+        MFCSerial(identity_replies={7: {"SFR": "OK"}})
+    with pytest.raises(ValueError, match="units 7, 8, 9"):
+        MFCSerial(identity_replies={4: {"RFK": "N1"}})
+
+
 def test_write_only_mfc_and_optional_solenoid_echo_keep_unverified_commands():
     transport = MFCSerial(reply_ascii=False, echo_solenoids=False)
     flow = MFCFlowController(serial_connection=transport)

@@ -143,6 +143,17 @@ HOLD 暂停控制器程序，但继续调温。STOP 关闭加热，炉体被动�
 某路气体没有流量回复后，服务在每次写入后不再读取该路。`inspect_gas_flow` 会重新读取。
 请核对实际流量，并按要求使用独立隔离装置。
 
+### MFC 标识读取
+
+`read_mfc_identity` 读取每个 MFC 的满量程（`RFK`）、序列号（`RSR`）和气体表（`RGT`）。加 `channel_index`（`0` 至 `2`）只读取 1 个 MFC。
+该命令只读取。它不需要控制租约、加热或气体状态。气体箱必须已连接（`connect_flow`）。服务只在请求时执行它，轮询中不执行。
+每次读取只发送 1 次，最多等待回复 `1` s。1 次请求的全部读取在 `6` s 后停止。在此时间内无法开始的读取显示 `skipped`。
+命令在读取完成前返回。结果显示在 `last_command` 和事件中。1 次标识读取运行时，另一个请求返回 `409`。服务锁定时拒绝该命令。
+读取不占用操作锁和租约锁，因此停止和租约续期不等待读取。气体写入最多等待总线上的读取 `1` s。
+结果在 `flow.gas_channels[].identity` 中：`full_scale_sccm`、`serial_number`、`gas_table`、`read_at`（Unix 时间）和 `reads`。`reads` 的每项包含 `reply`（`answered`、`silent`、`rejected`、`error` 或 `skipped`）、原始回复 `raw`、状态字符 `status` 和 `data`。
+只有 `RFK` 按 A 协议格式回复时才设置 `full_scale_sccm`，格式为以 sccm 为单位的十进制数，例如 `+00100.00`。否则为 `null`，控制台显示满量程未知。
+MFC 不回复它不支持的命令。标识读取无回复不改变 `flow.gas_box`。重新连接气体箱会清除 `identity`。
+
 ## 显微镜录像
 
 持有显微镜控制租约时，在同一工作区的显微镜卡片上启动录像，或用 **Record next furnace sequence** 预备下一次炉控序列录制。
@@ -215,7 +226,7 @@ MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。�
 | `GET /api/state` | 炉控、序列和气体状态 |
 | `GET /api/events` | 序号 `since` 之后的服务事件 |
 | `POST /api/heartbeat`、`POST /api/renew`、`POST /api/release` | 取得、续期或释放契约租约 |
-| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box` 或 `acknowledge` |
+| `POST /api/command` | 提交 `connect`、`connect_flow`、`apply_setpoint`、`set_sequence`、`start_sequence`、`set_gas_flow`、`set_gas_valve`、`inspect_gas_flow`、`probe_gas_box`、`read_mfc_identity` 或 `acknowledge` |
 | `POST /api/stop` | 停止加热和气体，取消序列。带 `gas_channel` 时只停止该路气体 |
 
 `POST /api/stop` 可带 `wait_s`，范围为 `0` 至 `15`。炉控服务重复停止，直到停止确认、服务锁定或 `wait_s` 用完。它返回 `stop` 和 `state`。
@@ -225,7 +236,7 @@ MFC 不回复时，`readback` 为 `unverified`，`actual_percent` 为 `null`。�
 炉控器使用 `9600` 波特率、`8` 个数据位、无校验和 `1` 个停止位。必须与配置的从站地址一致。驱动支持 AI-808 和 AI-518P 控制器。
 气控线路使用 `9600` 波特率、`8` 个数据位、无校验和 `1` 个停止位。MFC 地址为 `7`、`8`、`9`。气体电磁阀由同一线路上地址为 `4` 的 Modbus 继电器控制。
 实验台气体箱中，单元 `7` 报告 O2，单元 `8` 报告 H2，单元 `9` 报告 Ar。
-服务读取 2 个 MFC 值。`RGN` 返回气体名称，每次连接读取 1 次。`RFR` 返回流量。
+服务读取 2 个 MFC 值。`RGN` 返回气体名称，每次连接读取 1 次。`RFR` 返回流量。`read_mfc_identity` 只在请求时发送 `RFK`、`RSR` 和 `RGT`。
 回复由状态字符、数据和 CR 组成。状态 `N`（正常）、`Z`（零点校准）和 `A`（报警）带有效数据。`E` 和 `X` 表示错误。
 `RFR` 数据是百分比 × `100` 的 16 位有符号十六进制数：`FF92` 表示 `-1.10` %。
 每次读取最多等待回复 `1` s，请求最多发送 `3` 次。上电后的第 1 个请求可能需要再发送 1 次。

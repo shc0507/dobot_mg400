@@ -325,6 +325,64 @@ class MFCFlowControllerTests(unittest.TestCase):
         # Writes keep the port timeout.
         self.assertEqual(serial.timeout, 0.2)
 
+    def test_identity_reads_send_each_read_once_and_return_raw_replies(self):
+        timeouts = []
+
+        class Recording(FakeSerial):
+            def read_until(self, delimiter):
+                timeouts.append(self.timeout)
+                return super().read_until(delimiter)
+
+        serial = Recording([b"N+00100.00\r", b"", b"NG\r"])
+        serial.timeout = 0.2
+        controller = MFCFlowController(serial_connection=serial)
+        result = controller.read_identity(8)
+        self.assertEqual(serial.writes, [b"\x0208RFK\r", b"\x0208RSR\r", b"\x0208RGT\r"])
+        self.assertEqual(timeouts, [1.0] * 3)
+        self.assertEqual(serial.timeout, 0.2)
+        self.assertEqual(result["full_scale_sccm"], 100.0)
+        self.assertIsNone(result["serial_number"])
+        self.assertIsNone(result["gas_table"])
+        rfk, rsr, rgt = (result["reads"][name] for name in ("RFK", "RSR", "RGT"))
+        self.assertEqual(
+            (rfk["reply"], rfk["raw"], rfk["status"], rfk["data"]),
+            ("answered", "N+00100.00", "N", "+00100.00"),
+        )
+        self.assertEqual((rsr["reply"], rsr["raw"]), ("silent", None))
+        self.assertEqual((rgt["reply"], rgt["raw"]), ("rejected", "NG"))
+
+    def test_identity_reads_stop_at_the_total_cap(self):
+        now = [0.0]
+
+        class Slow(FakeSerial):
+            def read_until(self, delimiter):
+                now[0] += self.timeout
+                return super().read_until(delimiter)
+
+        serial = Slow([b""] * 9)
+        controller = MFCFlowController(serial_connection=serial)
+        deadline = driver.IDENTITY_READ_TOTAL_SECONDS
+        replies = []
+        for unit in driver.GAS_UNIT_IDS:
+            result = controller.read_identity(unit, deadline=deadline, clock=lambda: now[0])
+            replies += [read["reply"] for read in result["reads"].values()]
+        self.assertEqual(replies, ["silent"] * 6 + ["skipped"] * 3)
+        self.assertEqual(len(serial.writes), 6)
+        self.assertLessEqual(now[0], deadline)
+
+    def test_identity_reads_refuse_other_commands_and_parse_only_decimal_full_scale(self):
+        serial = FakeSerial([])
+        controller = MFCFlowController(serial_connection=serial)
+        for command in ("SFR", "SVO", "RFR", "rfk"):
+            with self.assertRaisesRegex(ValueError, "Identity reads"):
+                controller.read_identity_command(7, command)
+        self.assertEqual(serial.writes, [])
+        parse = MFCFlowController.parse_full_scale_sccm
+        self.assertEqual(parse("+00500.00"), 500.0)
+        self.assertEqual(parse(" 20.5 "), 20.5)
+        for data in ("0100", "1388", "-10.00", "0.00", "", None, "abc"):
+            self.assertIsNone(parse(data))
+
     def test_zero_calibration_status_still_allows_a_flow_reading(self):
         controller = MFCFlowController(serial_connection=FakeSerial([b"Z0027\r", b"E0027\r"]))
 

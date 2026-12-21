@@ -20,6 +20,8 @@ from furnace.service import (
     COOLING_MAX_S,
     COOLING_WARN_S,
     FRAME_METADATA_FIELDS,
+    LINK_RETRY_S,
+    LINK_STALE_S,
     MAX_HOLD_MIN,
     POLL_READ_FAILURES,
     STEP_REACH_FACTOR,
@@ -868,6 +870,144 @@ def test_failed_stop_retries_while_locked_until_the_port_returns(lab):
     lab.clock.advance(STOP_RETRY_S)
     lab.service.poll_once()
     assert len(writes(lab.serial)) == before
+
+
+def linked(lab, device="/dev/ttyUSB1"):
+    """A started service whose port probe reports the node in the returned dict."""
+    devices = {"now": device}
+    service = lab.make(port_probe=lambda port: devices["now"])
+    service.start(background=False)
+    service.lease.acquire("operator")
+    return service, devices
+
+
+def event_messages(service):
+    return [event["message"] for event in service.events.since()["events"]]
+
+
+def test_unplugged_controller_shows_a_lost_link_and_keeps_the_poll_fault_rule(lab):
+    service, devices = linked(lab)
+    assert service.status()["controller_link"]["state"] == "connected"
+    back = unplug(lab.serial)
+    devices["now"] = None
+    result = service.poll_once()
+    # The link is lost at once; the fault and its stop still wait for the third failed poll.
+    assert not result["connected"] and not result["locked"]
+    assert result["controller_link"]["state"] == "lost"
+    assert result["controller_link"]["lost_at"] == lab.clock.wall()
+    assert result["control_mode"] == "DISCONNECTED"
+    lost_at = result["controller_link"]["lost_at"]
+    for _ in range(POLL_READ_FAILURES - 1):
+        lab.clock.advance(1)
+        result = service.poll_once()
+    assert result["locked"] and not result["connected"]
+    assert result["controller_link"]["lost_at"] == lost_at
+    # The adapter returns under a new node: the stop retry reopens the by-id path.
+    back()
+    devices["now"] = "/dev/ttyUSB2"
+    lab.clock.advance(STOP_RETRY_S)
+    result = service.poll_once()
+    assert result["connected"] and result["locked"]
+    assert result["controller_link"]["state"] == "connected"
+    assert result["controller_link"]["device"] == "/dev/ttyUSB2"
+    assert result["controller_link"]["restored_at"] > lost_at
+    assert lab.serial.registers[p.SRUN_REGISTER] == 1
+    assert event_messages(service).count("Controller link lost") == 1
+
+
+def test_locked_service_reconnects_a_replugged_controller_read_only(lab):
+    service, devices = linked(lab)
+    assert service.stop_sequence()["run_state_code"] == 1
+    service._fail(RuntimeError("earlier fault"))
+    assert service.status()["locked"]
+    lab.clock.advance(1)
+    service.poll_once()
+    # The cable is out: the open handle fails and the by-id path is absent.
+    back = unplug(lab.serial)
+    devices["now"] = None
+    before = len(writes(lab.serial))
+    lab.factories.clear()
+    lab.clock.advance(1)
+    result = service.poll_once()
+    assert not result["connected"] and result["locked"]
+    assert result["controller_link"]["state"] == "lost"
+    assert result["controller_link"]["error"].startswith("Controller adapter is absent")
+    lost_at = result["controller_link"]["lost_at"]
+    service.lease.acquire("operator")
+    with pytest.raises(ServiceError, match="Controller link lost"):
+        service.acknowledge(client="operator")
+    with pytest.raises(ServiceError, match="Controller link lost"):
+        service.connect(client="operator")
+    # No reopen while the path is absent.
+    lab.clock.advance(LINK_RETRY_S)
+    service.poll_once()
+    assert lab.factories == []
+    # The adapter returns as a new node. The poll reopens it and only reads.
+    back()
+    devices["now"] = "/dev/ttyUSB2"
+    lab.clock.advance(LINK_RETRY_S)
+    result = service.poll_once()
+    assert lab.factories == [("furnace", "sim://furnace")]
+    assert len(writes(lab.serial)) == before
+    assert result["connected"] and result["locked"]
+    assert result["fault"]["message"].startswith("earlier fault")
+    assert result["controller_link"]["restored_at"] > lost_at
+    assert result["control_mode"] == "STOPPED"
+    assert "Controller link restored" in event_messages(service)
+    # The lock stays until a person acknowledges.
+    lab.clock.advance(60)
+    assert service.poll_once()["locked"]
+    service.lease.acquire("operator")
+    assert not service.acknowledge(client="operator")["locked"]
+
+
+def test_locked_service_moves_to_a_new_adapter_node(lab):
+    service, devices = linked(lab)
+    service._fail(RuntimeError("earlier fault"))
+    replug(lab.serial)
+    devices["now"] = "/dev/ttyUSB2"
+    before = len(writes(lab.serial))
+    lab.clock.advance(1)
+    result = service.poll_once()
+    # Lost and reopened in the same poll: the old handle names a deleted node.
+    assert result["connected"] and result["locked"]
+    assert result["controller_link"]["device"] == "/dev/ttyUSB2"
+    assert len(writes(lab.serial)) == before
+    assert event_messages(service)[-2:] == ["Controller link lost", "Controller link restored"]
+
+
+def test_locked_link_is_lost_after_stale_reads(lab, monkeypatch):
+    service, _ = linked(lab)
+    service._fail(RuntimeError("earlier fault"))
+
+    def silent():
+        raise minimalmodbus.NoResponseError("No communication with the instrument (no answer)")
+
+    monkeypatch.setattr(service.furnace, "get_current_values", silent)
+    lab.clock.advance(1)
+    assert service.poll_once()["connected"]
+    lab.clock.advance(LINK_STALE_S - 1)
+    assert service.poll_once()["connected"]
+    lab.clock.advance(1)
+    result = service.poll_once()
+    # Stale for LINK_STALE_S: lost, and the reopen gives a new, answering handle.
+    assert "Controller link lost" in event_messages(service)
+    assert result["connected"] and result["controller_link"]["state"] == "connected"
+    assert result["locked"]
+
+
+def test_connect_reopens_a_lost_link_at_once(lab):
+    service, devices = linked(lab)
+    service._fail(RuntimeError("earlier fault"))
+    back = unplug(lab.serial)
+    devices["now"] = None
+    lab.clock.advance(1)
+    service.poll_once()
+    back()
+    devices["now"] = "/dev/ttyUSB2"
+    service.lease.acquire("operator")
+    result = service.connect(client="operator")
+    assert result["connected"] and result["locked"]
 
 
 def test_acknowledge_ends_stop_retries(lab, monkeypatch):

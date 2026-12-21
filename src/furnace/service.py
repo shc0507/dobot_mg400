@@ -19,9 +19,12 @@ import copy
 import json
 import math
 import os
+import termios
 import threading
 import time
 from functools import wraps
+
+import minimalmodbus
 
 from labkit.errors import ServiceError
 from labkit.events import EventLog
@@ -38,6 +41,13 @@ ORPHAN_GRACE_MIN = 15
 STOP_RETRY_S = 5.0
 # A run faults only after this many polls in a row fail to read the controller.
 POLL_READ_FAILURES = 3
+# The controller link counts as lost when controller reads fail for this time.
+LINK_STALE_S = 10.0
+# While locked with a lost controller link, a read-only reopen of the port runs at this interval.
+LINK_RETRY_S = 2.0
+# A read error of these types comes from the serial port, not from the controller's reply.
+# Modbus reply errors (timeout, checksum) are OSError subclasses but are not port errors.
+LINK_ERRORS = (OSError, termios.error)
 # Longest hold of 1 step: 30 days.
 MAX_HOLD_MIN = 43_200
 # The end-gas plan ends after this time even if PV stays above its threshold.
@@ -64,6 +74,24 @@ FRAME_METADATA_FIELDS = (
 
 
 GAS_BOX_SILENT = "Gas box silent: no relay echo. Power cycle the gas box."
+
+
+def _port_error(error):
+    return isinstance(error, LINK_ERRORS) and not isinstance(error, minimalmodbus.ModbusException)
+
+
+def port_device(port):
+    """Return the device node that a /dev path names now, or None when it is absent.
+
+    A by-id path follows a replugged adapter to its new ttyUSB node. Other paths
+    (simulators) return themselves.
+    """
+    if not isinstance(port, str) or not port.startswith("/dev/"):
+        return port
+    try:
+        return os.path.realpath(port, strict=True)
+    except OSError:
+        return None
 
 
 def _controlled(method):
@@ -130,6 +158,7 @@ class FurnaceService:
         clock=time.monotonic,
         wall_clock=time.time,
         lease_seconds=3,
+        port_probe=port_device,
     ):
         self.config = config or FurnaceConfig.from_env(
             port=port, slave_address=slave_address, flow_port=flow_port
@@ -193,6 +222,15 @@ class FurnaceService:
         self._last_persist_at = self.clock()
         self._stop_retry_at = None
         self._read_failures = 0
+        self._port_probe = port_probe
+        # state: "disconnected" (not opened, or closed on request), "connected" or "lost".
+        # device: the node the open handle uses; lost_at and restored_at: wall-clock times.
+        self._link = dict(
+            state="disconnected", device=None, lost_at=None, restored_at=None, error=None
+        )
+        self._link_retry_at = None
+        # Monotonic time of the first failed read after the last good read.
+        self._read_failing_since = None
         self._last_status = None
         self._notifications = []
         self.on_sequence_end = None
@@ -272,6 +310,13 @@ class FurnaceService:
         return self.status()
 
     def _connect(self):
+        if self._initialized and self._link["state"] == "lost":
+            # A closed lost link reopens at once, read-only, as the poll does. An open
+            # handle with a lost link refuses commands until the poll settles it.
+            error = self._reopen_link() if self._furnace is None else self._link["error"]
+            if error is not None:
+                raise ServiceError(409, f"Controller link lost: {error}")
+            return
         if self._furnace is not None:
             if not self.connected:
                 raise RuntimeError(
@@ -280,9 +325,7 @@ class FurnaceService:
             if self._initialized:
                 return
         else:
-            self._furnace = self._furnace_factory(
-                port=self.port, slave_address=self.slave_address, config=self.config
-            )
+            self._open_furnace()
         try:
             self._snapshot = self._read_snapshot(track=False)
             self._recover()
@@ -315,7 +358,100 @@ class FurnaceService:
         if self._furnace is not None:
             self._furnace.close(stop_output=False)
             self._furnace = None
+        self._link.update(state="disconnected", device=None)
         self._snapshot.update(sv=None, run_state_code=None, run_state="DISCONNECTED")
+
+    # Controller link supervision. A lost link shows connected false with its time.
+    # The reopen only reads: heat and gas commands come only from the stop paths.
+
+    def _link_up(self):
+        return self.connected and self._link["state"] == "connected"
+
+    def _open_furnace(self):
+        """Open the controller port. Attach reads registers only; success proves the link."""
+        self._furnace = self._furnace_factory(
+            port=self.port, slave_address=self.slave_address, config=self.config
+        )
+        self._link_read_ok(device=self._port_probe(self.port))
+        return self._furnace
+
+    def _link_read_failed(self, error):
+        if self._read_failing_since is None:
+            self._read_failing_since = self.clock()
+        if _port_error(error):
+            self._link_lost(error)
+
+    def _link_read_ok(self, device=None):
+        self._read_failing_since = None
+        if device is not None:
+            self._link["device"] = device
+        if self._link["state"] == "connected":
+            return
+        restored = self._link["state"] == "lost"
+        self._link.update(state="connected", error=None)
+        if restored:
+            self._link["restored_at"] = self.wall_clock()
+            self.events.add(
+                "info",
+                "Controller link restored",
+                device=self._link["device"],
+                locked=self._locked,
+            )
+
+    def _link_lost(self, error):
+        self._link["error"] = str(error)
+        if self._link["state"] == "lost":
+            return
+        self._link.update(state="lost", lost_at=self.wall_clock(), restored_at=None)
+        self._link_retry_at = None
+        self.events.add("error", "Controller link lost", error=str(error))
+
+    def _check_link(self):
+        """Mark the link lost when the adapter is gone or replaced, or readings are stale."""
+        if self._furnace is None or self._link["state"] != "connected":
+            return
+        device, opened = self._port_probe(self.port), self._link["device"]
+        if device is None:
+            self._link_lost(f"Controller adapter is absent: {self.port}")
+        elif opened is not None and device != opened:
+            self._link_lost(f"Controller adapter moved from {opened} to {device}")
+        elif (
+            self._read_failing_since is not None
+            and self.clock() - self._read_failing_since >= LINK_STALE_S
+        ):
+            self._link_lost(f"Controller reads failed for {LINK_STALE_S:g} s")
+
+    def _reopen_link(self):
+        """Close the dead handle and open the port again. Return None or the error.
+
+        Only reads: the lock, the fault and the outputs do not change.
+        """
+        self._furnace, dead = None, self._furnace
+        self._close_quietly(dead)
+        self._link_retry_at = self.clock() + LINK_RETRY_S
+        if self._port_probe(self.port) is None:
+            error = f"Controller adapter is absent: {self.port}"
+            self._link["error"] = error
+            return error
+        try:
+            self._open_furnace()
+            self._snapshot = self._read_snapshot(track=False)
+        except Exception as error:
+            self._furnace, dead = None, self._furnace
+            self._close_quietly(dead)
+            self._link_lost(error)
+            return str(error)
+        return None
+
+    def _supervise_link(self):
+        """Poll step: detect a lost link; while locked, reopen it read-only."""
+        self._check_link()
+        # Unlocked, the failed reads count to the poll fault as before. A pending stop
+        # retry reopens the port itself to send STOP.
+        if self._link["state"] != "lost" or not self._locked or self._stop_retry_at is not None:
+            return
+        if self._link_retry_at is None or self.clock() >= self._link_retry_at:
+            self._reopen_link()
 
     @staticmethod
     def _gas_box_unknown(message=None):
@@ -1283,11 +1419,10 @@ class FurnaceService:
                 if self.port is None:
                     return errors
                 try:
-                    self._furnace = self._furnace_factory(
-                        port=self.port, slave_address=self.slave_address, config=self.config
-                    )
+                    self._open_furnace()
                 except Exception as error:
                     errors.append(error)
+                    self._link_lost(error)
                     return errors
             try:
                 self._furnace.set_stop()
@@ -1295,6 +1430,7 @@ class FurnaceService:
                 errors.append(error)
                 self._furnace, dead = None, self._furnace
                 self._close_quietly(dead)
+                self._link_lost(error)
                 if retry:
                     retry = False
                     continue
@@ -1393,7 +1529,9 @@ class FurnaceService:
             with self._operation_lock:
                 if not self._initialized:
                     raise ServiceError(409, "Start or connect the service before acknowledgement.")
-                if not self.connected or self._furnace.get_run_state()[0] != 1:
+                if not self._link_up():
+                    raise ServiceError(409, "Controller link lost: wait for the reconnect")
+                if self._furnace.get_run_state()[0] != 1:
                     raise ServiceError(409, "Verify controller STOP before acknowledgement")
                 self._locked = False
                 self._fault = self._error = None
@@ -1440,14 +1578,18 @@ class FurnaceService:
                 and self.clock() >= self._stop_retry_at
             ):
                 self._retry_stop()
+            if not self._closed:
+                self._supervise_link()
             if self._closed or not self.connected:
                 return self._status_locked(lease)
             if self._locked:
-                # Keep PV, SV and run state current while locked. Read only; ignore errors.
+                # Keep PV, SV and run state current while locked. Read only; a port
+                # error marks the link lost, and the next poll reopens the port.
                 try:
                     self._snapshot = self._read_snapshot(track=False)
-                except Exception:
-                    pass
+                    self._link_read_ok()
+                except Exception as error:
+                    self._link_read_failed(error)
                 return self._status_locked(lease)
             try:
                 if self._sequence_phase == "manual" and not self._output_stopped:
@@ -1477,12 +1619,14 @@ class FurnaceService:
                 except Exception as error:
                     # A failed write in the read has already faulted. A read can fail once
                     # on line noise: fault only after several polls in a row fail.
+                    self._link_read_failed(error)
                     self._read_failures += 1
                     if self._locked or self._read_failures >= POLL_READ_FAILURES:
                         raise
                     self.events.add("warning", "Furnace poll read failed", error=str(error))
                     return self._status_locked(lease)
                 self._read_failures = 0
+                self._link_read_ok()
                 self._snapshot = snapshot
                 if self._sequence_running and self._snapshot["run_state_code"] == 1:
                     raise RuntimeError("Controller stopped before the planned sequence end")
@@ -1607,7 +1751,8 @@ class FurnaceService:
         value = copy.deepcopy(
             dict(
                 instance=self.events.instance,
-                connected=self.connected,
+                connected=self._link_up(),
+                controller_link=dict(self._link),
                 locked=self._locked,
                 fault=self._fault,
                 error=str(self._error) if self._error else None,
@@ -1648,7 +1793,7 @@ class FurnaceService:
         return copy.deepcopy(value)
 
     def _control_mode(self):
-        if not self.connected:
+        if not self._link_up():
             return "DISCONNECTED"
         return {0: "RUN", 1: "STOPPED", 2: "HOLD"}.get(self._snapshot["run_state_code"], "UNKNOWN")
 

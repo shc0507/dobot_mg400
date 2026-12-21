@@ -231,6 +231,25 @@ def test_stop_without_relay_echo_stays_unconfirmed_with_the_reason(service):
     )
 
 
+def test_stop_while_locked_names_the_lock_as_the_reason(service):
+    service.lifecycle.connect_flow_controller(
+        client=service.lifecycle.lease.acquire("setup")["holder"]
+    )
+    service.lifecycle.flow_controller.serial.reply_ascii = False
+    with service.lifecycle._operation_lock:
+        service.lifecycle._fail(OSError(5, "Input/output error"))
+    client = create_app(service).test_client()
+    reply = post(client, "/api/stop", actor="other").get_json()
+    assert reply["stop"] == "unconfirmed"
+    # Heat and gas are stopped and verified: only the lock keeps the stop unconfirmed.
+    assert reply["state"]["run_state_code"] == 1
+    assert reply["state"]["last_command"]["message"] == (
+        "Output stop is unconfirmed because the service is locked after a fault "
+        "([Errno 5] Input/output error). Make sure the controller shows STOP, "
+        "then acknowledge the fault"
+    )
+
+
 def test_contract_command_has_completed_id_and_events(service):
     client = create_app(service).test_client()
     post(client, "/api/heartbeat", actor="automation")
@@ -434,6 +453,10 @@ def test_gas_channel_stop_confirms_by_relay_echo_and_zero_write(service, monkeyp
         assert message == "Gas stop is unconfirmed: gas 2 measured flow 2.50 %"
     elif change is None:
         assert message == "MFC flow measured on gas 2: 0.00 %"
+    elif change in ("locked", "fault"):
+        # The lock is the reason, not one problem among others.
+        assert message.startswith("Gas stop is unconfirmed because the service is locked")
+        assert message.endswith("then acknowledge the fault")
     elif change:
         assert message.startswith("Gas stop is unconfirmed: ")
 

@@ -37,6 +37,7 @@ CRUCIBLE_S = 2.0
 
 FURNACE_KEYS = (
     "connected",
+    "controller_link",
     "locked",
     "fault",
     "error",

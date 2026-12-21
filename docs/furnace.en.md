@@ -74,7 +74,7 @@ The stop buttons do not require control. **Release** releases the lease without 
 
 The service attempts a read-only furnace attachment at startup and applies the recovery rules below.
 When the furnace is not connected, the card shows **Connect furnace**. Correct the connection, then select it explicitly.
-The service does not retry the connection automatically. Gas connection needs **Connect gas flow** or an explicit gas operation.
+The service does not retry a failed startup connection automatically. It reconnects a lost controller link by itself, as described in [Controller link](#controller-link). Gas connection needs **Connect gas flow** or an explicit gas operation.
 
 ## Temperature and status
 
@@ -189,12 +189,13 @@ An interrupted command or uncertain outcome requires inspection and acknowledgem
 When the furnace is locked, the card shows **Acknowledge fault…**. It requires furnace control and a confirmation in the page.
 Select and confirm it only after you check the device and make sure that the controller shows STOP.
 The `acknowledge` command takes no parameters and accepts only the current lease holder. It is a recovery command: you can send it also when the furnace is locked.
-The service refuses acknowledgement with HTTP 409 until startup recovery completes. It also refuses with HTTP 409 unless the furnace is connected and reads STOP.
+The service refuses acknowledgement with HTTP 409 until startup recovery completes. It also refuses with HTTP 409 unless the furnace is connected and reads STOP. While the controller link is lost, the refusal says `Controller link lost`.
 A storage failure locks runtime control and still attempts independent output stops.
 If all persistent writes and invalidation fail, the service cannot guarantee a durable fault record.
 
 **Stop heat and gas** in the console, and `POST /api/stop` cancel remaining steps and attempt both output stops.
 A confirmed response requires verified stopped heat and gas. Otherwise the response remains unconfirmed and `last_command.message` gives the reason.
+While the service is locked, a stop always stays unconfirmed. The message then starts with `Output stop is unconfirmed because the service is locked after a fault`, gives the fault, and lists other problems after `Also:`. Acknowledge the fault after the controller shows STOP.
 A gas channel is stopped when the gas relay echoes the valve close (`gas_valves[].verified`) and the zero setpoint is accepted (`target_percent` `0`, service not locked).
 When the MFC answers the flow read after the stop (`readback` `measured`), the measured flow must be from `-2` % to `2` %. A closed MFC reads a small signed zero offset. A larger measured flow keeps the stop unconfirmed.
 When the MFC does not answer, `readback` is `unverified` and `actual_percent` is `null`. This does not make a stop unconfirmed. `last_command.message` names these channels and gives each measured flow.
@@ -205,6 +206,21 @@ A gas channel shows a target of 0 % only after the controller accepts the zero s
 A stop that arrives while another stop runs waits for it and returns its result. It does not send the commands again.
 If a stop arrives while a command waits for the lease or the operation lock, the service refuses the command with `409`. Send it again after the stop.
 Stop is available regardless of lease ownership or expiry failure. The JSON, `X-MG400-Client`, and body-format checks still apply.
+
+### Controller link
+
+The service marks the controller link lost when one of these occurs:
+
+- A controller read fails with a serial port error, for example `Input/output error`.
+- The configured `/dev/serial/by-id/` path is absent, or it points to a different device node than the open port.
+- Controller reads fail for `10` s.
+
+While the link is lost, `connected` is `false`. `controller_link` shows `state` `lost`, the time `lost_at`, and the last `error`. PV, SV, and run state keep their last values. `sample_time` shows their time.
+The furnace card shows **Controller link lost at HH:MM:SS** in place of **Connect furnace**.
+A lost link does not change the fault rule. An unlocked service locks only after `3` failed polls, and then stops heat and gas as above.
+While the service is locked and no stop repeat is pending, it opens the configured path again every `2` s when the path exists. This reopen only reads the controller. It sends no heat or gas command, and the lock stays.
+After a successful reopen, `controller_link` shows `state` `connected`, the `device` node, and `restored_at`. The `connect` command reopens the path at once.
+Acknowledge the fault only after the link is back and the controller reads STOP.
 
 Before host maintenance, coordinate shutdown with all clients.
 `labctl stop furnace` and `labctl restart furnace` refuse an active sequence or cooling gas plan.

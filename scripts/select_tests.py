@@ -202,6 +202,7 @@ AREAS = [
     ("scripts/wrist_chip_paste.py", ["test_vision_wrist_paste.py"]),
     ("scripts/vision_eval.py", ["test_vision_eval.py"]),
     ("scripts/console_shots.py", ["test_console_shots.py"]),
+    ("scripts/recording_overlay.py", ["test_recording_overlay.py"]),
     ("scripts/bench/*", ["test_bench_scripts.py"]),
     ("deploy/*", DEPLOY),
     ("config/*", DEPLOY),

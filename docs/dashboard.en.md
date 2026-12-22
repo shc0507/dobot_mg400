@@ -193,6 +193,7 @@ Every device command goes through the console relay. Use **Take control** for th
 - **Close** stops 1 gas channel through `ws/process/gas-stop`. It sets the flow to 0 and closes the valve, and needs no control. The page shows the result: confirmed, not confirmed or unknown.
 - When a fault locks the furnace, **Acknowledge fault…** shows. It needs furnace control and a confirmation in the page. Before you acknowledge, make sure that the controller shows STOP.
 - **Microscope → Operation** shows 1 large preview. It streams only the Toupcam image through `window.LabCameras.tile` from the Cameras workspace. If the tile is unavailable, the preview shows OFFLINE. Opening **Calibration** stops the preview.
+- **Temperature** on the microscope preview shows PV and SV of the last 30 minutes in the lower-left corner of the image. It uses the points of the chart. The browser keeps the setting. The overlay stays visible in **Expand** and in a screen recording. For a recorded video, see [microscope recordings](microscope.en.md).
 - Each objective button shows the objective name that the service describes, for example 10x. Without a name, it shows the objective ID.
 - **Operation** contains objective selection, focus controls, recordings, and operating settings. **Calibration** contains the human-only profile editor.
 - Select any objective at the current focus height with a complete profile and a valid 5× encoder reference. Selection requires neither a focus zero nor prior autofocus. The operator must establish physical clearance.

@@ -20,6 +20,9 @@ The scripts do not replace the owner's approval. Heating, gas flow, deployment a
 
 `--dry-run` and `--sim` need no owner's yes. `--dry-run` reads the live state and sends no command that changes a device. `--sim` uses only the simulator.
 
+- A dry run of an arm script does not print its live state reads. It prints the simulated requests as `> labctl ...`.
+- The simulator starts `to-tray` with no record of our chip, so it stops with `CHIP_UNKNOWN`. Add `--trench-chip ours` to simulate the whole `to-tray` sequence.
+
 ## Before the first run
 
 - `/opt/mg400` must be at a commit that has the script. Fast-forward it with `furnace_deploy.py` or `web_deploy.py`, or with the full update in [Host deployment](deploy.en.md#installation-and-updates). Each of these is a deployment.
@@ -66,7 +69,7 @@ The last line of the arm scripts:
 ```
 
 - `outcome`: `done`, `refused`, `stopped`, or `status` for the read-only commands.
-- `chip_at`: where the chip record puts our chip: `tray`, `cup` or `trench`.
+- `chip_at`: where the chip record puts our chip: `tray`, `cup` or `trench`. Without a chip record, the value is `unknown`.
 - `stop.resume_allowed`: `resume` can continue the run from the pose where the arm stopped.
 - `timing_s`: the time of each phase and the total, in seconds.
 
@@ -267,7 +270,7 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 - The restart is `labctl restart furnace` or `labctl restart orch`, never with `--force`. The furnace deploy never connects the gas port. The restart closes the gas port, and it stays closed. Neither script restarts the test Console 8082.
 - Verification for the furnace, within 90 s: a new `instance`, unlocked, no fault, `controller_link` connected and an advancing `sample_time`. Verification for the Console, within 300 s: a new process, `/lab/` HTTP 200, the new Console commit, and unchanged `mg400-twin-test` and `mg400-furnace` processes.
 - After verification, the script appends the entry to Mark's dated backend log in `/home/olares/`: America/New_York time, `Author: Mark`, commits, instances or processes, and recovery.
-- The fast-forward also updates the scripts in `/opt/mg400/scripts/bench/`.
+- The fast-forward also updates the scripts in `/opt/mg400/scripts/bench/`. When `/opt/mg400` is already at `origin/main`, the script only restarts the service.
 
 ## Common refusals
 

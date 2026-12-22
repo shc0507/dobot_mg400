@@ -20,6 +20,9 @@
 
 `--dry-run` 和 `--sim` 不必取得所有者同意。`--dry-run` 读取实时状态，不发送任何改变设备的命令。`--sim` 只使用模拟器。
 
+- 机械臂脚本的试运行不打印实时状态读取。它把模拟的请求打印为 `> labctl ...`。
+- 模拟器启动 `to-tray` 时没有我们芯片的记录，所以以 `CHIP_UNKNOWN` 停止。加 `--trench-chip ours` 可以模拟完整的 `to-tray` 流程。
+
 ## 首次运行前
 
 - `/opt/mg400` 必须处于包含该脚本的提交。用 `furnace_deploy.py` 或 `web_deploy.py` 快进，或按[主机部署](deploy.md#安装与更新)做完整更新。这些都属于部署。
@@ -66,7 +69,7 @@ sudo -n /opt/mg400/scripts/bench/<name>.py [ARGUMENTS]
 ```
 
 - `outcome`：`done`、`refused`、`stopped`，只读命令为 `status`。
-- `chip_at`：芯片记录中我们的芯片所在位置：`tray`、`cup` 或 `trench`。
+- `chip_at`：芯片记录中我们的芯片所在位置：`tray`、`cup` 或 `trench`。没有芯片记录时，值为 `unknown`。
 - `stop.resume_allowed`：`resume` 可以从机械臂停下的位姿继续该运行。
 - `timing_s`：每个阶段的时间和总时间，单位为秒。
 
@@ -267,7 +270,7 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 - 重启命令为 `labctl restart furnace` 或 `labctl restart orch`，从不带 `--force`。炉子部署从不连接气路端口。重启会关闭气路端口，端口保持关闭。两个脚本都不重启测试 Console 8082。
 - 炉子的验证，90 s 内：新的 `instance`、未锁定、无故障、`controller_link` 已连接、`sample_time` 在前进。Console 的验证，300 s 内：新进程、`/lab/` 返回 HTTP 200、新的 Console 提交，以及 `mg400-twin-test` 和 `mg400-furnace` 的进程不变。
 - 验证通过后，脚本把记录追加到 `/home/olares/` 中 Mark 的按日期后端日志：America/New_York 时间、`Author: Mark`、提交、实例或进程、恢复方法。
-- 快进也会更新 `/opt/mg400/scripts/bench/` 中的脚本。
+- 快进也会更新 `/opt/mg400/scripts/bench/` 中的脚本。`/opt/mg400` 已经处于 `origin/main` 时，脚本只重启服务。
 
 ## 常见拒绝
 

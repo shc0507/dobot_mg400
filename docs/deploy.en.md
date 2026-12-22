@@ -470,6 +470,11 @@ Its size is 4,385,047 bytes. Its SHA-256 is `a2649aff9666ade01c40646e174d66c0c67
 The destination is `/var/lib/mg400/twin/collision.json`, with permissions `0640`. The asset belongs to `orch`.
 Without it, `labctl robot move` refuses each move that does not have `--no-collision-check`. See [Collision check](agent-cli.en.md#collision-check).
 
+The `trench-camera-base` entry specifies the base frame of the trench camera (`camera4`) in the `trench-camera-v1` release of the private asset repository. All trench camera geometry belongs to this view.
+Its size is 617,961 bytes. Its SHA-256 is `83c8cc7a6d9e47065467607c38f0c4cada6a35843919720100f5535e8318d73e`.
+The destination is `/var/lib/mg400/cameras/trench-base.jpg`, with permissions `0640`. The asset belongs to `orch`.
+Without it, `chip_transfer.py to-crucible`, `to-tray` and `resume` refuse with `TRENCH_CAMERA_NOT_INSTALLED`. See [Trench camera](vision.en.md#trench-camera).
+
 Assets must belong to an enabled service and appear in its `assets` list.
 When `vision` is enabled, installation requires `vision-weights`, even without `--fetch-assets`.
 Supply a verified local file with `--asset vision-weights=PATH`, or let the installer download the manifest asset.
@@ -511,7 +516,7 @@ This command does not download assets, change files, or start services.
 ### Private assets
 
 Bench geometry and the bench-trained weights are release assets of the private repository `shc0507/dobot_mg400-assets`.
-The entries `vision-wrist-weights`, `twin-model`, and `twin-collision` have `auth = "github-token"`.
+The entries `vision-wrist-weights`, `twin-model`, `twin-collision`, and `trench-camera-base` have `auth = "github-token"`.
 Their `url` is a GitHub API asset address: `https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/ID`.
 The manifest refuses `auth` with any other address.
 

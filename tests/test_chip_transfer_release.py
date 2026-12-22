@@ -45,6 +45,22 @@ def test_release_shifts_separate_the_release_and_the_lift():
     assert missing["offset_after_lift"] == [-0.38, 0.65]
 
 
+def lift_after_release(bench, release_z):
+    """The moves from the trench release to the first move off the vertical line."""
+    i = next(
+        i
+        for i, m in enumerate(bench.moves)
+        if m["to"][0] > 300 and m["to"][2] == pytest.approx(release_z)
+    )
+    x, y = bench.moves[i]["to"][:2]
+    legs = []
+    for m in bench.moves[i + 1 :]:
+        if m["to"][:2] != [x, y]:
+            break
+        legs.append(m)
+    return bench.moves[i], legs
+
+
 def test_place_takes_one_frame_after_the_vent_before_the_lift(tmp_path):
     run, bench, trench, store = make(tmp_path)
     vented = {**CHIP_FIT, "offset_from_trench_centre": [0.05, 0.4], "yaw_to_arm_x_deg": 0.1}
@@ -52,12 +68,18 @@ def test_place_takes_one_frame_after_the_vent_before_the_lift(tmp_path):
     code, summary = transfer.execute(run, "to-crucible")
     assert code == 0, summary
     assert [p.rsplit("/", 1)[1] for p, _ in calls] == ["t_pl_vent.jpg", "t_pl_after.jpg"]
-    assert calls[0][1] == pytest.approx(CFG.trench["release_z"])  # cup still at the release
+    assert calls[0][1] == pytest.approx(CFG.trench["hover_z"])  # a pause of the lift
     assert calls[1][1] == pytest.approx(CFG.trench["checked_low"])
+    # The same vertical lift as before, at the same speed, with 1 stop at the hover height.
+    release, legs = lift_after_release(bench, CFG.trench["release_z"])
+    assert [m["to"][2] for m in legs] == [CFG.trench["hover_z"], CFG.trench["checked_low"]]
+    assert all(m["speed"] == 3 and m["check"] is False for m in legs)
+    assert all(m["to"][3] == release["to"][3] for m in legs)
     steps = [s["what"] for s in run.log["steps"]]
     assert steps.index("released") < steps.index("after-vent frame")
     result = placed(summary)
     assert result["offset_after_vent"] == [0.05, 0.4]
+    assert result["after_vent_z"] == CFG.trench["hover_z"]
     assert result["offset_after_lift"] == result["offset_from_trench_centre"]
     assert result["release_shift_y"] == pytest.approx(0.4 - result["held_offset_y"])
     assert len(result["lift_shift"]) == 3
@@ -144,3 +166,13 @@ def test_a_cup_fit_after_the_vent_is_not_valid_and_gives_no_shifts(tmp_path):
     assert result["release_shift_y"] is None and result["lift_shift"] is None
     assert result["offset_after_lift"] is not None and result["after_lift_status"] == "ok"
     assert "after-vent frame: not valid" in [s["what"] for s in run.log["steps"]]
+
+
+def test_a_release_over_the_hover_height_takes_the_frame_there(tmp_path):
+    run, bench, trench, _ = make(tmp_path, release_z=17.0)
+    calls = scripted_verify(trench, {**CHIP_FIT, "offset_from_trench_centre": [0.0, 0.2]})
+    code, summary = transfer.execute(run, "to-crucible")
+    assert code == 0, summary
+    assert calls[0][1] == pytest.approx(17.0) and placed(summary)["after_vent_z"] == 17.0
+    _, legs = lift_after_release(bench, 17.0)
+    assert [m["to"][2] for m in legs] == [CFG.trench["checked_low"]]  # no move down

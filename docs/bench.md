@@ -223,13 +223,14 @@ sudo -n /opt/mg400/scripts/bench/chip_transfer.py finish
 - 每次移动都经过带孪生检查的 `labctl robot move`。只有 2 个接触区内的竖直段不做检查：槽上方 Z 40 或更低，以及托盘上方悬停高度或更低。
 - 脚本拒绝其他所有不做检查的移动，也拒绝超过 20 的速度和低于 11.5 的 Z。
 - 脚本在托盘上于法兰 Z 22.7 处松开持住的芯片，在槽中于法兰 Z 13.2 处松开。槽中的放置目标在中心线 +Y 方向 0.10 mm 处。
-- 在槽中松开后，脚本在排气后、吸盘仍在松开高度时拍 1 张槽相机图像。然后抬起，再拍通常的落位图像。放置结果给出以下字段：
+- 在槽中松开并排气后，竖直抬起在悬停高度 Z 16.5 处停下，拍 1 张槽相机图像。松开 Z 更高时，在松开 Z 处拍这张图像。然后以相同速度继续抬到 Z 40，脚本在那里拍通常的落位图像。吸盘在松开高度时会挡住槽相机看芯片的视线。放置结果给出以下字段：
   - `held_offset_y`：持住的芯片在悬停高度的 Y 偏移，取自最后一次放置伺服读数。
   - `offset_after_vent` 和 `offset_after_lift`：相对槽中心的 (X, Y) 偏移，单位 mm。+Y 指向 +Y 侧槽沿。
   - `release_shift_y`：`offset_after_vent` 减 `held_offset_y`，只算 Y。
   - `lift_shift`：`offset_after_lift` 减 `offset_after_vent`，包括 X、Y 和偏航角。
+  - `after_vent_z`：排气后图像的法兰 Z。
   - `after_vent_status` 和 `after_lift_status`：`ok`，或图像不给出偏移的原因。
-  - 只有宽度和长度在 `[trench]` 的 `chip_width` 和 `chip_length` 之内，且到槽沿、台阶和近端的间隙都不为负时，拟合结果才是芯片。吸盘仍在芯片上时，拟合常常找到吸盘或气管：这时结果为 `not valid`。
+  - 只有宽度和长度在 `[trench]` 的 `chip_width` 和 `chip_length` 之内，且到槽沿、台阶和近端的间隙都不为负时，拟合结果才是芯片。吸盘挡住芯片时，拟合可能找到吸盘或气管：这时结果为 `not valid`。
   - 排气后的图像失败、找不到芯片或无效时，脚本记录并继续。这时 `offset_after_vent`、`release_shift_y` 和 `lift_shift` 为 `null`。
 - 位移台每次只移动 1 个轴。机械臂在路线的托盘一侧时，bottom 保持在 0.6 rot 或以上。槽中有芯片时，位移台以 0.4 rot/s 移动，否则以 0.6 rot/s 移动。
 - 每次移出位移台后，槽相机把坩埚与上一张参考图比较。近端角点移动超过 5 px 时，腕部相机重新配准槽。

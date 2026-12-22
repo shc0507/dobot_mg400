@@ -80,7 +80,7 @@ function statusBody(overrides = {}) {
   };
 }
 
-async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null, relayOverride = null } = {}) {
+async function load({ owns = ["furnace", "microscope"], status = statusBody(), cameras = null, turret = null, requestOverride = null, relayOverride = null, storage = undefined } = {}) {
   delete require.cache[path];
   const logic = require(path);
   const calls = [];
@@ -89,6 +89,7 @@ async function load({ owns = ["furnace", "microscope"], status = statusBody(), c
   const global = {
     LabCameras: cameras,
     LabTurret: turret,
+    localStorage: storage,
     crypto: { getRandomValues: array => array.fill(171) },
     document: { createElementNS: (_ns, tag) => new Element(tag) },
   };
@@ -1301,6 +1302,49 @@ test("Furnace uses one large microscope stream and suspends it for encoder calib
   setLang("zh");
   assert.deepEqual(views, [["microscope", true]]);
   assert.ok(walk(role(root, "scope-operate")).includes(tile));
+});
+
+function overlayCameras() {
+  const tile = new Element("figure"), stage = new Element("div");
+  tile.append(stage);
+  tile.labCameras = { stage, stop: () => {} };
+  return { tile: (_view, options) => { tile.append(...(options.buttons || [])); return tile; } };
+}
+
+function memoryStorage(values = {}) {
+  return { values, getItem: key => values[key] ?? null, setItem: (key, value) => { values[key] = String(value); } };
+}
+
+test("the temperature overlay is off by default and its button shows the last 30 minutes of PV and SV", async () => {
+  const storage = memoryStorage();
+  const status = statusBody({ now: 10_000, history: [[10_000 - 3000, 20, 0], [10_000 - 1800, 100, 300], [10_000, 250, 300]] });
+  status.furnace.pv = 250; status.furnace.sv = 300;
+  const { root, setLang } = await load({ cameras: overlayCameras(), storage, status });
+  const overlay = role(root, "temperature-overlay");
+  const toggle = role(root, "temperature-overlay-toggle");
+  assert.match(overlay.getAttribute("class"), /pr-off/);
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  toggle.click();
+  assert.equal(storage.values["lab-process-temperature-overlay"], "1");
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.doesNotMatch(overlay.getAttribute("class"), /pr-off/);
+  assert.match(overlay.textContent, /PV 250\.0 °C/);
+  assert.match(overlay.textContent, /SV 300\.0 °C/);
+  // The row older than 30 minutes is not drawn; the window starts at the left edge.
+  const pv = walk(overlay).find(node => node.getAttribute("class") === "pr-overlay-pv");
+  assert.equal(pv.getAttribute("points"), "12.0,101.7 288.0,86.2");
+  setLang("zh");
+  assert.equal(toggle.textContent, "温度");
+  assert.match(overlay.textContent, /−30 分钟/);
+  toggle.click();
+  assert.equal(storage.values["lab-process-temperature-overlay"], "0");
+  assert.match(overlay.getAttribute("class"), /pr-off/);
+});
+
+test("the temperature overlay stays on after a reload when it was on", async () => {
+  const { root } = await load({ cameras: overlayCameras(), storage: memoryStorage({ "lab-process-temperature-overlay": "1" }) });
+  assert.doesNotMatch(role(root, "temperature-overlay").getAttribute("class"), /pr-off/);
+  assert.equal(role(root, "temperature-overlay-toggle").getAttribute("aria-pressed"), "true");
 });
 
 test("the microscope preview shows an offline placeholder without LabCameras", async () => {

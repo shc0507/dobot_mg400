@@ -12,6 +12,10 @@
   const DESCRIBE_RETRY_MS = 10000;
   const HISTORY_S = 3600;
   const CHART = { width: 560, height: 160, left: 40, right: 550, top: 20, bottom: 120 };
+  // The temperature overlay on the microscope view: the last 30 minutes in the lower-left corner.
+  const OVERLAY_S = 1800;
+  const OVERLAY = { width: 300, height: 132, left: 12, right: 288, top: 50, bottom: 112 };
+  const OVERLAY_KEY = "lab-process-temperature-overlay";
   const AF_LENSES = [
     { field: "five_x_half_range_pulses", label: "5×" },
     { field: "ten_x_half_range_pulses", label: "10×" },
@@ -35,6 +39,7 @@
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "Mode", "tile.crucible": "Crucible (thermal)",
       "mode.HOLD": "Hold", "mode.RUN": "Run", "mode.STOPPED": "Stopped", "mode.DISCONNECTED": "Disconnected", "mode.UNKNOWN": "Unknown", "mode.RAMP": "Ramping",
       "chart.label": "Temperature over the last 60 minutes: PV {pv}, SV {sv}", "chart.start": "−60 min", "chart.now": "now",
+      "overlay.button": "Temperature", "overlay.title": "Show PV and SV of the last 30 minutes on the microscope view", "overlay.start": "−30 min",
       "set.target": "Target °C", "set.ramp": "Ramp °C/min", "set.cap": "{label} ≤ {cap}", "set.apply": "Apply and run…",
       "set.confirm": "Heat the furnace to {target} °C at {ramp} °C/min?",
       "seq.title": "Sequence", "seq.add": "+ Add step", "seq.save": "Save sequence", "seq.start": "Start sequence…",
@@ -143,6 +148,7 @@
       "tile.pv": "PV", "tile.sv": "SV", "tile.mode": "模式", "tile.crucible": "坩埚（热像）",
       "mode.HOLD": "保持", "mode.RUN": "运行", "mode.STOPPED": "已停止", "mode.DISCONNECTED": "未连接", "mode.UNKNOWN": "未知", "mode.RAMP": "升温中",
       "chart.label": "最近 60 分钟温度：PV {pv}，SV {sv}", "chart.start": "−60 分钟", "chart.now": "现在",
+      "overlay.button": "温度", "overlay.title": "在显微镜画面上显示最近 30 分钟的 PV 和 SV", "overlay.start": "−30 分钟",
       "set.target": "目标 °C", "set.ramp": "速率 °C/min", "set.cap": "{label} ≤ {cap}", "set.apply": "应用并运行…",
       "set.confirm": "以 {ramp} °C/min 把炉子加热到 {target} °C？",
       "seq.title": "程序", "seq.add": "+ 添加步骤", "seq.save": "保存程序", "seq.start": "启动程序…",
@@ -273,13 +279,13 @@
     return number === null ? "—" : number.toFixed(digits);
   }
 
-  /** Scale the history to SVG points. Rows are [unix_s, pv, sv]. */
-  function chartModel(history, now) {
-    const rows = (Array.isArray(history) ? history : []).filter(row => Array.isArray(row) && finite(row[0]) !== null && now - row[0] <= HISTORY_S);
+  /** Scale the history to SVG points. Rows are [unix_s, pv, sv]. The span and the box default to the furnace chart. */
+  function chartModel(history, now, span = HISTORY_S, box = CHART) {
+    const rows = (Array.isArray(history) ? history : []).filter(row => Array.isArray(row) && finite(row[0]) !== null && now - row[0] <= span);
     const values = rows.flatMap(row => [finite(row[1]), finite(row[2])]).filter(value => value !== null);
     const top = Math.max(600, Math.ceil(Math.max(0, ...values) / 300) * 300);
-    const x = stamp => CHART.left + (CHART.right - CHART.left) * (1 - Math.min(HISTORY_S, Math.max(0, now - stamp)) / HISTORY_S);
-    const y = value => CHART.bottom - (CHART.bottom - CHART.top) * Math.max(0, value) / top;
+    const x = stamp => box.left + (box.right - box.left) * (1 - Math.min(span, Math.max(0, now - stamp)) / span);
+    const y = value => box.bottom - (box.bottom - box.top) * Math.max(0, value) / top;
     const line = index => rows.filter(row => finite(row[index]) !== null).map(row => `${x(row[0]).toFixed(1)},${y(row[index]).toFixed(1)}`).join(" ");
     return { top, pv: line(1), sv: line(2), count: rows.length };
   }
@@ -430,7 +436,7 @@
 
   const view = { api: null, root: null, global: null, timer: null, status: null, describe: {}, describeAt: {}, rows: null, dirty: false,
     endGas: { 0: "0", 1: "0", 2: "0" }, endUntil: "", target: "200", ramp: "10", jog: "100", flows: { 0: "0", 1: "0", 2: "0" },
-    confirm: null, busy: new Set(), scopeTile: null, nodes: {}, open: {}, scopeTab: "operate", turretCalibration: null,
+    confirm: null, busy: new Set(), scopeTile: null, overlay: null, overlayOn: false, nodes: {}, open: {}, scopeTab: "operate", turretCalibration: null,
     lensOffset: { state: null, profile: "", change: "", error: "", reading: false, epoch: 0, readAt: 0 },
     focusTravel: "20000", focusTravelDirty: false, focusTravelSaved: null, focusTravelRead: false,
     cameraSettings: null, cameraDraft: { auto_exposure: null, exposure_ms: "", gain: "" }, cameraDirty: new Set(), cameraReadAttempted: false,
@@ -613,7 +619,12 @@
     if (view.scopeTile) return view.scopeTile;
     const { el, t } = view.api;
     let tile = null;
-    try { tile = view.global.LabCameras?.tile?.("microscope", { api: view.api, large: true }) || null; } catch { tile = null; }
+    const overlay = overlayNode();
+    try { tile = view.global.LabCameras?.tile?.("microscope", { api: view.api, large: true, buttons: [overlay.button] }) || null; } catch { tile = null; }
+    if (tile?.labCameras?.stage) {
+      tile.labCameras.stage.append(overlay.root);
+      view.overlay = overlay;
+    }
     if (!tile) {
       const label = t("scope.view");
       tile = el("div", { class: "pr-view pr-offline", role: "img", "aria-label": label + " · " + t("tile.offline") },
@@ -1107,11 +1118,67 @@
     return { name: gasLabel(item, channel), summary: parts.join(" · "), reads: reads.join(" · ") };
   }
 
-  function chartNode() {
+  function svgTools() {
     const doc = view.global.document;
-    const { el, t } = view.api;
-    const svg = make => (doc && doc.createElementNS ? doc.createElementNS(SVG_NS, make) : el(make));
+    const svg = make => (doc && doc.createElementNS ? doc.createElementNS(SVG_NS, make) : view.api.el(make));
     const attrs = (node, values) => { for (const [key, value] of Object.entries(values)) node.setAttribute(key, String(value)); return node; };
+    return { svg, attrs };
+  }
+
+  function overlayOn() {
+    try { return view.global.localStorage?.getItem(OVERLAY_KEY) === "1"; } catch { return false; }
+  }
+
+  /** The temperature overlay and its tile button. The page builds it once with the microscope tile. */
+  function overlayNode() {
+    const { el, t } = view.api;
+    const { svg, attrs } = svgTools();
+    const box = OVERLAY;
+    const root = attrs(svg("svg"), { viewBox: `0 0 ${box.width} ${box.height}`, class: "pr-overlay pr-off", "aria-hidden": "true", "data-role": "temperature-overlay" });
+    root.append(attrs(svg("rect"), { x: 0, y: 0, width: box.width, height: box.height, rx: 10, class: "pr-overlay-back" }));
+    for (const y of [box.top, box.bottom]) root.append(attrs(svg("line"), { x1: box.left, x2: box.right, y1: y, y2: y, class: "pr-overlay-grid" }));
+    const pvText = attrs(svg("text"), { x: box.left, y: 32, class: "pr-overlay-pv-text" });
+    const svText = attrs(svg("text"), { x: box.right, y: 32, "text-anchor": "end", class: "pr-overlay-sv-text" });
+    const top = attrs(svg("text"), { x: box.right, y: box.top - 4, "text-anchor": "end", class: "pr-overlay-axis" });
+    const start = attrs(svg("text"), { x: box.left, y: box.height - 6, class: "pr-overlay-axis" });
+    start.textContent = t("overlay.start");
+    const sv = attrs(svg("polyline"), { fill: "none", class: "pr-overlay-sv", points: "" });
+    const pv = attrs(svg("polyline"), { fill: "none", class: "pr-overlay-pv", points: "" });
+    root.append(pvText, svText, top, start, sv, pv);
+    view.overlayOn = overlayOn();
+    const button = el("button", { type: "button", class: "lc-button lcam-small pr-overlay-toggle", text: t("overlay.button"), title: t("overlay.title"),
+      "aria-pressed": String(view.overlayOn), "data-role": "temperature-overlay-toggle",
+      onclick: event => {
+        event?.stopPropagation?.();
+        view.overlayOn = !view.overlayOn;
+        try { view.global.localStorage?.setItem(OVERLAY_KEY, view.overlayOn ? "1" : "0"); } catch { /* Browser storage is optional. */ }
+        update();
+      } });
+    return { root, button, pv, sv, pvText, svText, top, start };
+  }
+
+  /** Paint the overlay from the same history as the chart; hidden while it is off. */
+  function updateOverlay(furnace, history, now, dim) {
+    const overlay = view.overlay;
+    if (!overlay) return;
+    const t = view.api.t;
+    setText(overlay.button, t("overlay.button"));
+    overlay.button.setAttribute("title", t("overlay.title"));
+    overlay.button.setAttribute("aria-pressed", String(view.overlayOn));
+    overlay.root.setAttribute("class", "pr-overlay" + (view.overlayOn ? "" : " pr-off") + dim);
+    if (!view.overlayOn) return;
+    const model = chartModel(history, now, OVERLAY_S, OVERLAY);
+    overlay.pv.setAttribute("points", model.pv);
+    overlay.sv.setAttribute("points", model.sv);
+    setText(overlay.pvText, "PV " + degrees(furnace?.pv));
+    setText(overlay.svText, "SV " + degrees(furnace?.sv));
+    setText(overlay.top, model.top + " °C");
+    setText(overlay.start, t("overlay.start"));
+  }
+
+  function chartNode() {
+    const { el, t } = view.api;
+    const { svg, attrs } = svgTools();
     const root = attrs(svg("svg"), { viewBox: `0 0 ${CHART.width} ${CHART.height}`, role: "img", class: "pr-chart" });
     const grid = [];
     for (const y of [CHART.top, (CHART.top + CHART.bottom) / 2, CHART.bottom]) {
@@ -1212,6 +1279,7 @@
     n.chart.sv.setAttribute("points", chart.sv);
     n.chart.grid.forEach((label, index) => setText(label, String([chart.top, chart.top / 2, 0][index])));
     n.chart.root.setAttribute("aria-label", t("chart.label", { pv: fmt(furnace?.pv), sv: fmt(furnace?.sv) }));
+    updateOverlay(furnace, status?.history, finite(status?.now) ?? 0, dim);
 
     const seq = furnace?.sequence || {};
     n.apply.disabled = !ready || seq.running === true || busy("apply_setpoint");

@@ -284,6 +284,10 @@ go2rtc 通过 HTTP 读取 `/api/camera/microscope/full.mjpeg`，供两个控制�
 每个录像是目录 `/var/lib/mg400/recordings/<recording_id>/`，含 `run.json`、10 分钟分段 `video_0001.mp4`、`video_0002.mp4` 等、`video.timestamps.csv` 和 `<recording_id>_shortened_3_min.mp4`。
 设置 `MG400_FURNACE_ARCHIVE_DIR` 时，收尾把该目录复制到 `<archive>/<recording_id>/`，不替换已有副本。
 
+要在录像上显示炉温，运行 `uv run python scripts/recording_overlay.py <run-directory> --out <file>.mp4`。
+脚本从 `video.timestamps.csv` 读取 PV 和 SV，画在每帧左下角，并写出 1 个新的 MP4。输出文件已存在时，脚本拒绝写入。脚本不修改录像目录中的文件。
+`--minutes` 设置曲线时间窗口（默认 30）。`--speed` 设置播放倍速。运行脚本的用户必须能读取录像目录；否则使用副本或归档副本。
+
 Stop、释放控制权、租约到期和关闭都会立即撤销录像权限。电机停止指令不等待编码器。
 电机命令被拒绝或失败、服务锁存故障时，服务停止电机，但不结束录像。用 `stop_recording` 收尾录像。
 可选参数 `wait_s` 在同一个 `0..15` 秒限时内观察电机和录像的清理结果。

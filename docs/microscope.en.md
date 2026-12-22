@@ -284,6 +284,10 @@ Finalization keeps the recordings in `/var/lib/mg400/recordings`.
 Each recording is the directory `/var/lib/mg400/recordings/<recording_id>/`. It holds `run.json`, the 10-minute segments `video_0001.mp4`, `video_0002.mp4` and so on, `video.timestamps.csv`, and `<recording_id>_shortened_3_min.mp4`.
 When `MG400_FURNACE_ARCHIVE_DIR` is set, finalization copies the directory to `<archive>/<recording_id>/` and never replaces an existing copy.
 
+To show the furnace temperature on a recorded video, run `uv run python scripts/recording_overlay.py <run-directory> --out <file>.mp4`.
+The script draws PV and SV from `video.timestamps.csv` in the lower-left corner of each frame and writes 1 new MP4. It refuses an existing output file and does not change the files of the run directory.
+`--minutes` sets the curve window (default 30). `--speed` multiplies the playback rate. The run directory must be readable by the user that runs the script; otherwise use a copy or the archive copy.
+
 Stop, release, lease expiry, and shutdown revoke recording authority immediately. The service sends the motor stop commands without waiting for the encoder.
 A refused or failed motor command and a latched fault stop the motors, but they do not end a recording. Use `stop_recording` to finalize the recording.
 The optional `wait_s` observes motor and recording cleanup within one budget of `0..15` seconds.

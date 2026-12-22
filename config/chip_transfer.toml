@@ -59,7 +59,8 @@ hold_floor_hpa = -220.0     # every read of a held chip is under this (free air 
 hold_reads = 5              # reads in 1 hold window (about 1 s)
 hold_noise_hpa = 15.0       # largest scatter (std) around the line fit of a window
 hold_slope_hpa_s = 30.0     # a window that rises faster than this toward 0 is falling
-hold_rise_hpa = 40.0        # a median this far over the best median of the hold is falling
+hold_step_hpa = 20.0        # a window median this far over the last one is a rise step
+hold_margin_hpa = 30.0      # a rise step to within this of the floor is falling
 weak_speed = 5              # arm speed while a weak hold is carried; no stage overlap
 no_contact_hpa = -200.0     # over this nothing is under the cup
 free_air_min_hpa = -230.0   # suction on in free air reads over this
@@ -139,6 +140,9 @@ ours_width_mm = 0.6
 ours_position_mm = 2.0
 length_diff_mm = 2.5
 width_diff_mm = 1.0
+# Without a trench camera size from our place, the wrist camera size on the tray is used, and
+# both length tolerances grow by this: the trench camera measures a chip 1.3 to 2 mm shorter.
+wrist_length_extra_mm = 1.5
 
 [furnace]
 max_c = 50.0                # no reach into the crucible over this furnace temperature

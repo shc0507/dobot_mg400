@@ -26,6 +26,9 @@ def scripted_verify(trench, first):
     return calls
 
 
+CHIP_FIT = {"length": 10.2, "width": 3.05, "gap_to_rims_mm": {"-Y": 1.0, "+Y": 0.5}}
+
+
 def placed(summary):
     return summary["result"]["placed"]
 
@@ -44,7 +47,7 @@ def test_release_shifts_separate_the_release_and_the_lift():
 
 def test_place_takes_one_frame_after_the_vent_before_the_lift(tmp_path):
     run, bench, trench, store = make(tmp_path)
-    vented = {"offset_from_trench_centre": [0.05, 0.4], "yaw_to_arm_x_deg": 0.1}
+    vented = {**CHIP_FIT, "offset_from_trench_centre": [0.05, 0.4], "yaw_to_arm_x_deg": 0.1}
     calls = scripted_verify(trench, vented)
     code, summary = transfer.execute(run, "to-crucible")
     assert code == 0, summary
@@ -106,3 +109,38 @@ def test_release_z_outside_the_envelope_is_refused(tmp_path, capsys, value):
         assert cli.chip_transfer_main(argv) == 1
         last = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
         assert last["stop"]["code"] == "ARGS" and "release Z" in last["stop"]["message"]
+
+
+# 2026-12-22 test series 1, cycle 1: with the cup at Z 13.2 the fit found the cup or the tube.
+CUP_FIT = {
+    "centre_arm": [377.369, -91.122],
+    "length": 15.176,
+    "width": 5.049,
+    "yaw_to_arm_x_deg": -0.32,
+    "offset_from_trench_centre": [-4.341, -0.002],
+    "gap_to_rims_mm": {"-Y": -0.039, "+Y": -0.035},
+    "gap_to_step_mm": -2.773,
+    "gap_to_near_end_mm": 5.919,
+}
+
+
+def test_chip_fit_problems_reject_the_cup_fit():
+    problems = plan.chip_fit_problems(CUP_FIT, CFG)
+    assert any("width" in p for p in problems) and any("rim -Y" in p for p in problems)
+    assert any("step" in p for p in problems)
+    landing = {**CHIP_FIT, "offset_from_trench_centre": [-0.296, 0.68], "gap_to_step_mm": 3.7}
+    assert plan.chip_fit_problems(landing, CFG) == []
+    assert plan.chip_fit_problems({"offset_from_trench_centre": None}, CFG) == ["no chip"]
+
+
+def test_a_cup_fit_after_the_vent_is_not_valid_and_gives_no_shifts(tmp_path):
+    run, bench, trench, store = make(tmp_path)
+    scripted_verify(trench, dict(CUP_FIT))
+    code, summary = transfer.execute(run, "to-crucible")
+    assert code == 0, summary
+    result = placed(summary)
+    assert result["after_vent_status"].startswith("not valid: width 5.049")
+    assert result["offset_after_vent"] is None
+    assert result["release_shift_y"] is None and result["lift_shift"] is None
+    assert result["offset_after_lift"] is not None and result["after_lift_status"] == "ok"
+    assert "after-vent frame: not valid" in [s["what"] for s in run.log["steps"]]

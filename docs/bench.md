@@ -228,10 +228,14 @@ sudo -n /opt/mg400/scripts/bench/chip_transfer.py finish
   - `offset_after_vent` 和 `offset_after_lift`：相对槽中心的 (X, Y) 偏移，单位 mm。+Y 指向 +Y 侧槽沿。
   - `release_shift_y`：`offset_after_vent` 减 `held_offset_y`，只算 Y。
   - `lift_shift`：`offset_after_lift` 减 `offset_after_vent`，包括 X、Y 和偏航角。
-  - 排气后的图像失败时，脚本记录失败并继续。这时 `offset_after_vent`、`release_shift_y` 和 `lift_shift` 为 `null`。
+  - `after_vent_status` 和 `after_lift_status`：`ok`，或图像不给出偏移的原因。
+  - 只有宽度和长度在 `[trench]` 的 `chip_width` 和 `chip_length` 之内，且到槽沿、台阶和近端的间隙都不为负时，拟合结果才是芯片。吸盘仍在芯片上时，拟合常常找到吸盘或气管：这时结果为 `not valid`。
+  - 排气后的图像失败、找不到芯片或无效时，脚本记录并继续。这时 `offset_after_vent`、`release_shift_y` 和 `lift_shift` 为 `null`。
 - 位移台每次只移动 1 个轴。机械臂在路线的托盘一侧时，bottom 保持在 0.6 rot 或以上。槽中有芯片时，位移台以 0.4 rot/s 移动，否则以 0.6 rot/s 移动。
 - 每次移出位移台后，槽相机把坩埚与上一张参考图比较。近端角点移动超过 5 px 时，腕部相机重新配准槽。
 - 槽中不是我们的芯片先移到托盘空位，芯片记录把它列为外来芯片。脚本无法判断芯片归属时，以 `CHIP_UNKNOWN` 停止。
+  - 脚本把槽中芯片与我们上次放置时槽相机测得的尺寸比较，并与放置位置比较（`[foreign]` 中的容差）。
+  - 没有槽相机尺寸时，脚本使用腕部相机在托盘上测得的尺寸，2 个长度容差都放宽 `wrist_length_extra_mm`（1.5 mm）。槽相机测得的芯片长度比腕部相机短 1.3 到 2 mm。
 - 脚本只按 X、Y 和 Z 比较起始位姿。吸盘为空时不比较 R（J4）。槽相机测量持住芯片的偏转角，转动 R 修正偏转角。
 - `pick_check.py` 的结果目录中有名为 `STOP` 的文件时，检查在下一片芯片之前结束。
 - 从托盘取片前，脚本用 `labctl robot move` 的 MG400 关节保护检查整条取片路径。检查包括 4 部分：接近、向下的接触段、抬升到悬停高度，以及抬升后的第 1 段。
@@ -249,7 +253,7 @@ sudo -n /opt/mg400/scripts/bench/chip_transfer.py finish
 | 弱 | 稳定，中位数在 `hold_hpa` 到下限之间 | 搬运：所有机械臂移动的速度不超过 `weak_speed`（5），机械臂移动时位移台不移动 |
 | 丢失 | 1 次或更多读数高于 `hold_floor_hpa`（-220 hPa）。自由空气读数为 -157 到 -190 hPa | 以 `HOLD_LOST` 停止。吸气保持开启 |
 | 噪声 | 相对直线拟合的离散度超过 `hold_noise_hpa`（15 hPa） | 把芯片放到最近的安全位置，见下文 |
-| 下降 | 窗口向 0 上升的速度超过 `hold_slope_hpa_s`（30 hPa/s），或窗口中位数比本次持住的最佳中位数高出 `hold_rise_hpa`（40 hPa）以上 | 把芯片放到最近的安全位置，见下文 |
+| 下降 | 窗口向 0 上升的速度超过 `hold_slope_hpa_s`（30 hPa/s）。或中位数比上一个窗口上升超过 `hold_step_hpa`（20 hPa），且前一个间隔也上升超过该值。或上升超过 20 hPa 后距下限不足 `hold_margin_hpa`（30 hPa）。上升 1 步后在远离下限的新水平稳定，不算下降 | 把芯片放到最近的安全位置，见下文 |
 
 稳定指：不是丢失、噪声或下降。持住的第一个窗口之前，脚本按弱持住搬运芯片。
 

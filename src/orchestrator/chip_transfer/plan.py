@@ -82,7 +82,12 @@ def chip_yaw(across):
 
 
 def choose_tray_chip(chips, cfg, only=None, foreign=()):
-    """The tray chip to carry: sizes the trench takes, reachable, not a recorded foreign chip.
+    """The first chip of tray_chip_order."""
+    return tray_chip_order(chips, cfg, only, foreign)[0]
+
+
+def tray_chip_order(chips, cfg, only=None, foreign=()):
+    """The tray chips to carry, best first: sizes the trench takes, reachable, not foreign.
 
     chips: [{"xy", "size": [width, length], "yaw_deg"}]. only: (x, y) of the chip the owner names.
     Among the rest, the narrowest (0.25 mm classes), then the longest.
@@ -109,7 +114,51 @@ def choose_tray_chip(chips, cfg, only=None, foreign=()):
             f"no tray chip fits ({wmin}-{wmax} wide, {lmin}-{lmax} long, x > {t['x_min']}, "
             f"reach >= {t['reach_min']})",
         )
-    return min(fit, key=lambda c: (round(c["size"][0] * 4) / 4, -c["size"][1]))
+    return sorted(fit, key=lambda c: (round(c["size"][0] * 4) / 4, -c["size"][1]))
+
+
+def carry_out(at, r, cfg):
+    """First legs of a carry from the tray hover at ``at``: out to carry_radius when the chip
+    is nearer than min_reach, then up to travel_z."""
+    rt, tz, hover = cfg.route, cfg.travel_z, float(cfg.tray["hover_z"])
+    x, y = (float(v) for v in at)
+    legs = []
+    if math.hypot(x, y) < float(rt["min_reach"]):
+        ang = math.atan2(y, x)
+        x, y = float(rt["carry_radius"]) * math.cos(ang), float(rt["carry_radius"]) * math.sin(ang)
+        legs.append((x, y, hover, r))
+    legs.append((x, y, tz, r))
+    return legs
+
+
+def approach_legs(start, goal, r, cfg, guard, after=()):
+    """Legs from ``start`` (x, y, z, r) to the tray hover over ``goal`` that keep the joint guards.
+
+    The whole pick path is checked: the approach legs, the vertical touch leg down to
+    touch_low_z, the lift back to the hover, and the ``after`` poses. Approach variants, in
+    order: the direct line; down at the start XY to the hover height, then across; across at the
+    start height, then down. ``guard(a, b)`` returns the joint-guard problem of the straight move
+    a -> b, or None. Return (legs, problems): the legs of the first variant that passes, else None,
+    and the first problem of each variant that failed.
+    """
+    sx, sy, sz, _ = (float(v) for v in start)
+    gx, gy = (float(v) for v in goal)
+    hz, low = float(cfg.tray["hover_z"]), float(cfg.tray["touch_low_z"])
+    r = float(r)
+    hover = (gx, gy, hz, r)
+    variants = [[hover], [(sx, sy, hz, r), hover], [(gx, gy, sz, r), hover]]
+    problems = []
+    for legs in variants:
+        at, problem = tuple(float(v) for v in start), None
+        for pose in [*legs, (gx, gy, low, r), hover, *after]:
+            problem = guard(at, pose)
+            if problem:
+                break
+            at = pose
+        if problem is None:
+            return legs, problems
+        problems.append(problem)
+    return None, problems
 
 
 def pick_r(centre, yaw, axis_deg, place_r):

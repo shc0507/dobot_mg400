@@ -228,6 +228,10 @@ sudo -n /opt/mg400/scripts/bench/chip_transfer.py finish
 - 槽中不是我们的芯片先移到托盘空位，芯片记录把它列为外来芯片。脚本无法判断芯片归属时，以 `CHIP_UNKNOWN` 停止。
 - 脚本只按 X、Y 和 Z 比较起始位姿。吸盘为空时不比较 R（J4）。槽相机测量持住芯片的偏转角，转动 R 修正偏转角。
 - `pick_check.py` 的结果目录中有名为 `STOP` 的文件时，检查在下一片芯片之前结束。
+- 从托盘取片前，脚本用 `labctl robot move` 的 MG400 关节保护检查整条取片路径。检查包括 4 部分：接近、向下的接触段、抬升到悬停高度，以及抬升后的第 1 段。
+  - 接近路径是到芯片上方悬停位置的直线。直线违反保护时，脚本尝试 2 段：先在观察位姿下降到悬停高度，再横移。然后尝试先在观察高度横移，再下降。
+  - 路径违反保护的芯片被跳过，脚本取下一片。没有芯片可取时，以 `NO_PATH` 停止。
+  - 距机器人底座轴线约 200 mm 的芯片常常没有直线路径。保护条件 J3 <= 0 时 J2 >= -19 度标出控制器可能在无接触时报警 -2 的区域。
 
 ### 起始检查
 
@@ -298,6 +302,8 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 | `TRENCH_CAMERA_NOT_INSTALLED`、`TRENCH_CAMERA_CONFIG` | 基准画面资产缺失或不可读，`[paths] trench_camera` 为空，或配置文件无法加载 | 安装 `trench-camera-base` 并设置 `[paths] trench_camera`。以 root 身份运行已安装的副本 |
 | `CAMERA_TURNED`、`CAMERA_MOVED`、`CAMERA_VIEW`、`CAMERA_BUMPED` | 槽相机的视野变了 | 见[坩埚槽相机](vision.md#坩埚槽相机) |
 | `RESUME_NOTHING` | 上一次运行没有停止 | 不必继续 |
+| `NO_PATH` | 没有托盘芯片的取片路径符合关节保护。机械臂在托盘观察位姿 | 把芯片移到离机器人底座更远处，再次运行 |
+| `PATH_CHECK` | 关节保护检查无法运行，例如缺少 `twin-collision` 资产 | 安装该资产。以 root 身份运行已安装的副本 |
 | `RESUME_NOT_SAFE` | 从当前位姿没有继续路径 | 必须有人查看机械臂。告知所有者 |
 
 ## 限制

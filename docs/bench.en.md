@@ -228,6 +228,10 @@ Other options of `chip_transfer.py`:
 - A trench chip that is not ours goes to a free tray place first. The chip record then lists it as foreign. When the script cannot tell whose chip it is, it stops with `CHIP_UNKNOWN`.
 - The script compares the start pose by X, Y and Z. It does not compare R (J4) while the cup is empty. The trench camera measures the yaw of a held chip, and a turn of R corrects it.
 - A file named `STOP` in the result folder of `pick_check.py` ends the check before the next chip.
+- Before a tray pick, the script checks the whole pick path with the MG400 joint guards of `labctl robot move`. The check has 4 parts: the approach, the touch leg down, the lift to the hover, and the first leg after the lift.
+  - The approach is the direct line to the hover over the chip. If that line breaks a guard, the script tries 2 legs: down at the look pose to the hover height, then across. Then it tries across at the look height, then down.
+  - The script skips a chip whose path breaks a guard and takes the next chip. With no chip left, it stops with `NO_PATH`.
+  - A chip about 200 mm from the robot base axis often has no direct path. The guard J2 >= -19 degrees while J3 <= 0 marks the zone where the controller can raise alarm -2 with no contact.
 
 ### Start checks
 
@@ -298,6 +302,8 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 | `TRENCH_CAMERA_NOT_INSTALLED`, `TRENCH_CAMERA_CONFIG` | The base frame asset is missing or not readable, `[paths] trench_camera` is empty, or the settings file does not load | Install `trench-camera-base` and set `[paths] trench_camera`. Run the installed copy as root |
 | `CAMERA_TURNED`, `CAMERA_MOVED`, `CAMERA_VIEW`, `CAMERA_BUMPED` | The trench camera view changed | See [Trench camera](vision.en.md#trench-camera) |
 | `RESUME_NOTHING` | The last run did not stop | No resume is necessary |
+| `NO_PATH` | No tray chip has a pick path that keeps the joint guards. The arm is at the tray look pose | Move chips farther from the robot base, then run again |
+| `PATH_CHECK` | The joint-guard check cannot run, for example without the `twin-collision` asset | Install the asset. Run the installed copy as root |
 | `RESUME_NOT_SAFE` | No resume path from this pose | A person must look at the arm. Tell the owner |
 
 ## Limits

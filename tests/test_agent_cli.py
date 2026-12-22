@@ -1095,6 +1095,47 @@ def test_gas_off_keeps_the_console_answer_when_the_direct_stop_times_out(monkeyp
     assert calls == [("furnace", {"timeout": agent_module.GAS_STOP_TIMEOUT_S, "gas_channel": 1})]
 
 
+def test_furnace_stop_gives_the_direct_stop_the_gas_stop_timeout(monkeypatch):
+    calls, waits = [], []
+
+    def direct(self, device, **params):
+        calls.append((device, params))
+        return "confirmed"
+
+    real = Agent._parallel
+
+    def parallel(tasks, wait_s=agent_module.STOP_TIMEOUT_S * 4):
+        waits.append(wait_s)
+        return real(tasks, wait_s)
+
+    monkeypatch.setattr(Agent, "_direct_stop", direct)
+    monkeypatch.setattr(Agent, "_parallel", staticmethod(parallel))
+    agent, _ = make(
+        {
+            "api/dashboard/heat": (202, {"operation_id": "op"}),
+            "api/console/stop/furnace": (200, {"outcome": "unconfirmed"}),
+        },
+        direct=True,
+    )
+    code, result = run_cli(["furnace", "stop"], agent)
+    assert code == 0 and result["results"] == {"furnace": "confirmed"}
+    assert calls == [("furnace", {"timeout": agent_module.GAS_STOP_TIMEOUT_S})]
+    assert waits == [agent_module.GAS_STOP_TIMEOUT_S + agent_module.STOP_TIMEOUT_S]
+
+
+def test_furnace_stop_stays_unconfirmed_when_no_path_confirms(monkeypatch):
+    monkeypatch.setattr(Agent, "_direct_stop", lambda self, device, **params: "unreachable")
+    agent, _ = make(
+        {
+            "api/dashboard/heat": (202, {"operation_id": "op"}),
+            "api/console/stop/furnace": (200, {"outcome": "unconfirmed"}),
+        },
+        direct=True,
+    )
+    code, result = run_cli(["furnace", "stop"], agent)
+    assert code == 3 and result["results"] == {"furnace": "unconfirmed"}
+
+
 def test_gas_off_uses_the_direct_answer_when_the_console_is_down(monkeypatch):
     monkeypatch.setattr(Agent, "_direct_stop", lambda self, device, **params: "confirmed")
     agent, _ = make({"api/console/ws/process/gas-stop": Unreachable("refused")}, direct=True)

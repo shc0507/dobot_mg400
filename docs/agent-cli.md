@@ -112,6 +112,8 @@ Agent Connect 不提供配方派发。
 
 使用默认 `--url` 时，每次停止还直接发到回环上的服务，因此控制台停机时也有效。使用其他 `--url` 时，停止只经过该控制台。
 
+`labctl furnace stop` 和 `labctl furnace gas-off` 的直接停止最多等待服务 10 s，因为每次关闭气阀都要等待继电器回显。其他直接停止最多等待 2 s。
+
 `/etc/mg400/mg400.env` 缺失或无效时，`sudo labctl` 的停止命令仍会执行。
 
 流量控制器不回复时，炉控无法读回流量。停止这类气路时，若气体继电器回显阀门关闭且零流量设定值被接受，结果为 `confirmed`。其流量保持未确认（`readback` 为 `unverified`）。流量控制器回复时（`readback` 为 `measured`），实测流量还必须在 `-2` % 至 `2` % 之间。继电器没有回显时，结果为 `unconfirmed`。用 `labctl furnace state` 检查该气路。

@@ -297,3 +297,40 @@ def start_class(pose, cfg):
     if where not in ("look", "park"):
         raise refuse("PRECHECK_START", f"arm is not at the tray look pose or PARK: {pose}")
     return where
+
+
+def hold_class(reads, times, best, cfg):
+    """Judge a held chip from a short window of gauge reads. Return (class, info).
+
+    Classes: "lost" (a read over the floor: plain air or nearly so), "noisy" (scatter around
+    the line fit over the limit), "falling" (the trace rises toward 0: slope over the limit,
+    or the median over the best median since the seal by more than the rise limit), else
+    "sealed" (median under hold_hpa) or "weak" (stable between the floor and hold_hpa).
+    best: lowest window median of this hold so far, or None.
+    """
+    v = cfg.vacuum
+    n = len(reads)
+    med = sorted(reads)[n // 2] if n % 2 else sum(sorted(reads)[n // 2 - 1 : n // 2 + 1]) / 2
+    slope = noise = 0.0
+    span = (max(times) - min(times)) if times else 0.0
+    if n >= 3 and span > 0.05:
+        tm, rm = sum(times) / n, sum(reads) / n
+        sxx = sum((t - tm) ** 2 for t in times)
+        slope = sum((t - tm) * (r - rm) for t, r in zip(times, reads, strict=True)) / sxx
+        resid = [r - rm - slope * (t - tm) for t, r in zip(times, reads, strict=True)]
+        noise = math.sqrt(sum(e * e for e in resid) / (n - 2))
+    rise = med - best if best is not None else 0.0
+    info = {
+        "reads": [round(r, 1) for r in reads],
+        "median": round(med, 1),
+        "slope_hpa_s": round(slope, 1),
+        "noise_hpa": round(noise, 1),
+        "rise_hpa": round(rise, 1),
+    }
+    if max(reads) > float(v["hold_floor_hpa"]):
+        return "lost", info
+    if noise > float(v["hold_noise_hpa"]):
+        return "noisy", info
+    if slope > float(v["hold_slope_hpa_s"]) or rise > float(v["hold_rise_hpa"]):
+        return "falling", info
+    return ("sealed" if med < float(v["hold_hpa"]) else "weak"), info

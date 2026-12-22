@@ -233,6 +233,28 @@ Other options of `chip_transfer.py`:
   - The script skips a chip whose path breaks a guard and takes the next chip. With no chip left, it stops with `NO_PATH`.
   - A chip about 200 mm from the robot base axis often has no direct path. The guard J2 >= -19 degrees while J3 <= 0 marks the zone where the controller can raise alarm -2 with no contact.
 
+### Held chip
+
+The script judges a held chip by the line pressure over a hold window: `hold_reads` (5) reads, about 1 s. It does this after each lift, on each route leg, at PARK and above the trench. The limits are in `[vacuum]` of `config/chip_transfer.toml`.
+
+| Class | Condition | Action |
+| --- | --- | --- |
+| Sealed | Steady, median under `hold_hpa` (-350 hPa) | Carry at the normal speeds |
+| Weak | Steady, median from `hold_hpa` up to the floor | Carry: all arm moves at `weak_speed` (5) or less, and no stage move while the arm moves |
+| Lost | 1 read or more over `hold_floor_hpa` (-220 hPa). Free air reads -157 to -190 hPa | Stop with `HOLD_LOST`. The suction stays on |
+| Noisy | Scatter around the line fit over `hold_noise_hpa` (15 hPa) | Put the chip at the nearest safe place, as below |
+| Falling | The window rises toward 0 faster than `hold_slope_hpa_s` (30 hPa/s), or its median is more than `hold_rise_hpa` (40 hPa) over the best median of this hold | Put the chip at the nearest safe place, as below |
+
+Steady means: not lost, not noisy and not falling. Until the first window of a hold, the script carries the chip as weak.
+
+The nearest safe place of a noisy or falling hold:
+
+- After the lift on the tray: the chip goes back where it was picked. The arm goes to the tray look pose. The run stops with `HOLD_FAILING`.
+- After the lift in the trench, or at PARK after a trench pick: the chip goes back into the trench where the cup took it. The arm goes to PARK and the stage stays out. The run stops with `HOLD_FAILING`.
+- At all other check points, the goal is the nearest safe place. The carry continues to the goal at `weak_speed`.
+
+The summary gives `hold`: the level, the first and the last judged window, and a `failing` entry when a window was noisy or falling. A weak hold is not a stop.
+
 ### Start checks
 
 `to-crucible` and `to-tray` refuse the start with exit 1 when:
@@ -258,7 +280,7 @@ Other start checks:
 
 - A stop sends no further move. The script reads the state. The script turns off the suction and releases the stage and vision leases that it took only when the cup reads free air on 2 reads and the chip record puts no chip on the cup. Otherwise the suction stays on, and the summary gives `held` `true`. The robot lease stays held.
 - `stop.code` gives the reason. `stop.resume_allowed` is `true` when the arm waits at a pose that `resume` can continue from.
-- `resume` reads the pose, the line pressure, the chip record and the stage. A chip is on the cup when the record puts a chip there, or when 2 reads are under `present_hpa` (-280 hPa).
+- `resume` reads the pose, the line pressure, the chip record and the stage. A chip is on the cup when the record puts a chip there, or when all reads of 1 hold window (about 1 s) are under `hold_floor_hpa` (-220 hPa). With a chip on the cup, that window also sets the hold level, as in [Held chip](#held-chip).
   - Our chip continues the stopped command.
   - A chip that is not ours, or a chip without a record, goes to a free tray place, whatever the stopped command was. A chip without a record goes into the chip record as `unknown`.
   - The record puts a chip on the cup, but the cup reads free air: `CHIP_LOST`. The cup reads neither free air nor a chip: `CUP_UNCLEAR`. The script sends no command in both cases.
@@ -311,6 +333,8 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 | `PATH_CHECK` | The joint-guard check cannot run, for example without the `twin-collision` asset | Install the asset. Run the installed copy as root |
 | `RESUME_NOT_SAFE` | No resume path from this pose | A person must look at the arm. Tell the owner |
 | `CHIP_LOST`, `CUP_UNCLEAR` | The line pressure does not show clearly whether a chip is on the cup, or it does not agree with the chip record | A person must look at the cup. Tell the owner |
+| `HOLD_LOST` | A held chip read over the hold floor (-220 hPa). The chip can be off the cup | A person must look at the cup and the route. Tell the owner |
+| `HOLD_FAILING` | A noisy or falling hold. The chip was put back on the tray or in the trench | Run the command again. When it fails again, tell the owner |
 
 ## Limits
 

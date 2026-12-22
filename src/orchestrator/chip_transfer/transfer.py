@@ -97,6 +97,8 @@ class Transfer:
         self.timing = {}
         self.took = set()
         self.held = False
+        self.putting_back = False
+        self.hold = {}  # this hold: best median, level, worst class; reset at each new hold
         self.foreign = None
         self.dragged = False
         self.at_mid = None
@@ -153,6 +155,8 @@ class Transfer:
         pose = tuple(round(float(v), 3) for v in pose)
         if self.last_target == pose:  # the last move of this run reached it already
             return
+        if self.weak_hold():
+            speed = min(speed, int(self.cfg.vacuum["weak_speed"]))
         plan.check_target(pose, speed, check, self.cfg)
         try:
             self._move(pose, speed, check)
@@ -202,19 +206,69 @@ class Transfer:
         if not reply.get("ok"):
             raise Stop("VACUUM", f"vacuum command failed: {reply.get('error') or reply.get('raw')}")
 
-    def hold_check(self, where, reads=None):
-        reads = reads if reads is not None else self.gauge(1)
-        if max(reads) > float(self.cfg.vacuum["hold_hpa"]):
-            raise Stop("HOLD_LOST", f"hold lost {where}: {reads}")
-        return reads
+    def hold_window(self, first=None):
+        """About 1 s of gauge reads with their times; first: a read already taken."""
+        reads, times = [], []
+        if first is not None:
+            reads.append(first)
+            times.append(self.B.now())
+        while len(reads) < int(self.cfg.vacuum["hold_reads"]):
+            reads += self.gauge(1)
+            times.append(self.B.now())
+        return reads, times
+
+    def new_hold(self):
+        self.held = True
+        self.hold = {"best": None, "level": None, "checks": 0}
+
+    def weak_hold(self):
+        """A held chip that is not judged sealed: legs at weak_speed, no stage overlap."""
+        return self.held and self.hold.get("level") != "sealed"
+
+    def hold_check(self, where, first=None, put=None, window=None):
+        """Judge the hold by its stability over a window and the floor.
+
+        Sealed or weak: carry on (weak at weak_speed). Lost: stop with HOLD_LOST. Falling or
+        noisy: put = (text, fn) puts the chip at the nearest safe place, then HOLD_FAILING;
+        without put, the goal is the nearest safe place and the carry goes on at weak_speed.
+        window: (reads, times) already taken, in place of a new window."""
+        reads, times = window or self.hold_window(first)
+        h = self.hold
+        cls, info = plan.hold_class(reads, times, h.get("best"), self.cfg)
+        self.note("hold", where=where, cls=cls, **info)
+        h["checks"] = h.get("checks", 0) + 1
+        if cls in ("sealed", "weak"):
+            h["best"] = info["median"] if h.get("best") is None else min(h["best"], info["median"])
+            if h.get("level") != "failing":
+                h["level"] = cls
+            h.setdefault("first", {"where": where, "level": cls, "median": info["median"]})
+            h["last"] = {"where": where, "level": cls, "median": info["median"]}
+            return reads
+        if cls == "lost":
+            raise Stop("HOLD_LOST", f"hold lost {where}: {info['reads']} over the floor")
+        h["level"] = "failing"
+        h["failing"] = {"where": where, "class": cls, **info}
+        if put is None:
+            self.note("hold failing: on to the goal, the nearest safe place", where=where)
+            return reads
+        text, fn = put
+        fn()
+        raise Stop("HOLD_FAILING", f"hold {cls} {where}: {info['reads']}; {text}")
+
+    def hold_report(self):
+        """Hold of this run for the summary: level, first and last judged window, failing."""
+        h = self.hold
+        if not h:
+            return None
+        return {k: h[k] for k in ("level", "first", "last", "failing", "checks") if k in h}
 
     def free_air(self, reads):
         """True when every read is over the free-air limit: nothing is on the cup."""
         return min(reads) > float(self.cfg.vacuum["free_air_min_hpa"])
 
     def present(self, reads):
-        """True when every read is under present_hpa: a chip is on the cup, weak or sealed."""
-        return max(reads) < float(self.cfg.vacuum.get("present_hpa", -280.0))
+        """True when every read is under the hold floor: a chip is on the cup, weak or sealed."""
+        return max(reads) < float(self.cfg.vacuum["hold_floor_hpa"])
 
     def on_cup_record(self):
         """The chip record puts a chip (ours or another) on the cup."""
@@ -354,7 +408,7 @@ class Transfer:
         if ok:
             self.note("stage already out: bottom to the route-clear position first", bottom=clear)
             self.stage_seq([("bottom", clear)])
-        if s.get("overlap"):
+        if s.get("overlap") and not self.weak_hold():
             self.at_mid = threading.Event()
 
             def seq():
@@ -390,7 +444,7 @@ class Transfer:
         s = self.cfg.stage
         clear = float(s["route_clear_bottom"])
         top_in = dict(s["in"])["top"]
-        if s.get("overlap"):
+        if s.get("overlap") and not self.weak_hold():
             join = self._background(lambda: self.stage_seq(s["in"]))
             end = self.B.now() + 90.0
             while True:
@@ -439,10 +493,10 @@ class Transfer:
         for i, (px, py) in enumerate(legs):
             r = r_pick + (r0 - r_pick) * (i + 1) / (len(legs) + 1)
             self.mv((px, py, tz, r), 15)
-            self.hold_check("on the route", self.gauge_after_move())
+            self.hold_check("on the route", self.gauge_after_move()[0])
             self._mid()
         self.mv((*self.cfg.park, tz, r0), 15)
-        self.hold_check("at PARK", self.gauge(2))
+        self.hold_check("at PARK")
 
     def park_to_look(self, speed=15, held=False):
         """PARK -> tray look pose; with held, a hold check on each route leg."""
@@ -452,7 +506,7 @@ class Transfer:
         for px, py in reversed(self.cfg.route["tray_to_park"]):
             self.mv((px, py, tz, 0.0), 10 if held else 20)
             if held:
-                self.hold_check("on the route", self.gauge_after_move())
+                self.hold_check("on the route", self.gauge_after_move()[0])
         self.mv((side[0], side[1], tz, side_r), 10 if held else 15)
         self.mv((side[0], side[1], look[2], side_r), 10 if held else 15)  # up first: J2/J3 guard
         self.mv(look, 10 if held else 15)
@@ -463,8 +517,8 @@ class Transfer:
         r = float(cfg.arm["place_r"]) if r is None else r
         for w in cfg.approach_in:
             self.mv(w.pose(cfg.park, goal, r), w.speed)
-        if self.held:
-            self.hold_check("above the target", self.gauge_after_move())
+        if self.held and not self.putting_back:
+            self.hold_check("above the target", self.gauge_after_move()[0])
         for z, speed in cfg.approach_low:
             if z <= low_z:
                 break
@@ -689,12 +743,47 @@ class Transfer:
             raise Stop(
                 "WEAK_HOLD", f"weak hold {vacuum} on the tray chip; suction off, arm at the hover"
             )
-        self.held = True
+        self.new_hold()
         self.chip_at("cup")
         self.mv((*at, hover, r_pick), 10, check=False)
         self.B.sleep(0.3)
-        self.hold_check("after the lift", self.gauge(2))
+        put = (
+            "chip put back on the tray, arm at the look pose",
+            lambda: self.put_back_on_tray(at, r_pick, centre),
+        )
+        self.hold_check("after the lift", put=put)
         return at, r_pick
+
+    def put_back_on_tray(self, at, r, centre):
+        """Failing hold at the tray hover: the chip back where it was picked, arm to look."""
+        cfg, t = self.cfg, self.cfg.tray
+        release, hover = float(t["release_z"]), float(t["hover_z"])
+        self.mv((*at, release + 1.0, r), 5, check=False)
+        self.mv((*at, release, r), 2, check=False)
+        self.suction(False)
+        vent_s = self.vent()
+        self.held = False
+        self.chip_at("tray", tray_xy=list(centre), vent_s=vent_s)
+        self.mv((*at, hover, r), 5, check=False)
+        self.mv((*at, float(t["clear_z"]), r), 10)
+        self.mv((cfg.look[0], cfg.look[1], float(t["clear_z"]), cfg.look[3]), 10)
+        self.mv(cfg.look, 10)
+
+    def put_back_in_trench(self, goal, r0, from_park):
+        """Failing hold after a trench pick: the chip back in the trench where the cup took it,
+        suction off, arm to PARK. The stage stays out."""
+        if from_park:
+            self.putting_back = True
+            try:
+                self.to_trench(goal, float(self.cfg.trench["lift_z"]), r0)
+            finally:
+                self.putting_back = False
+        self.mv((*goal, self.o.release_z, r0), int(self.cfg.low_last_speed), check=False)
+        self.suction(False)
+        vent_s = self.vent()
+        self.held = False
+        self.chip_at("trench", put_back=list(goal), vent_s=vent_s)
+        self.trench_to_park(goal, r0)
 
     def drop_on_tray(self):
         """Chip held at the tray look pose: free place, release, back to the look pose."""
@@ -1016,21 +1105,25 @@ class Transfer:
         self.B.sleep(0.6)
         self.mv((*goal, float(t["lift_z"]), r0), 2, check=False)
         self.B.sleep(0.5)
-        lifted = self.gauge(2)
-        held = max(lifted) < base - drop
+        lifted, times = self.hold_window()
+        cls, info = plan.hold_class(lifted, times, None, cfg)
         gone = self.T.floor_chip_gone(self.out / "t_rec_lift.jpg", self.st["last_ref"])
-        self.note("lifted", seal_z=hit, gauge=lifted, held=held, floor_chip=gone)
-        if not held:
+        self.note("lifted", seal_z=hit, hold=cls, floor_chip=gone, **info)
+        if cls == "lost":
             self.suction(False)
             self.vent()
             self.trench_to_park(goal, r0)
             raise Stop(
                 "NO_SEAL_TRENCH", "no seal on the trench chip; suction off, arm at PARK, stage out"
             )
-        self.held = True
-        self.chip_at("cup", seal_z=hit)
+        self.new_hold()
+        self.chip_at("cup", seal_z=hit, seal=cls)
+        back = "chip put back in the trench, arm at PARK, stage out"
+        put = (back, lambda: self.put_back_in_trench(goal, r0, from_park=False))
+        self.hold_check("after the lift", put=put, window=(lifted, times))
         self.trench_to_park(goal, r0)
-        self.hold_check("at PARK", self.gauge(1))
+        put = (back, lambda: self.put_back_in_trench(goal, r0, from_park=True))
+        self.hold_check("at PARK", put=put)
 
     def remove_foreign(self, det, chip, why, reg_needed):
         """Another chip in the trench: to a free tray place, recorded as not ours."""
@@ -1241,7 +1334,7 @@ class Transfer:
         r0 = float(self.cfg.arm["place_r"])
         if where == "trench_hover" and out_ok:
             self.trench_to_park(tuple(goal), r0)
-            self.hold_check("at PARK", self.gauge(2))
+            self.hold_check("at PARK")
             self.stage_in_then_route(lambda: self.park_to_look(held=True))
         elif where == "park" and out_ok:
             self.stage_in_then_route(lambda: self.park_to_look(held=True))
@@ -1254,18 +1347,29 @@ class Transfer:
             )
         return self.drop_on_tray()
 
+    def start_resumed_hold(self, reads, times):
+        """A held chip at resume: the start window sets the level (and so the speed)."""
+        self.new_hold()
+        cls, info = plan.hold_class(reads, times, None, self.cfg)
+        self.note("hold", where="at the resume start", cls=cls, **info)
+        self.hold["checks"] = 1
+        if cls in ("sealed", "weak"):
+            self.hold.update(best=info["median"], level=cls)
+            self.hold["first"] = {"where": "resume", "level": cls, "median": info["median"]}
+        elif cls in ("falling", "noisy"):
+            self.hold.update(level="failing", failing={"where": "resume", "class": cls, **info})
+
     def resume(self, run):
         """Continue a stopped run from a safe pose; anything else stops with RESUME_NOT_SAFE.
 
-        A chip is on the cup when the record says so or the gauge reads under present_hpa. Our
+        A chip is on the cup when the record says so or the gauge reads under hold_floor_hpa. Our
         chip continues the stopped command. Another chip, or a chip without a record, goes to a
         free tray place whatever the command was."""
         cmd, phase, goal = run.get("cmd"), run.get("phase"), run.get("goal")
         r0 = float(self.cfg.arm["place_r"])
         s = self.B.state()
         p = list(s["actual"])
-        first = (s.get("pressure") or {}).get("gauge_hpa")
-        reads = ([first] if first is not None else []) + self.gauge(1)
+        reads, times = self.hold_window((s.get("pressure") or {}).get("gauge_hpa"))
         recorded = self.on_cup_record()
         if recorded and self.free_air(reads):
             raise Stop(
@@ -1300,7 +1404,8 @@ class Transfer:
         elif not held and cmd == "to-tray" and where == "trench_hover":
             self.reach_check(place=False)
         self.take_enable()
-        self.held = held
+        if held:
+            self.start_resumed_hold(reads, times)
         if who in ("foreign", "unknown"):
             result = {"to_tray": self.held_to_tray(where, goal, out_ok, in_ok), "chip": who}
             self.end_arm()
@@ -1308,7 +1413,7 @@ class Transfer:
         if cmd == "to-crucible" and held and where == "trench_hover" and out_ok:
             if self.o.back_to_tray:
                 self.trench_to_park(tuple(goal), r0)
-                self.hold_check("at PARK", self.gauge(2))
+                self.hold_check("at PARK")
                 self.stage_in_then_route(lambda: self.park_to_look(held=True))
                 result = {"back_to_tray": self.drop_on_tray()}
             else:
@@ -1472,6 +1577,7 @@ def execute(run, cmd, body=None):
             "safe_state_verified": safe,
         },
         "timing_s": {**run.timing, "total": round(run.B.now() - run.t0, 1)},
+        "hold": run.hold_report(),
     }
     run.log["summary"] = summary
     (run.out / "log.json").write_text(json.dumps(run.log, indent=1, default=str))

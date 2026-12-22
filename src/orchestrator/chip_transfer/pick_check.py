@@ -97,10 +97,10 @@ class PickCheck(Transfer):
             self.vent()
             self.mv((*at, hover, r), 10, check=False)
             raise Stop("WEAK_HOLD", f"weak hold {vacuum}; suction off, arm at the hover")
-        self.held = True
+        self.new_hold()
         self.mv((*at, hover, r), 10, check=False)
         self.B.sleep(0.3)
-        self.hold_check("after the lift", self.gauge(2))
+        self.hold_check("after the lift")
         put = (
             round(target[0] + at[0] - chip["xy"][0], 3),
             round(target[1] + at[1] - chip["xy"][1], 3),

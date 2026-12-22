@@ -54,10 +54,15 @@ pause_s = 0.5
 
 [vacuum]
 seal_hpa = -400.0           # a touch under this keeps the chip
-hold_hpa = -350.0           # a held chip reads under this
+hold_hpa = -350.0           # a stable hold under this is sealed; between the floor and this, weak
+hold_floor_hpa = -220.0     # every read of a held chip is under this (free air -157..-190)
+hold_reads = 5              # reads in 1 hold window (about 1 s)
+hold_noise_hpa = 15.0       # largest scatter (std) around the line fit of a window
+hold_slope_hpa_s = 30.0     # a window that rises faster than this toward 0 is falling
+hold_rise_hpa = 40.0        # a median this far over the best median of the hold is falling
+weak_speed = 5              # arm speed while a weak hold is carried; no stage overlap
 no_contact_hpa = -200.0     # over this nothing is under the cup
 free_air_min_hpa = -230.0   # suction on in free air reads over this
-present_hpa = -280.0        # a chip is on the cup under this (free air -160..-190, minus 100)
 vented_hpa = -25.0          # suction off: the cup has no vacuum over this
 start_max_hpa = -60.0       # the cup must read over this before a run
 drop_hpa = 60.0             # trench seal: gauge drop from free air

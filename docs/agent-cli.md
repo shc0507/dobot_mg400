@@ -149,46 +149,6 @@ Agent Connect 不提供配方派发。
 
 规划移动时，使用仓库外孪生建模目录的碰撞工具：`tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`、`descend X Y R --top Z`（首次接触时的法兰 Z）和 `pose X Y Z R`。
 
-## 芯片转移入口
-
-`scripts/bench/` 中的脚本在托盘和坩埚槽之间转移 1 片芯片，并检查托盘取片。每个脚本用 1 条命令完成工作。所有设备请求都经过 `labctl`。设置在 `config/chip_transfer.toml` 中。腕部相机模型和工具偏移来自 `config/cameras/wrist.json`。
-
-| 命令 | 工作 |
-| --- | --- |
-| `arm_status.py` | 只读状态：报警、使能状态、租约、位姿、关节、真空和管路压力、气管、位移台、炉子、芯片记录，以及阻止各命令的原因 |
-| `chip_transfer.py to-crucible [--chip X,Y]` | 托盘上的芯片放入槽中 |
-| `chip_transfer.py to-tray` | 槽中的芯片放到托盘空位 |
-| `chip_transfer.py resume` | 从安全位姿继续已停止的运行 |
-| `chip_transfer.py finish` | 工作结束：机械臂去使能并释放机器人 |
-| `pick_check.py [--count N]` | 在托盘上取片和放片，每次放片后拍 1 次 |
-
-在检出目录中用 `uv run python scripts/bench/<script>.py` 运行脚本，或用 `sudo -n /opt/mg400/scripts/bench/<script>.py` 运行已安装的副本。
-
-每次运行的规则：
-
-- 工作的第 1 次移动之前，脚本把控制器碰撞检测设为 5 级。此后机械臂保持使能，两次运行之间机器人租约保持持有。`finish` 或 `--finish` 选项在工作结束时让机械臂去使能并释放机器人，只做 1 次。
-- 每次移动都经过带孪生检查的 `labctl robot move`。只有 2 个接触区内的竖直段不做检查：槽上方 Z 40 或更低，以及托盘上方悬停高度或更低。脚本拒绝其他所有不做检查的移动、超过 20 的速度和低于 11.5 的 Z。
-- 持住的芯片在托盘上于法兰 Z 22.7 处松开，在槽中于法兰 Z 13.2 处松开。槽中的放置目标在中心线 +Y 方向 0.10 mm 处。
-- 位移台每次只移动 1 个轴。机械臂在路线的托盘一侧时，bottom 保持在 0.6 rot 或以上。槽中有芯片时，位移台以 0.4 rot/s 移动，否则以 0.6 rot/s 移动。
-- 每次移出位移台后，槽相机把坩埚与上一张参考图比较。近端角点移动超过 5 px 时，腕部相机重新配准槽。
-- 槽中不是我们的芯片先移到托盘空位，芯片记录把它列为外来芯片。脚本无法判断芯片归属时，以 `CHIP_UNKNOWN` 停止。机主随后给出 `--trench-chip ours` 或 `--trench-chip foreign`。
-- 起始位姿只比较 X、Y 和 Z。吸盘为空时不比较 R（J4）。槽相机测量持住芯片的偏转角，转动 R 加以修正。
-- 出现以下任一情况时，预检拒绝开始：控制器有报警；机械臂不在托盘观察位姿或 PARK；J4 超过 110 度；机械臂在托盘上方且 x 为 -90 或更小（气管会挂在立柱上）；位移台既不在内也不在外；Insert 超过 0.05 rot；炉子读数超过 50 C 或没有读数；吸盘有真空；或芯片记录显示吸盘上有芯片。
-
-输出和记录：
-
-- 每个设备请求打印为 `> labctl ...`。最后一行是 1 个 JSON 对象，含 `ok`、`outcome`（`done`、`refused`、`stopped`）、`chip_at`、`result`、`result_dir`、`stop`（`code`、`message`、`resume_allowed`、`held`、`safe_state_verified`）和 `timing_s`（每个阶段的时间和总时间）。
-- 退出码：0 完成；1 在任何改变之前拒绝；2 用法错误；3 已停止，且已读回安全状态；4 已停止，且安全状态未经核实（需要有人查看）。
-- 每次运行把 `log.json`、`calls.jsonl`（每个请求 1 行，含耗时）、`result.json` 和相机图像写入 `result_dir`，位于 `/home/olares/console-work/mark/investigations/bench-runs/<script>/<time>/` 下。芯片记录 `state.json` 和结果列表 `results.jsonl` 在 `bench-runs/chip_transfer/` 中。
-- `--dry-run` 读取实时的机器人、位移台和炉子状态，从该状态模拟整个流程，并打印各次移动，不发送任何命令。`--sim` 只使用模拟器。
-- `pick_check.py` 的 `result_dir` 中有名为 `STOP` 的文件时，检查在下一片芯片之前结束。
-
-限制：
-
-- 槽相机的测量代码是 `src/vision/trench_camera/`（[视觉指南](vision.md#坩埚槽相机)）。`[paths] trench_camera` 给出它的配置文件。该值为空或缺少基准画面资产 `trench-camera-base` 时，`to-crucible`、`to-tray` 和 `resume` 以 `TRENCH_CAMERA_NOT_INSTALLED` 拒绝。配置文件无法加载时，给出 `TRENCH_CAMERA_CONFIG`。
-- 孪生不显示真空气管和气体管。`[trench.approach]` 中的路径让机械臂从高处越过气体管。
-- 模拟器检查步骤顺序、拒绝和关节保护，不检查障碍物、相机读数或密封。
-
 ## 输出和退出码
 
 命令结果：
@@ -219,55 +179,7 @@ Agent Connect 不提供配方派发。
 
 ## 实验台入口脚本
 
-`scripts/bench/` 中的每个脚本执行 1 类实验台操作，步骤固定，参数经过检查。用它们代替一次性脚本。脚本不代替所有者的批准。加热、通气和部署每次运行前仍需所有者同意。
-
-- 以 root 身份从部署检出运行：`sudo -n /opt/mg400/scripts/bench/<name>.py ...`。脚本与 `labctl` 一样使用 `/usr/bin/python3` 和标准库。
-- 脚本只通过 `labctl` 和各服务操作设备。服务保留各自的上限、租约和停止。
-- 脚本把它运行的每条命令打印为 `> COMMAND`。stdout 的最后一行是 1 个 JSON 对象，含 `ok`、`outcome`、`message` 和 `result_dir`。
-- `--dry-run` 运行只读检查，打印会改变状态的命令，但不发送。
-- `--session NAME` 设置 `labctl` 会话。默认值为 `bench-<name>`，例如 `bench-gas-run`。
-- 结果目录为 `/home/olares/console-work/mark/investigations/bench-runs/<name>/<New York time>/`。部署运行用 `deployments/` 代替 `investigations/`。目录中有 `run.log`、`calls.jsonl`（每条命令及其原始输出）和 `result.json`。
-
-| 脚本 | 作用 |
-| --- | --- |
-| `status.py` | 只读。`labctl all state`、服务单元和 Console 提交。不取租约 |
-| `gas_check.py` | 不打开气体。取得炉子控制权，`connect_flow`（探测继电器板并读取 `RFS` 满量程），对 Gas 1 到 3 发 `set_gas_valve open=false`（不改变状态；检查继电器回显），对 Gas 1 到 3 发 `inspect_gas_flow`，读链路计数，释放。若某路气体目标大于 0 或某个阀门打开，则拒绝 |
-| `gas_run.py --gas 1 --step 50sccm:60 [--step 10%:30 ...]` | 在已停止的炉子上对 1 路气体按步通气，带看门狗。然后关闭并检查流量归零 |
-| `heat_run.py --target C --ramp C_PER_MIN --hold MIN [--margin C] [--cool-min MIN]` | 1 个原生程序段，带看门狗；结束时停止 1 次；释放；读取冷却 |
-| `furnace_deploy.py --title TEXT --purpose TEXT` | 把 `/opt/mg400` 快进到 `origin/main`，重启 `mg400-furnace` 1 次 |
-| `web_deploy.py --title TEXT --purpose TEXT` | 把 `/opt/mg400` 快进到 `origin/main`，重启主 Console（`labctl restart orch`）1 次 |
-
-| 退出码 | 含义 |
-| --- | --- |
-| 0 | 完成，或试运行通过检查 |
-| 1 | 拒绝：改变前检查失败，或读取失败 |
-| 2 | 用法错误，例如数值超过上限 |
-| 3 | 看门狗停止了运行。安全状态已验证 |
-| 4 | 安全状态或部署未验证。必须有人检查设备 |
-
-### 通气运行
-
-- 脚本只接受 Gas 1（O2）。Gas 2（H2）和 Gas 3（Ar）没有气瓶。只能通过经过审查的变更修改 `benchlib.py` 中的集合 `GAS_CONNECTED`。
-- 每步写作 `FLOW:SECONDS`。`FLOW` 的单位为 sccm（`50sccm`）或满量程百分比（`10%`）。设定值为该通道满量程的 2 % 到 100 %。用 sccm 时，设定值不能超过该通道报告的满量程。每步持续 5 到 1800 s。1 次运行最多 10 步，总时长最多 3600 s。
-- 发送第 1 条命令前，炉子必须已停止、未锁定，没有故障和程序。租约必须空闲。气路端口必须已连接，继电器板必须应答。所有气体目标必须为 0，不能有阀门打开。`take` 之后，该通道必须读到 -2 % 到 2 % 的实测流量。若气路端口未连接，先运行 `gas_check.py`。
-- 看门狗每 3 s 读取 1 次流量。出现以下情况时立即关闭气体：调用失败；故障或锁定；炉子不再处于停止状态；流量不是实测值；MFC 状态不是 `N`、`A` 或 `Z`；流量比设定值高 10 个百分点以上；流量达到设定值的 1/2 后又低于 1/5。
-- 关闭：`set_gas_flow` 0，然后 `set_gas_valve open=false` 并检查继电器回显。若关闭命令失败，脚本发送 1 次 `labctl furnace gas-off CHANNEL`。之后 60 s 内必须连续 2 次读到 -2 % 到 2 % 的流量。然后脚本释放租约。
-
-### 加热运行
-
-- 目标温度和升温速率必须在 `labctl furnace describe` 给出的原生上限内。保温时间最多 1440 min。
-- 发送第 1 条命令前，炉子必须像通气运行一样空闲，控制器链路必须已连接，PV 必须低于目标温度。脚本不发送气体命令。
-- 看门狗每 2 s 读取 1 次状态。出现以下情况时发送 1 次 `labctl furnace stop`：故障或锁定；控制器链路未连接；连续 3 次读取失败；PV 高于目标温度 + 裕量（默认 10 C）；60 s 内的升温快于 2 x 升温速率与升温速率 + 5 C/min 中的较大值；程序停止或失败；超过 1.5 x 升温时间 + 15 min 仍未保温；保温时间结束 15 min 后仍未完成。
-- 原生程序完成后，脚本也发送 1 次 `labctl furnace stop`。然后释放租约，在 `--cool-min` 分钟内每 10 s 读取 1 次 PV（默认 5）。
-
-### 部署
-
-- 检查：服务单元从 `/opt/mg400` 运行。`/opt/mg400` 没有改动的文件。`origin/main` 可以快进 `HEAD`。该范围不改动需要 `deploy/install.py` 的文件：`pyproject.toml`、`uv.lock`、`config/systemd/`、`config/udev/`、`config/proxy/`、`config/assets.toml`、`deploy/install.py` 和 `deploy/go2rtc/`。遇到这样的范围，按[主机部署](deploy.md#安装与更新)做完整更新。
-- `furnace_deploy.py` 还要求炉子像通气运行一样空闲：租约空闲，气体目标为 0，没有阀门打开。`web_deploy.py` 要求：没有运行，没有设备被占用，机械臂不忙且不在运动，平台不忙。
-- `git switch` 之后、重启之前立即再检查 1 次设备。若检查失败，脚本切换回原提交。
-- 重启命令为 `labctl restart furnace` 或 `labctl restart orch`，从不带 `--force`。炉子部署从不连接气路端口。重启会关闭气路端口，端口保持关闭。两个脚本都不重启测试 Console 8082。
-- 炉子的验证，90 s 内：新的 `instance`、未锁定、无故障、`controller_link` 已连接、`sample_time` 在前进。Console 的验证，300 s 内：新进程、`/lab/` 返回 HTTP 200、新的 Console 提交，以及 `mg400-twin-test` 和 `mg400-furnace` 的进程不变。
-- 验证通过后，脚本把记录追加到 `/home/olares/` 中 Mark 的按日期后端日志：America/New_York 时间、`Author: Mark`、提交、实例或进程、恢复方法。`--title` 和 `--purpose` 给出标题和目的。
+`scripts/bench/` 中的脚本以固定步骤和经过检查的参数执行实验台操作：状态读取、气路检查、通气运行、加热运行、芯片转移、托盘取片检查，以及炉子和 Console 部署。所有设备请求都经过 `labctl`。用 `sudo -n /opt/mg400/scripts/bench/<name>.py` 运行。见[实验台入口脚本](bench.md)。
 
 ## 限制
 

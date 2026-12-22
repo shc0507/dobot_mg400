@@ -208,6 +208,18 @@ class Transfer:
             raise Stop("HOLD_LOST", f"hold lost {where}: {reads}")
         return reads
 
+    def free_air(self, reads):
+        """True when every read is over the free-air limit: nothing is on the cup."""
+        return min(reads) > float(self.cfg.vacuum["free_air_min_hpa"])
+
+    def present(self, reads):
+        """True when every read is under present_hpa: a chip is on the cup, weak or sealed."""
+        return max(reads) < float(self.cfg.vacuum.get("present_hpa", -280.0))
+
+    def on_cup_record(self):
+        """The chip record puts a chip (ours or another) on the cup."""
+        return "cup" in (self.st.get("chip_at"), self.st.get("foreign_at"))
+
     def vent(self):
         """Wait for free air after suction off. No air pulse at the crucible."""
         v = self.cfg.vacuum
@@ -1038,15 +1050,8 @@ class Transfer:
             return self.drop_on_tray()
 
     # ---- prechecks
-    def precheck(self, direction):
-        """Read-only start check. Return (start, stage_out)."""
-        s = self.B.state()
-        if s.get("alarms") or s.get("robot_error"):
-            raise refuse("PRECHECK_ALARM", f"controller alarm: {s.get('alarms')}")
-        start = plan.start_class(s["actual"], self.cfg)
-        tube = plan.tube_check(s["actual"], s.get("joints"), self.cfg)
-        if tube:
-            raise refuse("PRECHECK_TUBE", "; ".join(tube))
+    def stage_check(self):
+        """Stage connected and Insert out of the furnace. Return the stage position."""
         pos, raw = self.B.stage_state()
         if not raw.get("connected", True):
             raise refuse("PRECHECK_STAGE", "stage not connected")
@@ -1055,12 +1060,10 @@ class Transfer:
                 "PRECHECK_INSERT",
                 f"insert {pos.get('insert')} rot: crucible not out of the furnace",
             )
-        out_ok, _ = self.stage_is_out(pos)
-        in_ok, _ = self.stage_is_in(pos)
-        if not (out_ok or in_ok):
-            raise refuse("PRECHECK_STAGE_POS", f"stage neither in nor out: {pos}")
-        if start == "look" and not in_ok and direction != "to-tray":
-            raise refuse("PRECHECK_STAGE_POS", "arm at the tray look pose with the stage out")
+        return pos
+
+    def furnace_check(self):
+        """Furnace read and not over max_c. Return the temperature."""
         f = self.B.furnace()
         pv = f.get("pv_c")
         if not f.get("connected") or pv is None:
@@ -1071,6 +1074,25 @@ class Transfer:
             raise refuse(
                 "PRECHECK_FURNACE_HOT", f"furnace {pv} C over {self.cfg.furnace['max_c']} C"
             )
+        return pv
+
+    def precheck(self, direction):
+        """Read-only start check. Return (start, stage_out)."""
+        s = self.B.state()
+        if s.get("alarms") or s.get("robot_error"):
+            raise refuse("PRECHECK_ALARM", f"controller alarm: {s.get('alarms')}")
+        start = plan.start_class(s["actual"], self.cfg)
+        tube = plan.tube_check(s["actual"], s.get("joints"), self.cfg)
+        if tube:
+            raise refuse("PRECHECK_TUBE", "; ".join(tube))
+        pos = self.stage_check()
+        out_ok, _ = self.stage_is_out(pos)
+        in_ok, _ = self.stage_is_in(pos)
+        if not (out_ok or in_ok):
+            raise refuse("PRECHECK_STAGE_POS", f"stage neither in nor out: {pos}")
+        if start == "look" and not in_ok and direction != "to-tray":
+            raise refuse("PRECHECK_STAGE_POS", "arm at the tray look pose with the stage out")
+        pv = self.furnace_check()
         if self.st.get("foreign_at") == "cup" or self.st.get("chip_at") == "cup":
             raise refuse("PRECHECK_HELD", "state says a chip is on the cup: use resume")
         reads = self.gauge(1)
@@ -1202,18 +1224,87 @@ class Transfer:
             self.end_arm()
         return result
 
+    def reach_check(self, place):
+        """Read-only checks before a resume reaches into the trench: alarm, Insert, furnace,
+        and for a place, a chip in the trench by the record. Refuse before any device change."""
+        s = self.B.state()
+        if s.get("alarms") or s.get("robot_error"):
+            raise refuse("PRECHECK_ALARM", f"controller alarm: {s.get('alarms')}")
+        self.stage_check()
+        self.furnace_check()
+        if place and "trench" in (self.st.get("chip_at"), self.st.get("foreign_at")):
+            raise refuse("TRENCH_FULL", "state says a chip is in the trench already; chip held")
+
+    def held_to_tray(self, where, goal, out_ok, in_ok):
+        """A held chip that does not go to the trench: from the trench hover, PARK or the tray
+        look pose to a free tray place."""
+        r0 = float(self.cfg.arm["place_r"])
+        if where == "trench_hover" and out_ok:
+            self.trench_to_park(tuple(goal), r0)
+            self.hold_check("at PARK", self.gauge(2))
+            self.stage_in_then_route(lambda: self.park_to_look(held=True))
+        elif where == "park" and out_ok:
+            self.stage_in_then_route(lambda: self.park_to_look(held=True))
+        elif where == "park" and in_ok:
+            self.park_to_look(held=True)
+        elif where != "look":
+            raise Stop(
+                "RESUME_NOT_SAFE",
+                f"held chip at {where} (stage out {out_ok}, in {in_ok}): no path to the tray",
+            )
+        return self.drop_on_tray()
+
     def resume(self, run):
-        """Continue a stopped run from a safe pose; anything else stops with RESUME_NOT_SAFE."""
+        """Continue a stopped run from a safe pose; anything else stops with RESUME_NOT_SAFE.
+
+        A chip is on the cup when the record says so or the gauge reads under present_hpa. Our
+        chip continues the stopped command. Another chip, or a chip without a record, goes to a
+        free tray place whatever the command was."""
         cmd, phase, goal = run.get("cmd"), run.get("phase"), run.get("goal")
-        r0, hold = float(self.cfg.arm["place_r"]), float(self.cfg.vacuum["hold_hpa"])
-        self.take_enable()
-        p = self.pose()
-        self.held = held = max(self.gauge(2)) < hold
-        if self.st.get("foreign_at") == "cup" and held:
+        r0 = float(self.cfg.arm["place_r"])
+        s = self.B.state()
+        p = list(s["actual"])
+        first = (s.get("pressure") or {}).get("gauge_hpa")
+        reads = ([first] if first is not None else []) + self.gauge(1)
+        recorded = self.on_cup_record()
+        if recorded and self.free_air(reads):
+            raise Stop(
+                "CHIP_LOST",
+                f"the record puts a chip on the cup, but the cup reads free air: {reads}",
+            )
+        held = recorded or self.present(reads)
+        if not held and not self.free_air(reads):
+            raise Stop(
+                "CUP_UNCLEAR",
+                f"cup reads {reads}: neither free air nor a chip; suction kept as it is",
+            )
+        if held and self.st.get("foreign_at") == "cup":
+            who = "foreign"
             self.foreign = dict(self.st.get("foreign_held") or {"owner": self.o.foreign_owner})
+        elif held and self.st.get("chip_at") != "cup":
+            who = "unknown"
+            self.foreign = {"owner": "unknown", "kind": "unknown", "why": {"by": "no record"}}
+            self.st["foreign_at"], self.st["foreign_held"] = "cup", dict(self.foreign)
+            self.save()
+        else:
+            who = "ours" if held else None
         where = plan.pose_class(p, self.cfg, goal)
         out_ok, pos = self.stage_is_out()
-        self.note("resume", cmd=cmd, phase=phase, pose=p, where=where, held=held, stage=pos)
+        in_ok, _ = self.stage_is_in(pos)
+        self.note(
+            "resume", cmd=cmd, phase=phase, pose=p, where=where, chip=who, gauge=reads, stage=pos
+        )
+        to_trench = who == "ours" and cmd == "to-crucible" and where in ("trench_hover", "park")
+        if to_trench and not (where == "trench_hover" and self.o.back_to_tray):
+            self.reach_check(place=True)
+        elif not held and cmd == "to-tray" and where == "trench_hover":
+            self.reach_check(place=False)
+        self.take_enable()
+        self.held = held
+        if who in ("foreign", "unknown"):
+            result = {"to_tray": self.held_to_tray(where, goal, out_ok, in_ok), "chip": who}
+            self.end_arm()
+            return result
         if cmd == "to-crucible" and held and where == "trench_hover" and out_ok:
             if self.o.back_to_tray:
                 self.trench_to_park(tuple(goal), r0)
@@ -1229,6 +1320,8 @@ class Transfer:
             if not out_ok:
                 self.stage_out_with_route(lambda: None)
             det, reg_needed = self.reference("ref_place_resume")
+            if det.get("chip"):
+                raise Stop("TRENCH_FULL", "a chip is in the trench already; chip held at PARK")
             goal = plan.place_goal(
                 self.registration(det, reg_needed, "reg_resume")["centre"], self.cfg
             )
@@ -1295,6 +1388,25 @@ def transfer_body(cmd):
     return body
 
 
+def release_after_stop(run):
+    """Suction off after a stop only when nothing is on the cup.
+
+    A chip that the run holds, that the record puts on the cup, or that the gauge does not
+    show as free air (2 reads) keeps the suction on; the run then counts it as held."""
+    if run.held or run.on_cup_record():
+        run.held = True
+        return
+    try:
+        reads = run.gauge(2)
+    except Stop:
+        reads = None
+    if reads is None or not run.free_air(reads):
+        run.held = True
+        run.note("suction kept on after the stop: the cup does not read free air", gauge=reads)
+        return
+    run.suction(False)
+
+
 def execute(run, cmd, body=None):
     """Run the command body to its end. Return (exit code, summary)."""
     from .stop import EXIT_OK, EXIT_REFUSED, EXIT_STOPPED, EXIT_UNSAFE
@@ -1310,8 +1422,8 @@ def execute(run, cmd, body=None):
         run.note("STOPPED, no further move", code=stop.code, message=stop.message)
         if not stop.refused:
             try:
-                if not run.held and "robot" in run.took:
-                    run.suction(False)
+                if "robot" in run.took:
+                    release_after_stop(run)
                 s = run.B.state()
                 run.note(
                     "state after the stop",

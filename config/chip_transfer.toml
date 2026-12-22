@@ -57,6 +57,7 @@ seal_hpa = -400.0           # a touch under this keeps the chip
 hold_hpa = -350.0           # a held chip reads under this
 no_contact_hpa = -200.0     # over this nothing is under the cup
 free_air_min_hpa = -230.0   # suction on in free air reads over this
+present_hpa = -280.0        # a chip is on the cup under this (free air -160..-190, minus 100)
 vented_hpa = -25.0          # suction off: the cup has no vacuum over this
 start_max_hpa = -60.0       # the cup must read over this before a run
 drop_hpa = 60.0             # trench seal: gauge drop from free air

@@ -256,9 +256,14 @@ Other start checks:
 
 ### Stops
 
-- A stop sends no further move. The script reads the state. When the cup holds no chip, it also turns off the suction and releases the stage and vision leases that it took. The robot lease stays held.
+- A stop sends no further move. The script reads the state. The script turns off the suction and releases the stage and vision leases that it took only when the cup reads free air on 2 reads and the chip record puts no chip on the cup. Otherwise the suction stays on, and the summary gives `held` `true`. The robot lease stays held.
 - `stop.code` gives the reason. `stop.resume_allowed` is `true` when the arm waits at a pose that `resume` can continue from.
-- `resume` reads the pose, the held chip and the stage, and continues the stopped command. When no resume path fits, it stops with `RESUME_NOT_SAFE`.
+- `resume` reads the pose, the line pressure, the chip record and the stage. A chip is on the cup when the record puts a chip there, or when 2 reads are under `present_hpa` (-280 hPa).
+  - Our chip continues the stopped command.
+  - A chip that is not ours, or a chip without a record, goes to a free tray place, whatever the stopped command was. A chip without a record goes into the chip record as `unknown`.
+  - The record puts a chip on the cup, but the cup reads free air: `CHIP_LOST`. The cup reads neither free air nor a chip: `CUP_UNCLEAR`. The script sends no command in both cases.
+- Before `resume` reaches into the trench, it does the alarm, Insert and furnace start checks. Before a place, it refuses with `TRENCH_FULL` when the chip record shows a chip in the trench. It stops with `TRENCH_FULL` when the trench camera sees a chip in the trench before the place.
+- When no resume path fits, `resume` stops with `RESUME_NOT_SAFE`.
 
 ## Deploy
 
@@ -305,6 +310,7 @@ sudo -n /opt/mg400/scripts/bench/web_deploy.py --title "Console layout fix" --pu
 | `NO_PATH` | No tray chip has a pick path that keeps the joint guards. The arm is at the tray look pose | Move chips farther from the robot base, then run again |
 | `PATH_CHECK` | The joint-guard check cannot run, for example without the `twin-collision` asset | Install the asset. Run the installed copy as root |
 | `RESUME_NOT_SAFE` | No resume path from this pose | A person must look at the arm. Tell the owner |
+| `CHIP_LOST`, `CUP_UNCLEAR` | The line pressure does not show clearly whether a chip is on the cup, or it does not agree with the chip record | A person must look at the cup. Tell the owner |
 
 ## Limits
 

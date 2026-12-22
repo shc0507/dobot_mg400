@@ -388,6 +388,171 @@ def test_resume_refuses_when_nothing_stopped(tmp_path):
     assert (code, summary["stop"]["code"]) == (1, "RESUME_NOTHING")
 
 
+PARK_POSE = (291.6, -70.49, 125.0, -90.0)
+STAGE_OUT = {"bottom": 0.1101, "top": 0.2854, "insert": 0.001}
+
+
+def resumed(run, tmp_path, name="r2", **options):
+    return transfer.Transfer(
+        CFG,
+        run.B,
+        run.tray,
+        run.T,
+        run.store,
+        tmp_path / name,
+        transfer.Options(CFG, **options),
+        echo=lambda t: None,
+    )
+
+
+def hold_on_cup(bench, trace):
+    """A chip on the cup with the suction on; the gauge gives the trace, one value per read."""
+    bench.vacuum("suck")
+    bench.sealed = True
+    bench.tray_held = ({"xy": None, "size": [3.49, 12.46], "yaw_deg": 0.0}, (0.0, 0.0))
+    bench.gauge_trace = list(trace)
+
+
+def vacuum_poses(bench):
+    """Record the arm pose of each vacuum command."""
+    sent, original = [], bench.vacuum
+
+    def vacuum(operation):
+        sent.append((operation, bench.pose))
+        return original(operation)
+
+    bench.vacuum = vacuum
+    return sent
+
+
+def stopped_state(cmd, phase, code, **extra):
+    return {
+        "chip_at": "tray",
+        "chip": {"size": [3.48, 12.21], "tray_xy": [-17.0, -246.0]},
+        "run": {
+            "cmd": cmd,
+            "phase": phase,
+            "goal": [375.964, -90.271],
+            "stopped": {"code": code, "message": code, "resume": False},
+        },
+        "kept_enabled": True,
+        **extra,
+    }
+
+
+def test_resume_replay_weak_foreign_hold_at_park_goes_to_the_tray(tmp_path):
+    # The 2026-12-22 stop: foreign chip on the cup at PARK, stage out, HOLD_LOST at -338 hPa.
+    foreign = {
+        "size_camera4": [3.49, 12.46],
+        "trench_xy": [378.82, -91.66],
+        "owner": "unknown",
+        "why": {"by": "trench chip while ours was held"},
+        "seal_z": 13.1,
+        "at": "cup",
+    }
+    state = stopped_state(
+        "to-crucible", "recover_foreign", "HOLD_LOST", foreign_at="cup", foreign_held=foreign
+    )
+    run, bench, trench, store = make(tmp_path, state, pose=PARK_POSE, stage=dict(STAGE_OUT))
+    hold_on_cup(bench, [-338.0, -362.0])
+    sent = vacuum_poses(bench)
+    code, summary = transfer.execute(run, "resume")
+    assert code == 0, summary
+    assert summary["result"]["chip"] == "foreign"
+    assert store.state["chip_at"] == "tray"  # ours unchanged
+    (chip,) = store.state["foreign_chips"]
+    assert chip["at"] == "tray" and chip["trench_xy"] == [378.82, -91.66]
+    assert "foreign_at" not in store.state
+    assert [s for s in sent if s[0] == "off"], sent
+    assert all(pose[1] < -150 for op, pose in sent if op == "off")  # never off at PARK
+    assert not [m for m in bench.moves if m["to"][2] < 40 and m["to"][0] > 300]  # no trench
+
+
+def test_resume_puts_an_unrecorded_chip_on_the_tray_as_unknown(tmp_path):
+    state = stopped_state("to-tray", "recover", "NO_SEAL_TRENCH")
+    run, bench, trench, store = make(tmp_path, state, pose=PARK_POSE, stage=dict(STAGE_OUT))
+    hold_on_cup(bench, [-600.0])
+    code, summary = transfer.execute(run, "resume")
+    assert code == 0, summary
+    assert summary["result"]["chip"] == "unknown"
+    (chip,) = store.state["foreign_chips"]
+    assert (chip["kind"], chip["owner"], chip["at"]) == ("unknown", "unknown", "tray")
+    assert store.state["chip_at"] == "tray"
+
+
+def test_resume_with_the_record_on_the_cup_and_free_air_stops_as_lost(tmp_path):
+    state = stopped_state("to-crucible", "recover_foreign", "HOLD_LOST", foreign_at="cup")
+    run, bench, *_ = make(tmp_path, state, pose=PARK_POSE, stage=dict(STAGE_OUT))
+    bench.vacuum("suck")  # free air
+    sent = vacuum_poses(bench)
+    code, summary = transfer.execute(run, "resume")
+    assert (code, summary["stop"]["code"]) == (3, "CHIP_LOST")
+    assert sent == [] and bench.moves == []
+
+
+def test_stop_keeps_the_suction_unless_the_cup_reads_free_air(tmp_path):
+    run, bench, *_ = make(tmp_path)
+    run.took.add("robot")
+    hold_on_cup(bench, [-300.0])  # weak, not recorded, run.held False
+    sent = vacuum_poses(bench)
+    transfer.release_after_stop(run)
+    assert sent == [] and run.held is True
+    run, bench, *_ = make(tmp_path / "free")
+    run.took.add("robot")
+    bench.vacuum("suck")  # free air, nothing on the cup
+    sent = vacuum_poses(bench)
+    transfer.release_after_stop(run)
+    assert [op for op, _ in sent] == ["off"] and run.held is False
+
+
+def test_trench_full_then_resume_stops_without_a_place(tmp_path):
+    run, bench, trench, store = make(tmp_path, chip=sim.trench_chip(CFG), foreign_removal=False)
+    code, summary = transfer.execute(run, "to-crucible")
+    assert (code, summary["stop"]["code"], summary["stop"]["held"]) == (3, "TRENCH_FULL", True)
+    start = len(bench.moves)
+    sent = vacuum_poses(bench)
+    code, summary = transfer.execute(resumed(run, tmp_path), "resume")
+    assert (code, summary["stop"]["code"]) == (3, "TRENCH_FULL")
+    assert not [m for m in bench.moves[start:] if m["to"][2] < 100]
+    assert sent == [] and summary["stop"]["held"] is True
+
+
+def test_resume_into_the_trench_refuses_a_hot_furnace(tmp_path):
+    run, bench, trench, store = make(tmp_path)
+    trench.fail.add("held")
+    code, summary = transfer.execute(run, "to-crucible")
+    assert summary["stop"]["code"] == "HELD_READING"
+    trench.fail.clear()
+    bench.furnace_state["pv_c"] = 60.0
+    start = len(bench.moves)
+    sent = vacuum_poses(bench)
+    code, summary = transfer.execute(resumed(run, tmp_path), "resume")
+    assert (code, summary["stop"]["code"]) == (1, "PRECHECK_FURNACE_HOT")
+    assert bench.moves[start:] == [] and sent == []
+    bench.furnace_state["pv_c"] = 22.0
+    code, summary = transfer.execute(resumed(run, tmp_path, "r3"), "resume")
+    assert (code, summary["chip_at"]) == (0, "trench"), summary
+
+
+def test_to_tray_cup_reading_stop_resumes_and_recovers(tmp_path):
+    state = {"chip_at": "trench", "chip": {"size": [3.4, 12.9]}}
+    run, bench, trench, store = make(tmp_path, state, chip=sim.trench_chip(CFG))
+    trench.fail.add("cup")
+    code, summary = transfer.execute(run, "to-tray")
+    assert (code, summary["stop"]["code"], summary["stop"]["resume_allowed"]) == (
+        3,
+        "CUP_READING",
+        True,
+    )
+    trench.fail.clear()
+    bench.furnace_state["pv_c"] = 60.0
+    code, summary = transfer.execute(resumed(run, tmp_path), "resume")
+    assert (code, summary["stop"]["code"]) == (1, "PRECHECK_FURNACE_HOT")
+    bench.furnace_state["pv_c"] = 22.0
+    code, summary = transfer.execute(resumed(run, tmp_path, "r3"), "resume")
+    assert (code, summary["chip_at"]) == (0, "tray"), summary
+
+
 def test_large_yaw_is_turned_out_with_either_sign(tmp_path):
     for sign in (1.0, -1.0):
         run, bench, trench, _ = make(tmp_path / str(sign))

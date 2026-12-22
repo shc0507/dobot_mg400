@@ -1,5 +1,5 @@
 #!/opt/mg400/.venv/bin/python
-"""Bench entrypoint: see src/orchestrator/chip_transfer/cli.py and docs/agent-cli.en.md."""
+"""Bench entrypoint: see src/orchestrator/chip_transfer/cli.py and docs/bench.en.md."""
 
 import sys
 from pathlib import Path

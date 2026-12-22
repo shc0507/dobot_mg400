@@ -149,46 +149,6 @@ The twin does not show all of the bench:
 
 To plan a move, use the collision tool of the twin authoring folder, outside the repository: `tools/pyc tools/collide.py line X0 Y0 Z0 R0 X1 Y1 Z1 R1`, `descend X Y R --top Z` (the flange Z of the first contact) and `pose X Y Z R`.
 
-## Chip transfer entrypoints
-
-The scripts in `scripts/bench/` transfer 1 chip between the tray and the crucible trench, and check tray picks. Each script does its work with 1 command. Every device request goes through `labctl`. The settings are in `config/chip_transfer.toml`. The wrist camera model and the tool offset come from `config/cameras/wrist.json`.
-
-| Command | Work |
-| --- | --- |
-| `arm_status.py` | Read-only status: alarm, enable state, lease, pose, joints, vacuum and line pressure, air tube, stage, furnace, chip record, and what blocks each command |
-| `chip_transfer.py to-crucible [--chip X,Y]` | A tray chip to the trench |
-| `chip_transfer.py to-tray` | The trench chip to a free tray place |
-| `chip_transfer.py resume` | Continue a stopped run from a safe pose |
-| `chip_transfer.py finish` | The work is over: disable the arm and release the robot |
-| `pick_check.py [--count N]` | Picks and puts on the tray, with a look after each put |
-
-Run a script from the checkout with `uv run python scripts/bench/<script>.py`, or run the installed copy with `sudo -n /opt/mg400/scripts/bench/<script>.py`.
-
-Rules of each run:
-
-- Before the first move of the work, the script sets the controller collision detection to level 5. The arm then stays enabled and the robot lease stays held between runs. `finish`, or the `--finish` option, disables the arm and releases the robot 1 time at the end of the work.
-- Each move goes through `labctl robot move` with the twin check. Only vertical legs in 2 contact zones go without the check: over the trench at Z 40 or less, and over the tray at the hover height or less. The script refuses all other moves without the check, a speed over 20 and a Z under 11.5.
-- The held chip is released at flange Z 22.7 on the tray and at flange Z 13.2 in the trench. The place target in the trench is 0.10 mm +Y of the centre line.
-- The stage moves 1 axis at a time. While the arm is on the tray side of the route, bottom stays at 0.6 rot or more. With a chip in the trench, the stage moves at 0.4 rot/s, else at 0.6 rot/s.
-- After each stage-out, the trench camera compares the crucible with the last reference. The wrist camera registers the trench again when the near corners moved more than 5 px.
-- A trench chip that is not ours goes to a free tray place first. The chip record then lists it as foreign. When the script cannot tell whose chip it is, it stops with `CHIP_UNKNOWN`. The owner then gives `--trench-chip ours` or `--trench-chip foreign`.
-- The start pose is compared by X, Y and Z. R (J4) is not compared while the cup is empty. The trench camera measures the yaw of a held chip, and a turn of R corrects it.
-- The precheck refuses the start when: the controller has an alarm; the arm is not at the tray look pose or PARK; J4 is beyond 110 degrees; the arm is over the tray at x -90 or less (the air tube catches on the posts); the stage is neither in nor out; Insert is over 0.05 rot; the furnace reads over 50 C or gives no reading; the cup has vacuum; or the chip record shows a chip on the cup.
-
-Output and records:
-
-- Each device request is printed as `> labctl ...`. The last line is 1 JSON object with `ok`, `outcome` (`done`, `refused`, `stopped`), `chip_at`, `result`, `result_dir`, `stop` (`code`, `message`, `resume_allowed`, `held`, `safe_state_verified`) and `timing_s` (the time of each phase and the total).
-- Exit codes: 0 done; 1 refused before any change; 2 usage error; 3 stopped, and the safe state was read back; 4 stopped, and the safe state is not verified (a person must look).
-- Each run writes `log.json`, `calls.jsonl` (1 line for each request, with its duration), `result.json` and the camera frames to `result_dir`, under `/home/olares/console-work/mark/investigations/bench-runs/<script>/<time>/`. The chip record `state.json` and the result list `results.jsonl` are in `bench-runs/chip_transfer/`.
-- `--dry-run` reads the live robot, stage and furnace state, simulates the sequence from that state, and prints the moves. It sends no command. `--sim` uses only the simulator.
-- A file named `STOP` in the `result_dir` of `pick_check.py` ends the check before the next chip.
-
-Limits:
-
-- The trench camera measurement is `src/vision/trench_camera/` ([vision guide](vision.en.md#trench-camera)). `[paths] trench_camera` gives its settings file. When the value is empty or the base frame asset `trench-camera-base` is missing, `to-crucible`, `to-tray` and `resume` refuse with `TRENCH_CAMERA_NOT_INSTALLED`. A settings file that does not load gives `TRENCH_CAMERA_CONFIG`.
-- The twin does not show the vacuum air tube or the gas tube. The path in `[trench.approach]` keeps the arm high over the gas tube.
-- The simulator checks the order of the steps, the refusals and the joint guards. It does not check obstacles, camera readings or seals.
-
 ## Output and exit codes
 
 A command result:
@@ -219,55 +179,7 @@ A refusal:
 
 ## Bench entrypoints
 
-The scripts in `scripts/bench/` do 1 class of bench operation each, with fixed steps and checked arguments. Use them in place of one-off scripts. They do not replace the owner's approval. Heating, gas flow and deployment still need the owner's yes for each run.
-
-- Run them as root from the deployed checkout: `sudo -n /opt/mg400/scripts/bench/<name>.py ...`. They use `/usr/bin/python3` and the standard library, like `labctl`.
-- They operate devices only through `labctl` and the services. The services keep their caps, leases and Stop.
-- The script prints each command that it runs as `> COMMAND`. The last line of stdout is 1 JSON object with `ok`, `outcome`, `message` and `result_dir`.
-- `--dry-run` runs the read-only checks and prints the changing commands without sending them.
-- `--session NAME` sets the `labctl` session. The default is `bench-<name>`, for example `bench-gas-run`.
-- The result folder is `/home/olares/console-work/mark/investigations/bench-runs/<name>/<New York time>/`. Deploy runs use `deployments/` in place of `investigations/`. The folder holds `run.log`, `calls.jsonl` (each command with its raw output) and `result.json`.
-
-| Script | Effect |
-| --- | --- |
-| `status.py` | Read-only. `labctl all state`, the service units and the Console commit. No lease |
-| `gas_check.py` | Opens no gas. Take the furnace, `connect_flow` (relay board probe and `RFS` full scale), `set_gas_valve open=false` on Gas 1 to 3 (no change; checks the relay echo), `inspect_gas_flow` on Gas 1 to 3, link counts, release. Refuses when a gas target is above 0 or a valve is open |
-| `gas_run.py --gas 1 --step 50sccm:60 [--step 10%:30 ...]` | Flow steps on 1 gas of a stopped furnace, with a watchdog. Then close and check zero flow |
-| `heat_run.py --target C --ramp C_PER_MIN --hold MIN [--margin C] [--cool-min MIN]` | 1 native sequence step with a watchdog, 1 stop at the end, release, cooling reads |
-| `furnace_deploy.py --title TEXT --purpose TEXT` | Fast-forward `/opt/mg400` to `origin/main` and restart `mg400-furnace` 1 time |
-| `web_deploy.py --title TEXT --purpose TEXT` | Fast-forward `/opt/mg400` to `origin/main` and restart the main Console (`labctl restart orch`) 1 time |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | Done, or a dry run passed its checks |
-| 1 | Refused: a check failed before a change, or a read failed |
-| 2 | Usage error, for example a value above a cap |
-| 3 | A watchdog stopped the run. The safe state is verified |
-| 4 | The safe state or the deployment is not verified. A person must check the equipment |
-
-### Gas run
-
-- The script accepts only Gas 1 (O2). Gas 2 (H2) and Gas 3 (Ar) have no cylinder. Change the set `GAS_CONNECTED` in `benchlib.py` only through a reviewed change.
-- A step is `FLOW:SECONDS`. `FLOW` is in sccm (`50sccm`) or in percent of full scale (`10%`). A setpoint is from 2 % to 100 % of the channel's full scale. In sccm, it is at most the full scale that the channel reports. A step lasts 5 to 1800 s. A run has at most 10 steps and lasts at most 3600 s.
-- Before the first command, the furnace must be stopped and unlocked, with no fault and no sequence. The lease must be free. The gas port must be connected, and the relay board must answer. All gas targets must be 0, and no valve can be open. After `take`, the channel must read a measured flow from -2 % to 2 %. If the gas port is not connected, run `gas_check.py` first.
-- The watchdog reads the flow every 3 s. It closes the gas immediately on a failed call, a fault or lock, a furnace that is no longer stopped, a flow that is not measured, an MFC status other than `N`, `A` or `Z`, a flow more than 10 points above the setpoint, or a flow below 1/5 of the setpoint after it reached 1/2.
-- Close: `set_gas_flow` 0, then `set_gas_valve open=false` with the relay echo. If a close command fails, the script sends 1 `labctl furnace gas-off CHANNEL`. Then the flow must read from -2 % to 2 % on 2 reads in sequence within 60 s. Then the script releases the lease.
-
-### Heat run
-
-- The target and the ramp must be within the native caps that `labctl furnace describe` gives. The hold is at most 1440 min.
-- Before the first command, the furnace must be idle as for a gas run, the controller link must be connected, and PV must be below the target. The script sends no gas command.
-- The watchdog reads the state every 2 s. It sends 1 `labctl furnace stop` on a fault or lock, a controller link that is not connected, 3 failed reads in sequence, PV above target + margin (default 10 C), a rise over 60 s faster than the larger of 2 x ramp and ramp + 5 C/min, a sequence that stops or fails, no hold after 1.5 x the ramp time + 15 min, or no completion 15 min after the hold time.
-- After a native completion, the script also sends 1 `labctl furnace stop`. Then it releases the lease and reads PV every 10 s for `--cool-min` minutes (default 5).
-
-### Deploy
-
-- Checks: the unit runs from `/opt/mg400`. `/opt/mg400` has no changed files. `origin/main` fast-forwards `HEAD`. The range changes no file that needs `deploy/install.py`: `pyproject.toml`, `uv.lock`, `config/systemd/`, `config/udev/`, `config/proxy/`, `config/assets.toml`, `deploy/install.py` and `deploy/go2rtc/`. For such a range, use the full update in [Host deployment](deploy.en.md#installation-and-updates).
-- `furnace_deploy.py` also requires an idle furnace as for a gas run: lease free, gas targets 0, no valve open. `web_deploy.py` requires no run, no held device, a robot that is not busy and not running, and a stage that is not busy.
-- The device check runs again after `git switch`, immediately before the restart. If it fails, the script switches back.
-- The restart is `labctl restart furnace` or `labctl restart orch`, never with `--force`. The furnace deploy never connects the gas port. The restart closes the gas port, and it stays closed. Neither script restarts the test Console 8082.
-- Verification for the furnace, within 90 s: a new `instance`, unlocked, no fault, `controller_link` connected and an advancing `sample_time`. Verification for the Console, within 300 s: a new process, `/lab/` HTTP 200, the new Console commit, and unchanged `mg400-twin-test` and `mg400-furnace` processes.
-- After verification, the script appends the entry to Mark's dated backend log in `/home/olares/`: America/New_York time, `Author: Mark`, commits, instances or processes, and recovery. `--title` and `--purpose` give the title and the purpose.
+The scripts in `scripts/bench/` run bench operations with fixed steps and checked arguments: status reads, gas check, gas run, heat run, chip transfer, tray pick check, and the furnace and Console deploys. They send every device request through `labctl`. Run them as `sudo -n /opt/mg400/scripts/bench/<name>.py`. See [Bench entrypoints](bench.en.md).
 
 ## Limitations
 

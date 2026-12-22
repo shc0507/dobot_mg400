@@ -43,6 +43,7 @@ Before hardware operation, read the prerequisites and Stop instructions in the r
 | Chip detection, tray geometry, and camera calibration | [Vision](docs/vision.en.md) |
 | Recipes, runs, chip records, and simulated execution | [Orchestrator](docs/orchestrator.en.md) |
 | Terminal operation and diagnostics | [Agent CLI](docs/agent-cli.en.md) |
+| Bench scripts for gas, heating, chip transfer and deployment | [Bench entrypoints](docs/bench.en.md) |
 
 ## Connect an external agent
 

@@ -100,6 +100,7 @@ The paths below are relative to Mark's directory.
 - Before deployment, reconcile service `instance`, Console `boot_id`, client identity, `control_epoch`, and stage `reference_revision` where used.
 - Keep missing identities explicit. Never infer continuity across a restart or a stage reference change.
 - Read [deployment](docs/deploy.en.md) for installation and [Agent CLI](docs/agent-cli.en.md) before using `sudo labctl <device> ...`.
+- Read [Bench entrypoints](docs/bench.en.md) before running a script in `scripts/bench/`. Heating, gas flow, deployment and arm motion need the owner's yes for each run.
 
 ## Device operation boundaries
 
@@ -246,7 +247,7 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Simulator | `src/mg400/sim/` | `test_mg400_sim.py`, `sim_mg400.py`, `test_web_keyboard_integration.py`, `test_robot_service_e2e.py` | [development.md](docs/development.md#离线机器人模拟器) |
 | Vision localizer | `src/vision/localizer.py` | `test_vision_localizer.py` | Module docstrings |
 | Console screenshots | `scripts/console_shots.py` | `test_console_shots.py` | Module docstring |
-| Bench entrypoints: status, gas check, gas run, heat run, furnace and Console deploy | `scripts/bench/` | `test_bench_scripts.py` | [agent-cli.md](docs/agent-cli.md#实验台入口脚本) |
+| Bench entrypoints: status, gas check, gas run, heat run, furnace and Console deploy | `scripts/bench/` | `test_bench_scripts.py` | [bench.md](docs/bench.md) |
 | Repository checks: CI test selection, doc pairs, file limits | `scripts/select_tests.py`, `scripts/check_doc_pairs.py` | `test_select_tests.py`, `test_doc_pairs.py`, `test_repo_files.py` | This section, [ADR 0007](docs/adr/0007-bilingual-documentation.en.md), [ADR 0004](docs/adr/0004-large-files-and-assets.en.md) |
 | Detector evaluation | `scripts/vision_eval.py` | `test_vision_eval.py` | [vision.md](docs/vision.md#检测模型评估) |
 | Vision service | `src/vision/service.py`, `frames.py`, `__main__.py` | `test_vision_service.py`, `contract_helpers.py` | [vision.md](docs/vision.md#路由与命令) |
@@ -270,7 +271,7 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Microscope recordings and furnace metadata | `src/furnace/recordings.py`, `video.py`, `src/microscope/service.py`, `src/orchestrator/skills/recording.py` | `test_furnace_recordings.py`, `test_furnace_video.py`, `test_furnace_local_run_sync.py`, `test_microscope_panel.py`, `test_orchestrator_recording.py` | [microscope.md](docs/microscope.md), [furnace.md](docs/furnace.md) |
 | Furnace run lifecycle and recovery | `src/furnace/service.py`, `state.py`, `sim.py` | `test_furnace_service.py`, `test_furnace_sim.py` | Module docstrings, [furnace lifecycle ADR](docs/adr/0005-furnace-lifecycle.en.md) |
 | Agent CLI (`labctl` device groups) | `src/orchestrator/agent.py`, `agent_cli.py`, `web/console.py`, `deploy/labctl` | `test_agent_cli.py`, `test_agent_cli_e2e.py`, `test_console.py`, `test_deploy_labctl.py` | [agent-cli.md](docs/agent-cli.md) |
-| Chip transfer, tray pick check and arm status entrypoints | `src/orchestrator/chip_transfer/`, `src/vision/chip_fit.py`, `scripts/bench/chip_transfer.py`, `pick_check.py`, `arm_status.py`, `config/chip_transfer.toml` | `test_chip_transfer.py`, `test_vision_chip_fit.py` | [agent-cli.md](docs/agent-cli.md#芯片转移入口) |
+| Chip transfer, tray pick check and arm status entrypoints | `src/orchestrator/chip_transfer/`, `src/vision/chip_fit.py`, `scripts/bench/chip_transfer.py`, `pick_check.py`, `arm_status.py`, `config/chip_transfer.toml` | `test_chip_transfer.py`, `test_vision_chip_fit.py` | [bench.md](docs/bench.md#芯片转移) |
 | Arm move collision check | `src/orchestrator/collision.py`, `agent_cli.py` (`robot move`), `config/assets.toml` (`twin-collision`) | `test_orchestrator_collision.py`, `test_agent_cli.py`, `fixtures/collision_world.json` | [agent-cli.md](docs/agent-cli.md#碰撞检查) |
 | Recipe orchestration and rehearsal | `src/orchestrator/`, `recipes/`, `deploy/labctl` | `test_orchestrator_*.py`, `test_recipe_tray_transfer.py`, `test_deploy_labctl.py` | [orchestrator.md](docs/orchestrator.md) |
 | Agent Connect access, commands, portal, sample state and read stream | `src/orchestrator/agent_connect/`, `scripts/agent_portal.py`, `src/orchestrator/web/workspaces/agent_connect.py`, `static/console/agent-connect.*` | `test_agent_connect*.py`, `test_console_agent_connect.mjs`, `test_console_agent_control.mjs`, `test_console_agent_commands.mjs`, `test_dashboard_passport.py`, `test_console.py` | [Agent Connect](docs/agent-connect.md) |

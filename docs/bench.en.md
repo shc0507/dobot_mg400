@@ -228,10 +228,14 @@ Other options of `chip_transfer.py`:
   - `offset_after_vent` and `offset_after_lift`: the (X, Y) offsets from the trench centre in mm. +Y points toward the +Y rim.
   - `release_shift_y`: `offset_after_vent` minus `held_offset_y`, in Y only.
   - `lift_shift`: `offset_after_lift` minus `offset_after_vent`, as X, Y and yaw.
-  - When the frame after the vent fails, the script notes it and continues. `offset_after_vent`, `release_shift_y` and `lift_shift` are then `null`.
+  - `after_vent_status` and `after_lift_status`: `ok`, or why the frame gives no offset.
+  - A fit is a chip only when its width and length are inside `chip_width` and `chip_length` of `[trench]`, and no gap to a rim, the step or the near end is negative. With the cup still on the chip, the fit often finds the cup or the air tube: it is then `not valid`.
+  - When the frame after the vent fails, finds no chip or is not valid, the script notes it and continues. `offset_after_vent`, `release_shift_y` and `lift_shift` are then `null`.
 - The stage moves 1 axis at a time. While the arm is on the tray side of the route, bottom stays at 0.6 rot or more. With a chip in the trench, the stage moves at 0.4 rot/s, else at 0.6 rot/s.
 - After each stage-out, the trench camera compares the crucible with the last reference. The wrist camera registers the trench again when the near corners moved more than 5 px.
 - A trench chip that is not ours goes to a free tray place first. The chip record then lists it as foreign. When the script cannot tell whose chip it is, it stops with `CHIP_UNKNOWN`.
+  - The script compares the trench chip with the trench camera size from our last place, and with the place position (`[foreign]` tolerances).
+  - Without a trench camera size, it uses the wrist camera size from the tray, with both length tolerances wider by `wrist_length_extra_mm` (1.5 mm). The trench camera measures a chip 1.3 to 2 mm shorter than the wrist camera.
 - The script compares the start pose by X, Y and Z. It does not compare R (J4) while the cup is empty. The trench camera measures the yaw of a held chip, and a turn of R corrects it.
 - A file named `STOP` in the result folder of `pick_check.py` ends the check before the next chip.
 - Before a tray pick, the script checks the whole pick path with the MG400 joint guards of `labctl robot move`. The check has 4 parts: the approach, the touch leg down, the lift to the hover, and the first leg after the lift.
@@ -249,7 +253,7 @@ The script judges a held chip by the line pressure over a hold window: `hold_rea
 | Weak | Steady, median from `hold_hpa` up to the floor | Carry: all arm moves at `weak_speed` (5) or less, and no stage move while the arm moves |
 | Lost | 1 read or more over `hold_floor_hpa` (-220 hPa). Free air reads -157 to -190 hPa | Stop with `HOLD_LOST`. The suction stays on |
 | Noisy | Scatter around the line fit over `hold_noise_hpa` (15 hPa) | Put the chip at the nearest safe place, as below |
-| Falling | The window rises toward 0 faster than `hold_slope_hpa_s` (30 hPa/s), or its median is more than `hold_rise_hpa` (40 hPa) over the best median of this hold | Put the chip at the nearest safe place, as below |
+| Falling | The window rises toward 0 faster than `hold_slope_hpa_s` (30 hPa/s). Or the median rose more than `hold_step_hpa` (20 hPa) since the last window and also in the interval before. Or it rose more than 20 hPa to within `hold_margin_hpa` (30 hPa) of the floor. One step to a new steady level away from the floor is not falling | Put the chip at the nearest safe place, as below |
 
 Steady means: not lost, not noisy and not falling. Until the first window of a hold, the script carries the chip as weak.
 

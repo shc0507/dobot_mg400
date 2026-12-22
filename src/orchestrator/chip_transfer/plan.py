@@ -180,29 +180,42 @@ def drop_place(chips, cfg):
 
 
 def classify_trench_chip(chip, record, chip_at, cfg, told=None):
-    """'ours', 'foreign' or 'unknown' for the trench chip, against the recorded chip of ours."""
+    """'ours', 'foreign' or 'unknown' for the trench chip, against the recorded chip of ours.
+
+    The size comes from the trench camera result of our last place (record["result"]) when it
+    has one: the same camera, the normal tolerances. Else from the wrist camera size on the
+    tray (record["size"]), with the length tolerances wider by wrist_length_extra_mm: the
+    trench camera measures a chip about 1.3 to 2 mm shorter than the wrist camera."""
     if told in ("ours", "foreign"):
         return told, {"by": "owner"}
     if chip_at in ("tray", "cup"):
         return "foreign", {"by": f"our chip is recorded on the {chip_at}"}
-    if chip_at != "trench" or not record.get("size"):
+    placed = record.get("result") or {}
+    same_camera = placed.get("length") is not None and placed.get("width") is not None
+    if chip_at != "trench" or not (same_camera or record.get("size")):
         return "unknown", {"by": f"no record of our chip in the trench (chip_at {chip_at})"}
     f = cfg.foreign
-    width, length = sorted(float(v) for v in record["size"])
+    if same_camera:
+        width, length = float(placed["width"]), float(placed["length"])
+        extra = 0.0
+    else:
+        width, length = sorted(float(v) for v in record["size"])
+        extra = float(f["wrist_length_extra_mm"])
     dl, dw = abs(chip["length"] - length), abs(chip["width"] - width)
     pos = record.get("trench_xy")
     dp = None
     if pos:
         dp = math.hypot(chip["centre_arm"][0] - pos[0], chip["centre_arm"][1] - pos[1])
     why = {
+        "size_from": "trench camera" if same_camera else "wrist camera",
         "d_len": round(dl, 2),
         "d_wid": round(dw, 2),
         "d_pos": None if dp is None else round(dp, 2),
     }
-    if dl > f["length_diff_mm"] or dw > f["width_diff_mm"]:
+    if dl > f["length_diff_mm"] + extra or dw > f["width_diff_mm"]:
         return "foreign", why
     if (
-        dl <= f["ours_length_mm"]
+        dl <= f["ours_length_mm"] + extra
         and dw <= f["ours_width_mm"]
         and (dp is None or dp <= f["ours_position_mm"])
     ):
@@ -299,14 +312,18 @@ def start_class(pose, cfg):
     return where
 
 
-def hold_class(reads, times, best, cfg):
+def hold_class(reads, times, history, cfg):
     """Judge a held chip from a short window of gauge reads. Return (class, info).
 
     Classes: "lost" (a read over the floor: plain air or nearly so), "noisy" (scatter around
-    the line fit over the limit), "falling" (the trace rises toward 0: slope over the limit,
-    or the median over the best median since the seal by more than the rise limit), else
-    "sealed" (median under hold_hpa) or "weak" (stable between the floor and hold_hpa).
-    best: lowest window median of this hold so far, or None.
+    the line fit over the limit), "falling", else "sealed" (median under hold_hpa) or "weak"
+    (steady between the floor and hold_hpa).
+
+    Falling: the window rises toward 0 faster than hold_slope_hpa_s; or the median rose by
+    more than hold_step_hpa since the last window and also in the interval before (a rise
+    that continues); or it rose by more than hold_step_hpa to within hold_margin_hpa of the
+    floor. One step to a new steady level away from the floor is still a hold.
+    history: medians of the earlier windows of this hold, oldest first.
     """
     v = cfg.vacuum
     n = len(reads)
@@ -319,7 +336,9 @@ def hold_class(reads, times, best, cfg):
         slope = sum((t - tm) * (r - rm) for t, r in zip(times, reads, strict=True)) / sxx
         resid = [r - rm - slope * (t - tm) for t, r in zip(times, reads, strict=True)]
         noise = math.sqrt(sum(e * e for e in resid) / (n - 2))
-    rise = med - best if best is not None else 0.0
+    history = list(history or [])
+    rise = med - history[-1] if history else 0.0
+    rise_before = history[-1] - history[-2] if len(history) >= 2 else 0.0
     info = {
         "reads": [round(r, 1) for r in reads],
         "median": round(med, 1),
@@ -331,9 +350,32 @@ def hold_class(reads, times, best, cfg):
         return "lost", info
     if noise > float(v["hold_noise_hpa"]):
         return "noisy", info
-    if slope > float(v["hold_slope_hpa_s"]) or rise > float(v["hold_rise_hpa"]):
+    step, floor = float(v["hold_step_hpa"]), float(v["hold_floor_hpa"])
+    continuing = rise > step and rise_before > step
+    near_floor = rise > step and med > floor - float(v["hold_margin_hpa"])
+    if slope > float(v["hold_slope_hpa_s"]) or continuing or near_floor:
         return "falling", info
     return ("sealed" if med < float(v["hold_hpa"]) else "weak"), info
+
+
+def chip_fit_problems(fit, cfg):
+    """Why a trench camera chip fit is not a chip lying in the trench: [] when it is plausible.
+
+    A fit of the cup or the air tube in place of the chip is wider than a chip, runs past the
+    trench ends, or crosses the rims (negative gaps)."""
+    if not fit or fit.get("offset_from_trench_centre") is None:
+        return ["no chip"]
+    t, problems = cfg.trench, []
+    for key, (lo, hi) in (("width", t["chip_width"]), ("length", t["chip_length"])):
+        value = fit.get(key)
+        if value is None or not lo <= float(value) <= hi:
+            problems.append(f"{key} {value} outside {lo}..{hi} mm")
+    gaps = {f"rim {k}": v for k, v in (fit.get("gap_to_rims_mm") or {}).items()}
+    gaps.update({k: fit.get(f"gap_to_{k}_mm") for k in ("step", "near_end")})
+    for name, value in gaps.items():
+        if value is not None and float(value) < 0.0:
+            problems.append(f"gap to {name.replace('_', ' ')} {float(value):.2f} mm < 0")
+    return problems
 
 
 def release_shifts(held_y, vented, lifted, release_z):

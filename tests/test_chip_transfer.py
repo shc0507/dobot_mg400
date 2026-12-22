@@ -138,9 +138,31 @@ def test_classify_trench_chip():
     assert plan.classify_trench_chip(chip, ours, "trench", CFG)[0] == "ours"
     assert plan.classify_trench_chip(chip, ours, "tray", CFG)[0] == "foreign"
     assert plan.classify_trench_chip(chip, {"size": [3.4, 8.0]}, "trench", CFG)[0] == "foreign"
-    assert plan.classify_trench_chip(chip, {"size": [3.4, 10.9]}, "trench", CFG)[0] == "unknown"
+    # Wrist size only: the length tolerances are wider by wrist_length_extra_mm.
+    assert plan.classify_trench_chip(chip, {"size": [3.4, 10.9]}, "trench", CFG)[0] == "ours"
+    assert plan.classify_trench_chip(chip, {"size": [3.4, 9.4]}, "trench", CFG)[0] == "unknown"
     assert plan.classify_trench_chip(chip, {}, "unknown", CFG)[0] == "unknown"
     assert plan.classify_trench_chip(chip, {}, "unknown", CFG, told="ours")[0] == "ours"
+
+
+def test_classify_trench_chip_uses_the_trench_camera_size_of_our_place():
+    # 2026-12-22 test series 1, cycle 1: wrist size 3.45 x 12.2 on the tray, trench camera
+    # 3.05 x 10.19 at the place, 3.07 x 10.28 at the to-tray start, 0.30 mm away.
+    chip = sim.trench_chip(CFG, length=10.28, width=3.07)
+    pos = chip["centre_arm"]
+    placed = {"length": 10.19, "width": 3.05}
+    record = {"size": [3.45, 12.2], "result": placed, "trench_xy": [pos[0] + 0.3, pos[1]]}
+    kind, why = plan.classify_trench_chip(chip, record, "trench", CFG)
+    assert (kind, why["size_from"]) == ("ours", "trench camera")
+    # The same camera keeps the normal tolerances and the position check.
+    longer = {**record, "result": {"length": 12.2, "width": 3.05}}
+    assert plan.classify_trench_chip(chip, longer, "trench", CFG)[0] == "unknown"
+    moved = {**record, "trench_xy": [pos[0] + 3.0, pos[1]]}
+    assert plan.classify_trench_chip(chip, moved, "trench", CFG)[0] == "unknown"
+    # No trench size in the record (no chip found at the place): the wrist size, wider.
+    empty = {**record, "result": {"length": None, "width": None}}
+    kind, why = plan.classify_trench_chip(chip, empty, "trench", CFG)
+    assert (kind, why["size_from"]) == ("ours", "wrist camera")
 
 
 def test_thin_plan_and_cup_reach():
@@ -286,7 +308,7 @@ def test_foreign_round_while_ours_is_held(tmp_path):
 
 
 def test_unknown_trench_chip_stops_at_park(tmp_path):
-    chip = sim.trench_chip(CFG, length=10.9)
+    chip = sim.trench_chip(CFG, length=9.4)
     state = {"chip_at": "trench", "chip": {"size": [3.4, 12.9]}}
     run, bench, *_ = make(tmp_path, state, chip=chip)
     code, summary = transfer.execute(run, "to-tray")

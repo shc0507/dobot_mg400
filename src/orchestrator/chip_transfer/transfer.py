@@ -98,7 +98,7 @@ class Transfer:
         self.took = set()
         self.held = False
         self.putting_back = False
-        self.hold = {}  # this hold: best median, level, worst class; reset at each new hold
+        self.hold = {}  # this hold: window medians, level, failing; reset at each new hold
         self.foreign = None
         self.dragged = False
         self.at_mid = None
@@ -219,7 +219,7 @@ class Transfer:
 
     def new_hold(self):
         self.held = True
-        self.hold = {"best": None, "level": None, "checks": 0}
+        self.hold = {"medians": [], "level": None, "checks": 0}
 
     def weak_hold(self):
         """A held chip that is not judged sealed: legs at weak_speed, no stage overlap."""
@@ -234,11 +234,11 @@ class Transfer:
         window: (reads, times) already taken, in place of a new window."""
         reads, times = window or self.hold_window(first)
         h = self.hold
-        cls, info = plan.hold_class(reads, times, h.get("best"), self.cfg)
+        cls, info = plan.hold_class(reads, times, h.get("medians"), self.cfg)
         self.note("hold", where=where, cls=cls, **info)
         h["checks"] = h.get("checks", 0) + 1
+        h.setdefault("medians", []).append(info["median"])
         if cls in ("sealed", "weak"):
-            h["best"] = info["median"] if h.get("best") is None else min(h["best"], info["median"])
             if h.get("level") != "failing":
                 h["level"] = cls
             h.setdefault("first", {"where": where, "level": cls, "median": info["median"]})
@@ -887,19 +887,22 @@ class Transfer:
 
     def after_vent_frame(self):
         """1 trench camera frame with the cup still at the release height, after the vent.
-        A failure is noted and the place goes on."""
+        Return (fit or None, status). A failed, empty or implausible fit is noted, gives no
+        offset, and the place goes on."""
         path = self.out / "t_pl_vent.jpg"
         try:
             self.T.capture(path)
             v = self.T.verify(path, self.st["last_ref"])
         except Exception as error:  # noqa: BLE001 - a record only, never a stop
             self.note("after-vent frame failed", error=str(error)[:200])
-            return None
-        if not v or v.get("offset_from_trench_centre") is None:
-            self.note("after-vent frame: no chip found", result=v)
-            return None
+            return None, "failed"
+        problems = plan.chip_fit_problems(v, self.cfg)
+        if problems:
+            status = "no chip found" if problems == ["no chip"] else "not valid"
+            self.note(f"after-vent frame: {status}", problems=problems, result=v)
+            return None, f"{status}: " + "; ".join(problems)
         self.note("after-vent frame", **v)
-        return v
+        return v, "ok"
 
     def release_and_verify(self, place, r, held_y=None):
         self.mv((*place, self.o.release_z, r), 2, check=False)
@@ -909,12 +912,21 @@ class Transfer:
         vent_s = self.vent()
         self.held = False
         self.note("released", vent_s=vent_s)
-        vented = self.after_vent_frame()
+        vented, vent_status = self.after_vent_frame()
         self.mv((*place, float(self.cfg.trench["checked_low"]), r), 3, check=False)
         path = self.out / "t_pl_after.jpg"
         self.T.capture(path)
         result = self.T.verify(path, self.st["last_ref"])
-        result = {**result, **plan.release_shifts(held_y, vented, result, self.o.release_z)}
+        lift_problems = plan.chip_fit_problems(result, self.cfg)
+        lifted = None if lift_problems else result
+        result = {
+            **result,
+            **plan.release_shifts(held_y, vented, lifted, self.o.release_z),
+            "after_vent_status": vent_status,
+            "after_lift_status": "not valid: " + "; ".join(lift_problems)
+            if lift_problems
+            else "ok",
+        }
         self.trench_to_park(place, r)
         self.note("RESULT trench camera", **result)
         self.chip_at(
@@ -1372,8 +1384,9 @@ class Transfer:
         cls, info = plan.hold_class(reads, times, None, self.cfg)
         self.note("hold", where="at the resume start", cls=cls, **info)
         self.hold["checks"] = 1
+        self.hold["medians"].append(info["median"])
         if cls in ("sealed", "weak"):
-            self.hold.update(best=info["median"], level=cls)
+            self.hold.update(level=cls)
             self.hold["first"] = {"where": "resume", "level": cls, "median": info["median"]}
         elif cls in ("falling", "noisy"):
             self.hold.update(level="failing", failing={"where": "resume", "class": cls, **info})

@@ -48,6 +48,7 @@ class PickCheck(Transfer):
                         "yaw_deg": fitted["yaw_deg"],
                     }
                 )
+        self.note("chips", chips=[{"xy": c["xy"], "size": c["size"]} for c in out])
         return out, pose
 
     def usable(self, chip):
@@ -65,12 +66,21 @@ class PickCheck(Transfer):
             )
         )
 
-    def pick_put(self, chip, target, turn, r_look):
+    def candidates(self, usable, n, r_look):
+        """Usable chips from the n-th on, each with its goal, R and the pose after the lift."""
+        clear = float(self.cfg.tray["clear_z"])
+        offset = self.tray.model["tool"]["offset_xy_mm"]
+        k = n % len(usable)
+        for chip in usable[k:] + usable[:k]:
+            goal = plan.flange_for(chip["xy"], r_look, r_look, offset)
+            yield chip, goal, r_look, [(*goal, clear, r_look)]
+
+    def pick_put(self, chip, goal, legs, target, turn, r_look):
         cfg, t = self.cfg, self.cfg.tray
         hover, clear, release = float(t["hover_z"]), float(t["clear_z"]), float(t["release_z"])
         r = r_look
-        goal = plan.flange_for(chip["xy"], r, r_look, self.tray.model["tool"]["offset_xy_mm"])
-        self.mv((*goal, hover, r), 15)
+        for leg in legs:
+            self.mv(leg, 15)
         record = {
             "chip": chip["xy"],
             "size": chip["size"],
@@ -124,9 +134,9 @@ class PickCheck(Transfer):
                 usable = [c for c in chips if self.usable(c)]
                 if not usable:
                     raise Stop("NO_CHIP", "no usable chip on the tray")
-                chip = usable[n % len(usable)]
+                chip, goal, _, legs = self.approach(self.candidates(usable, n, pose[3]), pose)
                 target = plan.drop_place(chips, self.cfg)  # away from every chip, this one too
-                record = self.pick_put(chip, target, turns[n % len(turns)], pose[3])
+                record = self.pick_put(chip, goal, legs, target, turns[n % len(turns)], pose[3])
                 self.mv(
                     (self.cfg.look[0], self.cfg.look[1], float(self.cfg.tray["clear_z"]), pose[3]),
                     10,

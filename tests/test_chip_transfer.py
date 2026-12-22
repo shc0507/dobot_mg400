@@ -12,6 +12,15 @@ from orchestrator.chip_transfer.stop import Stop
 
 CFG = config.load()
 WORLD = "tests/fixtures/collision_world.json"
+NEAR = [-32.7, -197.4]  # a tray chip at reach 200.1 mm, just past reach_min
+
+
+@pytest.fixture(autouse=True)
+def twin_world(monkeypatch):
+    """The pick path check reads the joint tree from the collision world."""
+    from orchestrator import collision
+
+    monkeypatch.setattr(collision, "WORLD", WORLD)
 
 
 def make(tmp_path, state=None, *, chip=None, tray=None, pose=None, stage=None, **options):
@@ -458,6 +467,73 @@ def test_pick_check_stop_file_and_refusals(tmp_path):
     run, bench = pick_run(tmp_path / "b", state={"chip_at": "cup"})
     code, summary = transfer.execute(run, "pick-check", pick_body(1))
     assert (code, summary["stop"]["code"]) == (1, "PRECHECK_HELD") and bench.moves == []
+
+
+def guard(start, target):
+    from orchestrator import collision
+
+    return collision.check(start, target, path=WORLD, obstacles=False)
+
+
+def test_approach_goes_down_first_for_a_chip_at_reach_200():
+    look = tuple(CFG.look)
+    hz = CFG.tray["hover_z"]
+    # The direct line from the look pose enters the J2 < -19 / J3 <= 0 zone at reach 200.
+    assert guard(look, (*NEAR, hz, look[3]))["guard"].startswith("J2=")
+    legs, problems = plan.approach_legs(look, NEAR, look[3], CFG, guard)
+    assert legs == [(look[0], look[1], hz, look[3]), (*NEAR, hz, look[3])]
+    assert len(problems) == 1
+    # A chip farther out keeps the direct line.
+    legs, problems = plan.approach_legs(look, (-20.0, -260.0), look[3], CFG, guard)
+    assert legs == [(-20.0, -260.0, hz, look[3])] and problems == []
+
+
+def test_approach_checks_the_after_poses():
+    look = tuple(CFG.look)
+    lift = [(*NEAR, CFG.tray["clear_z"], look[3])]  # outside the target margin of J2
+    legs, problems = plan.approach_legs(look, NEAR, look[3], CFG, guard, lift)
+    assert legs is None and len(problems) == 3
+
+
+def test_to_crucible_picks_a_chip_at_reach_200_down_first(tmp_path):
+    run, bench, *_ = make(tmp_path, tray=[{"xy": NEAR, "size": [3.4, 12.0], "yaw_deg": 0.0}])
+    code, summary = transfer.execute(run, "to-crucible")
+    assert (code, summary["chip_at"]) == (0, "trench"), summary
+    assert sim.joint_guard_problems(bench, WORLD) == []
+    check_moves(bench)
+
+
+def test_pick_check_skips_a_chip_whose_path_breaks_a_guard(tmp_path):
+    chips = [
+        {"xy": NEAR, "size": [3.4, 12.0], "yaw_deg": 0.0},
+        {"xy": [-20.0, -260.0], "size": [3.4, 12.0], "yaw_deg": 10.0},
+    ]
+    run, bench = pick_run(tmp_path, chips)
+    code, summary = transfer.execute(run, "pick-check", pick_body(2))
+    assert code == 0, summary
+    assert all(row["chip"] != NEAR for row in summary["result"]["rows"])
+    assert sim.joint_guard_problems(bench, WORLD) == []
+    skipped = [s for s in run.log["steps"] if s["what"].startswith("chips skipped")]
+    assert skipped and skipped[0]["skipped"][0]["chip"] == NEAR
+
+
+def test_pick_check_stops_when_no_chip_has_a_guarded_path(tmp_path):
+    run, bench = pick_run(tmp_path, [{"xy": NEAR, "size": [3.4, 12.0], "yaw_deg": 0.0}])
+    code, summary = transfer.execute(run, "pick-check", pick_body(1))
+    assert (code, summary["stop"]["code"]) == (3, "NO_PATH")
+    assert "J2=" in summary["stop"]["message"]
+    assert plan.pose_class(bench.pose, CFG) == "look"
+    assert calls(bench, "robot", "vacuum") == [["robot", "vacuum", "off"]]  # the stop only
+    assert min(m["to"][2] for m in bench.moves) >= CFG.look[2] - 0.01  # no descent
+
+
+def test_path_check_without_a_world_stops(tmp_path, monkeypatch):
+    from orchestrator import collision
+
+    monkeypatch.setattr(collision, "WORLD", str(tmp_path / "missing.json"))
+    run, bench = pick_run(tmp_path)
+    code, summary = transfer.execute(run, "pick-check", pick_body(1))
+    assert (code, summary["stop"]["code"]) == (3, "PATH_CHECK")
 
 
 # ---------------------------------------------------------------- status

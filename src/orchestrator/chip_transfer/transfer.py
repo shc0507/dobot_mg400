@@ -421,15 +421,8 @@ class Transfer:
         """Chip held at the tray hover -> PARK, hold check on each leg."""
         rt, tz = self.cfg.route, self.cfg.travel_z
         r0 = float(self.cfg.arm["place_r"])
-        x, y = at
-        if math.hypot(x, y) < float(rt["min_reach"]):
-            ang = math.atan2(y, x)
-            x, y = (
-                float(rt["carry_radius"]) * math.cos(ang),
-                float(rt["carry_radius"]) * math.sin(ang),
-            )
-            self.mv((x, y, float(self.cfg.tray["hover_z"]), r_pick), 15)
-        self.mv((x, y, tz, r_pick), 15)
+        for leg in plan.carry_out(at, r_pick, self.cfg):
+            self.mv(leg, 15)
         legs = rt["tray_to_park"]
         for i, (px, py) in enumerate(legs):
             r = r_pick + (r0 - r_pick) * (i + 1) / (len(legs) + 1)
@@ -607,6 +600,40 @@ class Transfer:
         self.mv((*at, float(t["hover_z"]), r), 10, check=False)
         raise Stop("NO_SEAL_TRAY", f"no seal on the tray chip: {tries}; arm at the hover")
 
+    def guard(self, start, target):
+        """Joint-guard problem of the straight move start -> target (no obstacles), or None.
+
+        The same check as the first part of the twin check of ``labctl robot move``.
+        """
+        from orchestrator import collision
+
+        try:
+            return collision.check(
+                start, target, path=self.cfg.paths.get("collision_world") or None, obstacles=False
+            )
+        except collision.Unavailable as error:
+            raise Stop("PATH_CHECK", f"the joint-guard check cannot run: {error}") from error
+
+    def approach(self, candidates, start):
+        """The first (chip, goal, r, after) whose pick path keeps the joint guards.
+
+        Return (chip, goal, r, approach legs). Chips whose path fails are skipped and noted.
+        Stop with NO_PATH when no chip passes.
+        """
+        skipped = []
+        for chip, goal, r, after in candidates:
+            legs, problems = plan.approach_legs(start, goal, r, self.cfg, self.guard, after)
+            if legs:
+                if skipped:
+                    self.note("chips skipped: the pick path breaks a joint guard", skipped=skipped)
+                return chip, goal, r, legs
+            skipped.append({"chip": list(chip["xy"]), "problem": problems[0]})
+        raise Stop(
+            "NO_PATH",
+            f"no tray chip has a pick path that keeps the MG400 joint guards: {skipped}; "
+            "arm at the tray look pose",
+        )
+
     def tray_pick(self):
         """Tray look, choose, touch with the across scan, lift, hold check. Ends at the hover."""
         cfg = self.cfg
@@ -624,18 +651,23 @@ class Transfer:
                 fitted.append(
                     {**chip, "xy": f["centre"], "size": f["size"], "yaw_deg": f["yaw_deg"]}
                 )
-        chip = plan.choose_tray_chip(fitted, cfg, self.o.chip, foreign)
-        centre, yaw = tuple(chip["xy"]), chip["yaw_deg"]
         axis = (self.st.get("trench_reg") or {}).get("axis_deg", 0.0)
-        r_pick = round(plan.pick_r(centre, yaw, axis, float(cfg.arm["place_r"])), 2)
-        goal = plan.flange_for(centre, r_pick, pose[3], self.tray.model["tool"]["offset_xy_mm"])
+        candidates = []
+        for chip in plan.tray_chip_order(fitted, cfg, self.o.chip, foreign):
+            r = round(plan.pick_r(chip["xy"], chip["yaw_deg"], axis, float(cfg.arm["place_r"])), 2)
+            offset = self.tray.model["tool"]["offset_xy_mm"]
+            goal = plan.flange_for(chip["xy"], r, pose[3], offset)
+            candidates.append((chip, goal, r, plan.carry_out(goal, r, cfg)))
+        chip, goal, r_pick, legs = self.approach(candidates, pose)
+        centre, yaw = tuple(chip["xy"]), chip["yaw_deg"]
         self.note("chosen", centre=centre, size=chip["size"], yaw=yaw, r_pick=r_pick, goal=goal)
         record = {"size": chip["size"], "tray_xy": list(centre), "yaw_tray": yaw}
         if self.foreign is not None:
             self.foreign.update(record)
         else:
             self.st["chip"] = record
-        self.mv((*goal, hover, r_pick), 15)
+        for leg in legs:
+            self.mv(leg, 15)
         at, vacuum, tries = self.touch_scan(goal, r_pick, yaw)
         self.note("touch", tries=tries, at=at)
         if vacuum > float(cfg.vacuum["hold_hpa"]):

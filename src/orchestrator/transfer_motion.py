@@ -9,6 +9,11 @@ MOVE_ORDER = ("bottom", "top", "insert")
 SPEED = 0.25
 JOG_ROTATIONS = 0.1
 ACTIVE_CALIBRATIONS = {"lower", "upper", "center"}
+# Insert Sample stops this far below the Insert upper limit. Auto calibrate sets the upper
+# limit where the upper switch closes, so a target at the limit parks the carriage on the
+# switch. A driver wake can then turn the shaft up to 2 full steps (0.01 rotation) and
+# press it. 0.03 rotation is 0.15 mm at the 5 mm ball screw lead.
+INSERT_SWITCH_MARGIN = 0.03
 
 
 def finite(value):
@@ -31,6 +36,13 @@ def fresh(state, motor):
 
 def idle(motor):
     return motor.get("mode") == "idle" and motor.get("calibration") not in ACTIVE_CALIBRATIONS
+
+
+def insert_targets(axis):
+    """Extract Sample (0) and Insert Sample (upper limit minus the switch margin) targets."""
+    upper = axis.get("upper_limit_rotations")
+    inserted = round(upper - INSERT_SWITCH_MARGIN, 6) if finite(upper) else None
+    return {"fully_out": 0.0, "fully_in": inserted}
 
 
 def coordinates(state):

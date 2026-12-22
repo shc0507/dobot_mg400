@@ -13,7 +13,7 @@
     en: {
       title: "Sample Transfer", operate: "Operate", calibrationTab: "Calibration", calibration: "Calibration profile", profiles: "Saved profiles",
       extract: "Extract Sample", insert: "Insert Sample", stop: "STOP", stopLabel: "Stop stage motion", stopOutcome: "Stage stop is {outcome}.",
-      fully_out: "Fully out", fully_in: "Fully in", motionNote: "Move Insert to 0 for extraction or to its current upper limit for insertion.",
+      fully_out: "Fully out", fully_in: "Fully in", motionNote: "Move Insert to 0 for extraction or to 0.03 rotation below its current upper limit for insertion.",
       moveOutStage: "Move Out Stage", moveMicroscope: "Move to Microscope", stageSequence: "Bottom (Y) → Top (X)",
       endpointTitle: "Stage positions", outStagePosition: "Stage Out position", microscopePosition: "Microscope position",
       endpointGuide: "Move X/Y to each position, record it, then save the profile. Insert stays in place during these moves.",
@@ -43,7 +43,7 @@
     zh: {
       title: "样品转移", operate: "操作", calibrationTab: "校准", calibration: "校准配置", profiles: "已存配置",
       extract: "取出样品", insert: "插入样品", stop: "停止", stopLabel: "停止位移台", stopOutcome: "位移台停止结果：{outcome}。",
-      fully_out: "完全移出", fully_in: "完全移入", motionNote: "取出时将插入轴移到 0，插入时移到当前上限。",
+      fully_out: "完全移出", fully_in: "完全移入", motionNote: "取出时将插入轴移到 0，插入时移到当前上限以下 0.03 转。",
       moveOutStage: "移出位移台", moveMicroscope: "移到显微镜", stageSequence: "底层 (Y) → 顶层 (X)",
       endpointTitle: "位移台位置", outStagePosition: "位移台移出位置", microscopePosition: "显微镜位置",
       endpointGuide: "将 X/Y 移到各位置，记录后保存配置。移动到这些位置时，插入轴保持不动。",

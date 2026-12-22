@@ -70,7 +70,7 @@ Do not convert pulse or millimetre values to rotations without a measured mappin
 
 Sample Transfer uses encoder coordinates and saved profiles:
 
-- **Extract Sample** moves only Insert to `0`. **Insert Sample** moves only Insert to its current firmware upper limit. Neither action needs a saved profile. Both require calibrated Insert feedback and valid bounds.
+- **Extract Sample** moves only Insert to `0`. **Insert Sample** moves only Insert to 0.03 rotation (0.15 mm) below its current firmware upper limit, so the carriage does not stop on the upper switch. Neither action needs a saved profile. Both require calibrated Insert feedback and valid bounds.
 - **Move Out Stage** and **Move to Microscope** use saved X/Y targets. Each moves Bottom, then Top, and leaves Insert unchanged. These actions do not require Insert calibration or extraction.
 - **Move to position** uses a saved named position. It moves Bottom, then Top, then Insert, without an extra extraction move. Only 1 axis moves at a time.
 

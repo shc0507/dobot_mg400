@@ -448,6 +448,9 @@ def dispatch(agent, args):
         action, params = shortcut
     if args.timeout <= 0:
         raise UsageError("--timeout must be positive.")
+    if group == "stage" and verb == "goto":
+        # One retry after a confirmed native miss; `stage call` stays send-once.
+        return agent.stage_goto(params, wait=not args.no_wait, timeout=args.timeout)
     return agent.call(group, action, params, wait=not args.no_wait, timeout=args.timeout)
 
 

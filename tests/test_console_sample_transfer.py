@@ -145,7 +145,7 @@ def finish(manager):
     return manager.state(PAGE)["operation"]
 
 
-@pytest.mark.parametrize(("target", "position"), [("fully_out", 0), ("fully_in", 10)])
+@pytest.mark.parametrize(("target", "position"), [("fully_out", 0), ("fully_in", 9.97)])
 def test_transfer_uses_live_limits_without_profile_and_moves_only_insert(rig, target, position):
     manager, adapter = rig
     manager.store.delete(manager.store.selection())
@@ -160,14 +160,15 @@ def test_transfer_uses_live_limits_without_profile_and_moves_only_insert(rig, ta
     assert adapter.values["top"] == 2 and adapter.values["bottom"] == 3
 
 
-def test_transfer_uses_absolute_zero_and_current_upper_limit(rig):
+def test_transfer_uses_absolute_zero_and_stops_short_of_the_upper_limit(rig):
     manager, adapter = rig
     adapter.overrides["insert"] = {"lower_limit_rotations": -2, "upper_limit_rotations": 8}
     state = manager.state(PAGE)
-    assert state["transfer_reference"]["targets_rotations"] == {"fully_out": 0, "fully_in": 8}
+    # The upper limit is where the upper switch closes: Insert Sample stops 0.03 short.
+    assert state["transfer_reference"]["targets_rotations"] == {"fully_out": 0, "fully_in": 7.97}
     manager.start(PAGE, "fully_in")
     assert finish(manager)["status"] == "completed"
-    assert adapter.values["insert"] == 8
+    assert adapter.values["insert"] == 7.97
     manager.start(PAGE, "fully_out")
     assert finish(manager)["status"] == "completed"
     assert adapter.values["insert"] == 0
@@ -178,6 +179,9 @@ def test_transfer_uses_absolute_zero_and_current_upper_limit(rig):
     }
     with pytest.raises(ValueError, match="within its travel limits"):
         manager.start(PAGE, "fully_out")
+    # A travel range shorter than the margin has no Insert Sample target.
+    adapter.overrides["insert"].update(lower_limit_rotations=7.99)
+    assert manager.state(PAGE)["transfer_reference"]["ready_targets"]["fully_in"] is False
 
 
 @pytest.mark.parametrize(

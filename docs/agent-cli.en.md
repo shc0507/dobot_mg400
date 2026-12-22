@@ -75,6 +75,8 @@ The legacy `microscope zero` and `microscope home` shortcuts remain in the CLI p
 
 Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.
 
+After the result `Motor stopped without reaching the requested position.`, `stage goto` sends the same target 1 more time. It waits for the 1 second cooldown, at most 3 seconds. It sends no retry after a Stop or another command, or when the service is locked, the axis reports a fault or an unhealthy encoder, the reference is not valid, or the switch in the travel direction is pressed. The result `notice` tells which switch was pressed after the miss, and `retry.attempts` gives the number of sends. An Insert extraction that starts next to the upper switch can stop at once: a driver wake can press the upper switch, and while it closes the reading can look like the lower switch. `--no-wait` and `stage call` send once.
+
 Each command waits for its result. The default `--timeout` is 300 seconds. `--no-wait` returns after the console accepts the command.
 
 ## Composite runs

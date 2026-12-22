@@ -12,6 +12,7 @@ from labkit.errors import ServiceError
 from orchestrator.agent_connect.action_backend import create_backend
 from orchestrator.agent_connect.actions import SPECS
 from orchestrator.agent_connect.mock import MockConsole
+from orchestrator.transfer_motion import INSERT_SWITCH_MARGIN
 from orchestrator.transfer_profiles import new_profile, record_position
 
 PAGE = "agent-actions-test"
@@ -470,6 +471,14 @@ def test_mock_uses_real_stage_contract_and_turret_preview_without_sockets(monkey
             backend.prepare("transfer.insert", {}, {}, PAGE)
         result = run(backend, "stage.calibrate", {"motor": "insert", "speed": 0.25})
         assert result["status"] == "succeeded", result
+        assert run(backend, "transfer.extract")["status"] == "succeeded"
+        # Insert Sample stops short of the upper limit, where the upper switch closes.
+        inserted = run(backend, "transfer.insert")
+        assert inserted["status"] == "succeeded", inserted
+        assert inserted["result"]["operation"]["target_rotations"] == 0.97
+        axis = next(m for m in backend.observations()["stage"]["motors"] if m["id"] == "insert")
+        assert axis["upper_limit_rotations"] == 1.0
+        assert axis["position_rotations"] == pytest.approx(1 - INSERT_SWITCH_MARGIN, abs=0.001)
         assert run(backend, "transfer.extract")["status"] == "succeeded"
         assert backend.observations()["stage"]["demo"] is True
         for action in ("begin", "record", "finish", "cancel", "save", "load", "delete", "upload"):

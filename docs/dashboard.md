@@ -233,7 +233,7 @@ Arduino 重启或零点丢失后，手动对准 5×。在 **Operation** 中选�
 
 先在 Motion 或 Sample Transfer 获取位移台控制权。在 Motion 对动作所用的各轴执行 **Auto calibrate**。固件寻找下限和上限开关，将下限设为零，再移到中点。校准完成后才能执行绝对移动。控制板重启或重置零点后，重新校准。
 
-**Extract Sample** 只将 Insert 移到坐标 `0`。**Insert Sample** 只将 Insert 移到固件当前的上限。这些动作要求 Insert 已校准且反馈未过期，不需要已存配置。坐标 `0` 必须在当前限位内。X/Y 不移动。
+**Extract Sample** 只将 Insert 移到坐标 `0`。**Insert Sample** 只将 Insert 移到固件当前上限以下 0.03 转（0.15 mm）处。Auto calibrate 在上限开关闭合处设定该上限。目标设在上限时，滑块会停在开关上，驱动器唤醒后可能压下开关。这些动作要求 Insert 已校准且反馈未过期，不需要已存配置。坐标 `0` 必须在当前限位内。X/Y 不移动。
 
 在 **Calibration** 中，为 **Move Out Stage** 和 **Move to Microscope** 记录 X/Y 位置，再选择 **Save profile**。每条记录只包含 X 和 Y 编码器圈数。在 Operate 中，各按钮使用所选已存配置的目标，先移动 Bottom，再移动 Top。Insert 不移动。记录和移动到这些位置都不要求 Insert 校准或抽出。X/Y 目标缺失或超出限位时，对应动作不可用。移动轴仍要求编码器反馈正常且限位已校准。
 

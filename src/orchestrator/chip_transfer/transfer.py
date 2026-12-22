@@ -882,9 +882,26 @@ class Transfer:
             y_cmd = round(y_cmd + step, 3)
             self.mv((goal[0], y_cmd, hz, r), 2, check=False)
             c = self.held_reading(f"pl_servo{it}")
-        return self.release_and_verify((goal[0], y_cmd), r)
+        held_y = round(plan.true_y(c["mid_y"], hz, cfg) - float(t["centre"][1]), 3)
+        return self.release_and_verify((goal[0], y_cmd), r, held_y)
 
-    def release_and_verify(self, place, r):
+    def after_vent_frame(self):
+        """1 trench camera frame with the cup still at the release height, after the vent.
+        A failure is noted and the place goes on."""
+        path = self.out / "t_pl_vent.jpg"
+        try:
+            self.T.capture(path)
+            v = self.T.verify(path, self.st["last_ref"])
+        except Exception as error:  # noqa: BLE001 - a record only, never a stop
+            self.note("after-vent frame failed", error=str(error)[:200])
+            return None
+        if not v or v.get("offset_from_trench_centre") is None:
+            self.note("after-vent frame: no chip found", result=v)
+            return None
+        self.note("after-vent frame", **v)
+        return v
+
+    def release_and_verify(self, place, r, held_y=None):
         self.mv((*place, self.o.release_z, r), 2, check=False)
         self.B.sleep(0.3)
         self.note("at release", gauge=self.gauge(1))
@@ -892,10 +909,12 @@ class Transfer:
         vent_s = self.vent()
         self.held = False
         self.note("released", vent_s=vent_s)
+        vented = self.after_vent_frame()
         self.mv((*place, float(self.cfg.trench["checked_low"]), r), 3, check=False)
         path = self.out / "t_pl_after.jpg"
         self.T.capture(path)
         result = self.T.verify(path, self.st["last_ref"])
+        result = {**result, **plan.release_shifts(held_y, vented, result, self.o.release_z)}
         self.trench_to_park(place, r)
         self.note("RESULT trench camera", **result)
         self.chip_at(

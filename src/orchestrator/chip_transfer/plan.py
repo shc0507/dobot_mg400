@@ -334,3 +334,38 @@ def hold_class(reads, times, best, cfg):
     if slope > float(v["hold_slope_hpa_s"]) or rise > float(v["hold_rise_hpa"]):
         return "falling", info
     return ("sealed" if med < float(v["hold_hpa"]) else "weak"), info
+
+
+def release_shifts(held_y, vented, lifted, release_z):
+    """Chip offsets from the trench centre around a place, and the shifts between them.
+
+    held_y: Y offset of the held chip at the hover (last servo reading), or None.
+    vented / lifted: trench camera results after the vent (cup still at release_z) and after
+    the lift; vented is None when that frame failed. Offsets are (X, Y) in mm, +Y toward the
+    +Y rim. release_shift: after the vent minus the held Y (Y only). lift_shift: after the
+    lift minus after the vent (X, Y and yaw).
+    """
+
+    def offset(r):
+        o = (r or {}).get("offset_from_trench_centre")
+        return [round(float(v), 3) for v in o] if o is not None else None
+
+    after_vent, after_lift = offset(vented), offset(lifted)
+    out = {
+        "release_z": release_z,
+        "held_offset_y": held_y,
+        "offset_after_vent": after_vent,
+        "yaw_after_vent": (vented or {}).get("yaw_to_arm_x_deg"),
+        "offset_after_lift": after_lift,
+        "release_shift_y": None,
+        "lift_shift": None,
+    }
+    if after_vent is not None and held_y is not None:
+        out["release_shift_y"] = round(after_vent[1] - held_y, 3)
+    if after_vent is not None and after_lift is not None:
+        shift = [round(a - b, 3) for a, b in zip(after_lift, after_vent, strict=True)]
+        yaws = ((lifted or {}).get("yaw_to_arm_x_deg"), out["yaw_after_vent"])
+        if None not in yaws:
+            shift.append(round(float(yaws[0]) - float(yaws[1]), 3))
+        out["lift_shift"] = shift
+    return out

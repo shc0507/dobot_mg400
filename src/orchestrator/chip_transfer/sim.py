@@ -380,7 +380,14 @@ class SimTrench:
             "box_arm": [[centre[0] - 6.45, centre[1] - 1.7], [centre[0] + 6.45, centre[1] + 1.7]],
         }
         self._sync()
-        return {"centre_arm": centre, "length": 12.9, "width": 3.4, "yaw_to_arm_x_deg": 0.4}
+        cx, cy = self.cfg.trench["centre"]
+        return {
+            "centre_arm": centre,
+            "length": 12.9,
+            "width": 3.4,
+            "yaw_to_arm_x_deg": 0.4,
+            "offset_from_trench_centre": [round(centre[0] - cx, 3), round(centre[1] - cy, 3)],
+        }
 
     def register(self, frames, pose):
         self.B.sleep(4.1)

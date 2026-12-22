@@ -112,6 +112,8 @@ Stops need no control and no session. They are sent once and never retried.
 
 With the default `--url`, each stop also goes straight to the service on loopback, so it works when the console is down. With another `--url`, stops go only through that console.
 
+The direct stop of `labctl furnace stop` and `labctl furnace gas-off` waits up to 10 s for the service, because each gas valve close waits for the relay echo. Other direct stops wait up to 2 s.
+
 `sudo labctl` stops also run when `/etc/mg400/mg400.env` is missing or invalid.
 
 The furnace cannot read back the flow of a flow controller that does not answer. A gas stop of such a channel is `confirmed` when the gas relay echoes the valve close and the zero setpoint is accepted. Its flow stays unverified (`readback` `unverified`). When the flow controller answers (`readback` `measured`), the measured flow must also be from `-2` % to `2` %. Without the relay echo, the result is `unconfirmed`. Check the channel with `labctl furnace state`.

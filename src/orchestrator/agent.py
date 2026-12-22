@@ -956,8 +956,10 @@ class Agent:
             "console": lambda: self._console_stop("furnace"),
         }
         if self.direct:
-            tasks["direct"] = lambda: self._direct_stop("furnace")
-        sent = self._parallel(tasks)
+            # A full stop also closes the 3 gas valves and waits for their relay echo. A lost
+            # relay reply adds a retry, so the direct stop gets the gas stop timeout.
+            tasks["direct"] = lambda: self._direct_stop("furnace", timeout=GAS_STOP_TIMEOUT_S)
+        sent = self._parallel(tasks, GAS_STOP_TIMEOUT_S + STOP_TIMEOUT_S)
         result = self._best(sent.get("console"), sent.get("direct"))
         ok = result == "confirmed"
         report = {

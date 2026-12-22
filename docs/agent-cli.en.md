@@ -185,7 +185,7 @@ Output and records:
 
 Limits:
 
-- The measurement module of the trench camera is not in the repository. `[paths] trench_camera` gives its directory. When the value is empty, `to-crucible`, `to-tray` and `resume` refuse with `TRENCH_CAMERA_NOT_INSTALLED`. A script that runs as root refuses a module directory that another user can change.
+- The trench camera measurement is `src/vision/trench_camera/` ([vision guide](vision.en.md#trench-camera)). `[paths] trench_camera` gives its settings file. When the value is empty or the base frame asset `trench-camera-base` is missing, `to-crucible`, `to-tray` and `resume` refuse with `TRENCH_CAMERA_NOT_INSTALLED`. A settings file that does not load gives `TRENCH_CAMERA_CONFIG`.
 - The twin does not show the vacuum air tube or the gas tube. The path in `[trench.approach]` keeps the arm high over the gas tube.
 - The simulator checks the order of the steps, the refusals and the joint guards. It does not check obstacles, camera readings or seals.
 

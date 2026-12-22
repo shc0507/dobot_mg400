@@ -185,7 +185,7 @@ Agent Connect 不提供配方派发。
 
 限制：
 
-- 槽相机的测量模块不在仓库中。`[paths] trench_camera` 给出它的目录。该值为空时，`to-crucible`、`to-tray` 和 `resume` 以 `TRENCH_CAMERA_NOT_INSTALLED` 拒绝。以 root 运行的脚本拒绝其他用户可以修改的模块目录。
+- 槽相机的测量代码是 `src/vision/trench_camera/`（[视觉指南](vision.md#坩埚槽相机)）。`[paths] trench_camera` 给出它的配置文件。该值为空或缺少基准画面资产 `trench-camera-base` 时，`to-crucible`、`to-tray` 和 `resume` 以 `TRENCH_CAMERA_NOT_INSTALLED` 拒绝。配置文件无法加载时，给出 `TRENCH_CAMERA_CONFIG`。
 - 孪生不显示真空气管和气体管。`[trench.approach]` 中的路径让机械臂从高处越过气体管。
 - 模拟器检查步骤顺序、拒绝和关节保护，不检查障碍物、相机读数或密封。
 

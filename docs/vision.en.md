@@ -606,6 +606,57 @@ The `run` and `fit` commands keep the stored value. Fit it again after a change 
 - `detect` can find a chip in an object that is not on the pick surface, such as a dark gap between cables. Use only the detections on the surface that the arm picks from.
 - The pad of the cup is 4 mm wide. A chip that is narrower than about 4 mm needs the cup within 0.2 mm of the middle of its width, so a pick routine must be able to touch again 0.5 mm to the side.
 
+## Trench camera
+
+The trench camera (`camera4`, Arducam B0497) looks along the crucible trench. `src/vision/trench_camera/` measures the trench, a chip in the trench, the cup and a held chip for the chip transfer (`scripts/bench/chip_transfer.py`). The settings are in `config/trench_camera.toml`. The chip transfer reads the path of this file from `[paths] trench_camera` in `config/chip_transfer.toml`.
+
+- Frames come from the go2rtc stream of `camera4`. During a transfer, the module keeps 1 stream reader open. It does not open the camera device for capture.
+- Before the stream opens, the module sets the V4L2 controls in `[camera] controls`: manual exposure 8 ms, gain 100, white balance 4500 K and low-light compensation off. The reference frames use these settings.
+- The module scales each 1920x1080 frame to 3840x2160. All search bands and masks are in these pixels.
+
+### Base view and turn correction
+
+All trench camera geometry belongs to 1 view: the base frame. The base frame is the asset `trench-camera-base`, installed at `/var/lib/mg400/cameras/trench-base.jpg`. `config/cameras/trench.json` holds the SHA-256 of the base frame, its trench detection and the seed homography. The module refuses a base frame with a different SHA-256.
+
+- The module warps each raw frame into the base view with the current homography H. The current view is `view.json` in `[paths] state_dir`. Earlier views are in `archive/` in the same directory. When `view.json` is missing, the seed homography is the current view.
+- The drift check compares a raw frame with the base frame. It does not use the crucible area, because the crucible moves between stage-outs. Take the check frame with the stage out and the arm at PARK or at the tray look pose.
+- The check gives 1 of 4 results:
+  - `ok`: the drift at the trench is 10 px or less.
+  - `turned`: the camera turned. 1 homography corrects the turn.
+  - `moved`: parallax remains after the warp. The camera moved, and a turn correction is not valid.
+  - `no_fit`: the scene is not the base scene, for example with the stage in or a hand in the view.
+- On `turned`, the chip transfer stores the new H and archives the old view. With `--no-auto-camcal`, it stops with `CAMERA_TURNED`. On `moved` and `no_fit`, it stops with `CAMERA_MOVED` or `CAMERA_VIEW`.
+
+View commands on saved raw frames (`t_<tag>_raw.jpg` of a transfer run). They do not use the camera:
+
+| Command | Work |
+| --- | --- |
+| `uv run python -m vision.trench_camera status` | Current view and archive names |
+| `uv run python -m vision.trench_camera check FRAME` | Drift check, no change |
+| `uv run python -m vision.trench_camera recalibrate FRAME [--force]` | Store the new H after `turned`, or after `ok` with `--force` |
+| `uv run python -m vision.trench_camera rollback [NAME]` | Restore an archived view; the default is the newest |
+
+### Trench camera measurements
+
+All positions are in the controller frame on the wall-top plane of the trench. The trench model is in `[trench]`.
+
+- Trench reference: the 2 outer long edges, the rims, the near end and the step give a homography from the image to the wall-top plane. A chip in the trench is the largest dark area inside the rims. The module corrects the chip position for its depth under the wall tops.
+- Crucible shift: a template match of the trench against the last reference, in the base view. The chip transfer stops with `CAMERA_BUMPED` when the trench is not near the last reference.
+- Landing check: the chip in a frame after the release, with its centre, yaw, length and width, its offset from the trench centre, and its gaps to the rims, the step and the near end.
+- Cup: the lip of the cup over the trench, from the dark area where the reference shows the white crucible.
+- Held chip: the 2 long edges of the chip under the cup give its yaw to the trench axis and its midline Y.
+- Lifted chip: the brightness in the box of the trench chip, before and after a lift.
+- Wrist registration: from 8 wrist frames at the registration pose, the trench centre, axis and width at this stage-out. The centre Y is the -Y outer edge + 3.03 mm. The result is not valid when the centre Y is more than 0.7 mm from the trench model.
+
+### Limits of the trench camera
+
+- The search bands in `[detect]` and the base frame are for the current camera mount. After a mount change, set new bands and make a new base frame.
+- The crucible moves 0.3 to 0.45 mm in Y between stage-outs. Positions in the controller frame are as good as the trench model at this stage-out. The wrist registration measures the centre again. Gaps to the rims and to the step do not depend on the trench model.
+- The midline Y of a held chip is on the wall-top plane, without parallax correction. The chip transfer corrects it with `sy` of `config/chip_transfer.toml`.
+- No service owns the camera controls. The module writes them to the device node. A replug of the camera resets them.
+- The installed base frame is readable by the service account and root. A run from the checkout as another user refuses with `TRENCH_CAMERA_NOT_INSTALLED`. For that run, give a settings file with a readable copy of the base frame in `[paths] base_frame`.
+- The cup reading needs 15 lip rows or more with white crucible on both sides.
+
 ## Arm kinematic error
 
 The controller calculates the flange pose from its joint angles. Its model has a rear arm (the link that J2 moves) of 174.208 mm and a forearm (the link that J3 moves) of 175.070 mm. The real arm is different from this model. `src/mg400/kinematics.py` stores the difference as `ERROR`:

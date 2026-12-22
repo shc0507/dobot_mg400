@@ -1,0 +1,109 @@
+# Trench camera (camera4, Arducam B0497 over the crucible trench).
+# Read by src/vision/trench_camera/config.py. Units: px of the measurement frame (3840x2160, in the
+# base view), mm in the controller frame (wall-top plane of the trench), degrees, s.
+# The base view (seed homography and the trench detection of the base frame) is in
+# config/cameras/trench.json. The base frame itself is the asset "trench-camera-base" (config/assets.toml).
+
+[camera]
+stream = "http://127.0.0.1:1984/api/stream.mjpeg?src=camera4"   # go2rtc stream, read only
+device = "/dev/v4l/by-id/usb-Arducam_Arducam_B0497__USB3_8.3MP__Arducam_20231205_0001-video-index0"
+size = [3840, 2160]         # measurement frame; a smaller stream frame is scaled up to this size
+settle_s = 0.5              # capture() uses the first frame that arrives this long after the call
+frame_timeout_s = 15.0
+open_timeout_s = 15.0
+open_attempts = 3
+jpeg_quality = 95
+# V4L2 controls set before the stream opens, in this order. The references were taken with them:
+# manual exposure 8 ms, gain 100, white balance 4500 K, low-light (backlight) compensation off.
+# An empty list leaves the camera controls as they are.
+controls = [
+  ["auto_exposure", 1],
+  ["exposure_time_absolute", 80],
+  ["gain", 100],
+  ["white_balance_automatic", 0],
+  ["white_balance_temperature", 4500],
+  ["backlight_compensation", 0],
+]
+
+[paths]
+base_frame = "/var/lib/mg400/cameras/trench-base.jpg"   # installed asset "trench-camera-base"
+# Current view (homography after camera turns) and the archive of earlier views. Runtime data.
+state_dir = "/home/olares/console-work/mark/investigations/bench-runs/chip_transfer/camera4"
+
+[trench]
+# Trench model, controller frame (wall-top plane), from the raking-light identification.
+wide_x = [372.54, 390.89]   # wide part: step (-X) to near end (+X)
+wide_y = [-93.65, -88.59]   # wide part rims
+centre = [381.71, -91.12]
+outer_y = [-94.15, -87.65]  # outer top edges of the long walls
+depth = 1.69                # wall top to floor
+chip_thickness = 0.51
+
+[detect]
+# Search bands in base-view pixels for the reference crucible position; detect() moves them by the
+# crucible shift. A camera mount change needs new bands.
+rows = [1230, 1600]         # rows for the long edges (between the step and the near end)
+out_left = [1250, 1480]     # -Y outer edge (image left)
+out_right = [1560, 1720]    # +Y outer edge (image right)
+rim_in = [8, 45]            # rim search band inside the outer edge
+near_y = [1480, 1680]       # near-end (+X) inner top edge
+step_y = [1060, 1180]       # -Y step (X 372.54)
+dark_fraction = 0.45        # chip pixels: darker than this fraction of the crucible white
+min_chip_area_px = 2000
+ends_mad_max_px = 2.0       # a near-end fit worse than this uses the reference ends (when given)
+rim_parallel_max = 0.05     # a rim this far from parallel to its outer edge is not used for the ends
+
+[view]
+# Drift check of a raw frame against the base view. A turn of the camera is 1 homography; a camera
+# that moved shows parallax after the warp.
+focal_px = 3500.0           # approximate, for degrees only
+crucible_box = [1450, 500, 2150, 1600]   # left out of the fit and of the parallax test (x0, y0, x1, y1)
+trench_box = [1550, 750, 1980, 1350]     # crucible template for the crucible shift
+shift_margin_px = 120
+ok_px = 10.0                # drift at the trench up to this: no correction
+parallax_px = 1.5           # p90 patch residual after the warp over this: the camera moved
+near_far_px = 1.0           # stage plate against background after the warp over this: moved
+min_cc = 0.6
+min_patches = 8
+max_drift_px = 400.0        # larger: not the reference scene
+
+[view.consistency]
+# A new reference against the base view geometry.
+scale_rel = 0.06
+elevation_deg = 3.0
+rim_length_px = 25.0
+edge_mad_px = 2.0
+
+[cup]
+dark_fraction = 0.4         # cup pixels: darker than this fraction of the reference white
+retry_fraction = 0.3        # second reading when the shaded floor joins the cup
+min_rows = 15
+lip_rows = 90               # lip rows searched above the blob bottom
+
+[held]
+dark_fraction = 0.2         # the arm shades the trench: only near-black pixels
+width_mm = [2.9, 4.5]       # chip-wide rows
+run_rows = 38               # chip-wide rows in a run
+min_rows = 30
+edge_window_px = 12
+edge_min = 6.0              # grey levels per px
+
+[registration]
+# Wrist-camera registration of the trench at the registration pose, on the wall-top plane.
+plane_z = 12.1
+window = [397.0, 358.0, -97.0, -85.0]   # x0 (+X), x1, y0 (-Y), y1 of the ortho grid
+grid_mm = 0.04
+axis_deg = -0.44            # nominal trench axis
+outer_y = -94.15            # nominal -Y outer edge at X 381.5
+rule = 3.03                 # centre Y = -Y outer edge + rule
+x_tolerance = 0.6           # X centre further than this from the model: model X used
+axis_tolerance = 0.3        # axis further than this from nominal: nominal used
+y_tolerance = 0.7           # centre Y further than this from the model: registration fails
+
+# Edge bands, arm mm. Sign: +1 brighter toward +Y (rows) or toward -X (columns), -1 darker, 0 either.
+[registration.edges]
+outer_minus_y = { y = [-94.8, -93.8], sign = 1, x_spans = [[363.0, 391.0]] }
+wide_minus_y_rim = { y = [-93.95, -93.35], sign = -1, x_spans = [[372.8, 376.6]] }
+wide_plus_y_rim = { y = [-89.25, -88.2], sign = 1, x_spans = [[372.8, 376.6], [384.4, 390.2]] }
+far_end_rim = { x = [391.3, 389.95], sign = -1, y_band = [-92.6, -89.6] }
+step = { x = [373.4, 371.4], sign = 0, y_band = [-93.5, -92.75] }

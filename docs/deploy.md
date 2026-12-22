@@ -470,6 +470,11 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 目标为 `/var/lib/mg400/twin/collision.json`，权限为 `0640`。该资源属于 `orch`。
 没有它时，`labctl robot move` 拒绝每个不带 `--no-collision-check` 的移动。见[碰撞检查](agent-cli.md#碰撞检查)。
 
+`trench-camera-base` 对应私有资源仓库 `trench-camera-v1` 发布中的槽相机（`camera4`）基准画面。槽相机的所有几何都属于这个视图。
+大小为 617,961 字节，SHA-256 为 `83c8cc7a6d9e47065467607c38f0c4cada6a35843919720100f5535e8318d73e`。
+目标为 `/var/lib/mg400/cameras/trench-base.jpg`，权限为 `0640`。该资源属于 `orch`。
+没有它时，`chip_transfer.py to-crucible`、`to-tray` 和 `resume` 以 `TRENCH_CAMERA_NOT_INSTALLED` 拒绝。见[坩埚槽相机](vision.md#坩埚槽相机)。
+
 资源必须属于已启用服务，并列在该服务的 `assets` 中。
 启用 `vision` 时，安装必须包含 `vision-weights`，即使未指定 `--fetch-assets`。
 用 `--asset vision-weights=PATH` 提供通过校验的本地文件，或让安装器下载清单中的资源。
@@ -511,7 +516,7 @@ systemd 报告某单元未安装且未运行时，`stop all` 跳过该单元并�
 ### 私有资源
 
 台面几何和用台面画面训练的权重是私有仓库 `shc0507/dobot_mg400-assets` 的发布资源。
-`vision-wrist-weights`、`twin-model` 和 `twin-collision` 带有 `auth = "github-token"`。
+`vision-wrist-weights`、`twin-model`、`twin-collision` 和 `trench-camera-base` 带有 `auth = "github-token"`。
 它们的 `url` 是 GitHub API 资源地址：`https://api.github.com/repos/shc0507/dobot_mg400-assets/releases/assets/ID`。
 `auth` 配其他地址时，清单拒绝加载。
 

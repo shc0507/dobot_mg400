@@ -886,7 +886,7 @@ class Transfer:
         return self.release_and_verify((goal[0], y_cmd), r, held_y)
 
     def after_vent_frame(self):
-        """1 trench camera frame with the cup still at the release height, after the vent.
+        """1 trench camera frame after the vent, at a pause of the lift at the hover height.
         Return (fit or None, status). A failed, empty or implausible fit is noted, gives no
         offset, and the place goes on."""
         path = self.out / "t_pl_vent.jpg"
@@ -912,6 +912,10 @@ class Transfer:
         vent_s = self.vent()
         self.held = False
         self.note("released", vent_s=vent_s)
+        # The lift pauses at the hover height for 1 frame: the cup at the release height
+        # hides the chip from the trench camera. Same vertical leg, same speed.
+        frame_z = max(float(self.cfg.trench["hover_z"]), self.o.release_z)
+        self.mv((*place, frame_z, r), 3, check=False)
         vented, vent_status = self.after_vent_frame()
         self.mv((*place, float(self.cfg.trench["checked_low"]), r), 3, check=False)
         path = self.out / "t_pl_after.jpg"
@@ -922,6 +926,7 @@ class Transfer:
         result = {
             **result,
             **plan.release_shifts(held_y, vented, lifted, self.o.release_z),
+            "after_vent_z": frame_z,
             "after_vent_status": vent_status,
             "after_lift_status": "not valid: " + "; ".join(lift_problems)
             if lift_problems

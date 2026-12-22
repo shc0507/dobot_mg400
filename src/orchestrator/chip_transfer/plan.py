@@ -382,7 +382,7 @@ def release_shifts(held_y, vented, lifted, release_z):
     """Chip offsets from the trench centre around a place, and the shifts between them.
 
     held_y: Y offset of the held chip at the hover (last servo reading), or None.
-    vented / lifted: trench camera results after the vent (cup still at release_z) and after
+    vented / lifted: trench camera results after the vent (lift paused at the hover) and after
     the lift; vented is None when that frame failed. Offsets are (X, Y) in mm, +Y toward the
     +Y rim. release_shift: after the vent minus the held Y (Y only). lift_shift: after the
     lift minus after the vent (X, Y and yaw).

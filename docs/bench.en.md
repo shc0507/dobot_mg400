@@ -223,13 +223,14 @@ Other options of `chip_transfer.py`:
 - Each move goes through `labctl robot move` with the twin check. Only vertical legs in 2 contact zones go without the check. The zones are: over the trench at Z 40 or less, and over the tray at the hover height or less.
 - The script refuses all other moves without the check. It also refuses a speed over 20 and a Z under 11.5.
 - The script releases the held chip at flange Z 22.7 on the tray and at flange Z 13.2 in the trench. The place target in the trench is 0.10 mm +Y of the centre line.
-- After a release in the trench, the script takes 1 trench camera frame after the vent, with the cup still at the release height. Then it lifts and takes the usual landing frame. The place result gives these fields:
+- After a release in the trench and the vent, the vertical lift stops at the hover height, Z 16.5, for 1 trench camera frame. When the release Z is higher, the frame is taken at the release Z. The lift then continues at the same speed to Z 40, where the script takes the usual landing frame. At the release height the cup hides the chip from the trench camera. The place result gives these fields:
   - `held_offset_y`: the Y offset of the held chip at the hover, from the last place servo reading.
   - `offset_after_vent` and `offset_after_lift`: the (X, Y) offsets from the trench centre in mm. +Y points toward the +Y rim.
   - `release_shift_y`: `offset_after_vent` minus `held_offset_y`, in Y only.
   - `lift_shift`: `offset_after_lift` minus `offset_after_vent`, as X, Y and yaw.
+  - `after_vent_z`: the flange Z of the frame after the vent.
   - `after_vent_status` and `after_lift_status`: `ok`, or why the frame gives no offset.
-  - A fit is a chip only when its width and length are inside `chip_width` and `chip_length` of `[trench]`, and no gap to a rim, the step or the near end is negative. With the cup still on the chip, the fit often finds the cup or the air tube: it is then `not valid`.
+  - A fit is a chip only when its width and length are inside `chip_width` and `chip_length` of `[trench]`, and no gap to a rim, the step or the near end is negative. When the cup hides the chip, the fit can find the cup or the air tube: it is then `not valid`.
   - When the frame after the vent fails, finds no chip or is not valid, the script notes it and continues. `offset_after_vent`, `release_shift_y` and `lift_shift` are then `null`.
 - The stage moves 1 axis at a time. While the arm is on the tray side of the route, bottom stays at 0.6 rot or more. With a chip in the trench, the stage moves at 0.4 rot/s, else at 0.6 rot/s.
 - After each stage-out, the trench camera compares the crucible with the last reference. The wrist camera registers the trench again when the near corners moved more than 5 px.

@@ -177,6 +177,58 @@ A refusal:
 | 3 | Outcome unknown: a timeout, a lost connection after the send, or an unconfirmed stop | Read the state first. Do not repeat a motion without a check |
 | 130 | Interrupted. The CLI sent 1 stop for the device that it waited on | Read the state |
 
+## Bench entrypoints
+
+The scripts in `scripts/bench/` do 1 class of bench operation each, with fixed steps and checked arguments. Use them in place of one-off scripts. They do not replace the owner's approval. Heating, gas flow and deployment still need the owner's yes for each run.
+
+- Run them as root from the deployed checkout: `sudo -n /opt/mg400/scripts/bench/<name>.py ...`. They use `/usr/bin/python3` and the standard library, like `labctl`.
+- They operate devices only through `labctl` and the services. The services keep their caps, leases and Stop.
+- The script prints each command that it runs as `> COMMAND`. The last line of stdout is 1 JSON object with `ok`, `outcome`, `message` and `result_dir`.
+- `--dry-run` runs the read-only checks and prints the changing commands without sending them.
+- `--session NAME` sets the `labctl` session. The default is `bench-<name>`, for example `bench-gas-run`.
+- The result folder is `/home/olares/console-work/mark/investigations/bench-runs/<name>/<New York time>/`. Deploy runs use `deployments/` in place of `investigations/`. The folder holds `run.log`, `calls.jsonl` (each command with its raw output) and `result.json`.
+
+| Script | Effect |
+| --- | --- |
+| `status.py` | Read-only. `labctl all state`, the service units and the Console commit. No lease |
+| `gas_check.py` | Opens no gas. Take the furnace, `connect_flow` (relay board probe and `RFS` full scale), `set_gas_valve open=false` on Gas 1 to 3 (no change; checks the relay echo), `inspect_gas_flow` on Gas 1 to 3, link counts, release. Refuses when a gas target is above 0 or a valve is open |
+| `gas_run.py --gas 1 --step 50sccm:60 [--step 10%:30 ...]` | Flow steps on 1 gas of a stopped furnace, with a watchdog. Then close and check zero flow |
+| `heat_run.py --target C --ramp C_PER_MIN --hold MIN [--margin C] [--cool-min MIN]` | 1 native sequence step with a watchdog, 1 stop at the end, release, cooling reads |
+| `furnace_deploy.py --title TEXT --purpose TEXT` | Fast-forward `/opt/mg400` to `origin/main` and restart `mg400-furnace` 1 time |
+| `web_deploy.py --title TEXT --purpose TEXT` | Fast-forward `/opt/mg400` to `origin/main` and restart the main Console (`labctl restart orch`) 1 time |
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done, or a dry run passed its checks |
+| 1 | Refused: a check failed before a change, or a read failed |
+| 2 | Usage error, for example a value above a cap |
+| 3 | A watchdog stopped the run. The safe state is verified |
+| 4 | The safe state or the deployment is not verified. A person must check the equipment |
+
+### Gas run
+
+- The script accepts only Gas 1 (O2). Gas 2 (H2) and Gas 3 (Ar) have no cylinder. Change the set `GAS_CONNECTED` in `benchlib.py` only through a reviewed change.
+- A step is `FLOW:SECONDS`. `FLOW` is in sccm (`50sccm`) or in percent of full scale (`10%`). A setpoint is from 2 % to 100 % of the channel's full scale. In sccm, it is at most the full scale that the channel reports. A step lasts 5 to 1800 s. A run has at most 10 steps and lasts at most 3600 s.
+- Before the first command, the furnace must be stopped and unlocked, with no fault and no sequence. The lease must be free. The gas port must be connected, and the relay board must answer. All gas targets must be 0, and no valve can be open. After `take`, the channel must read a measured flow from -2 % to 2 %. If the gas port is not connected, run `gas_check.py` first.
+- The watchdog reads the flow every 3 s. It closes the gas immediately on a failed call, a fault or lock, a furnace that is no longer stopped, a flow that is not measured, an MFC status other than `N`, `A` or `Z`, a flow more than 10 points above the setpoint, or a flow below 1/5 of the setpoint after it reached 1/2.
+- Close: `set_gas_flow` 0, then `set_gas_valve open=false` with the relay echo. If a close command fails, the script sends 1 `labctl furnace gas-off CHANNEL`. Then the flow must read from -2 % to 2 % on 2 reads in sequence within 60 s. Then the script releases the lease.
+
+### Heat run
+
+- The target and the ramp must be within the native caps that `labctl furnace describe` gives. The hold is at most 1440 min.
+- Before the first command, the furnace must be idle as for a gas run, the controller link must be connected, and PV must be below the target. The script sends no gas command.
+- The watchdog reads the state every 2 s. It sends 1 `labctl furnace stop` on a fault or lock, a controller link that is not connected, 3 failed reads in sequence, PV above target + margin (default 10 C), a rise over 60 s faster than the larger of 2 x ramp and ramp + 5 C/min, a sequence that stops or fails, no hold after 1.5 x the ramp time + 15 min, or no completion 15 min after the hold time.
+- After a native completion, the script also sends 1 `labctl furnace stop`. Then it releases the lease and reads PV every 10 s for `--cool-min` minutes (default 5).
+
+### Deploy
+
+- Checks: the unit runs from `/opt/mg400`. `/opt/mg400` has no changed files. `origin/main` fast-forwards `HEAD`. The range changes no file that needs `deploy/install.py`: `pyproject.toml`, `uv.lock`, `config/systemd/`, `config/udev/`, `config/proxy/`, `config/assets.toml`, `deploy/install.py` and `deploy/go2rtc/`. For such a range, use the full update in [Host deployment](deploy.en.md#installation-and-updates).
+- `furnace_deploy.py` also requires an idle furnace as for a gas run: lease free, gas targets 0, no valve open. `web_deploy.py` requires no run, no held device, a robot that is not busy and not running, and a stage that is not busy.
+- The device check runs again after `git switch`, immediately before the restart. If it fails, the script switches back.
+- The restart is `labctl restart furnace` or `labctl restart orch`, never with `--force`. The furnace deploy never connects the gas port. The restart closes the gas port, and it stays closed. Neither script restarts the test Console 8082.
+- Verification for the furnace, within 90 s: a new `instance`, unlocked, no fault, `controller_link` connected and an advancing `sample_time`. Verification for the Console, within 300 s: a new process, `/lab/` HTTP 200, the new Console commit, and unchanged `mg400-twin-test` and `mg400-furnace` processes.
+- After verification, the script appends the entry to Mark's dated backend log in `/home/olares/`: America/New_York time, `Author: Mark`, commits, instances or processes, and recovery. `--title` and `--purpose` give the title and the purpose.
+
 ## Limitations
 
 - No operator prompt for a held run: `do` aborts it.

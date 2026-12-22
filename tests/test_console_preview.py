@@ -10,6 +10,7 @@ import pytest
 
 import stage_controller.controller
 import stage_controller.encoder
+from orchestrator.transfer_motion import INSERT_SWITCH_MARGIN
 from stage_controller.protocol import DemoTransport
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -629,7 +630,7 @@ def test_simulated_calibration_saved_target_and_sequential_move(fast_stage, clie
     # Transfer uses the live Insert bounds before any XY stage target is recorded.
     reference = state["transfer_reference"]["targets_rotations"]
     assert reference["fully_out"] == 0
-    assert reference["fully_in"] == pytest.approx(1, abs=0.002)
+    assert reference["fully_in"] == pytest.approx(1 - INSERT_SWITCH_MARGIN, abs=0.002)
     for endpoint, target in reference.items():
         transfer_action(client, "move", {"target": endpoint})
         reached = transfer_idle(client)

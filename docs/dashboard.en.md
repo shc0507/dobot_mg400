@@ -233,7 +233,7 @@ See the [Sample Search guide](sample-search.en.md) for the 5x scan and the separ
 
 Take stage control in Motion or Sample Transfer. In Motion, run **Auto calibrate** for each axis used by the action. The firmware finds the lower and upper switches, sets the lower position to zero, then moves to the midpoint. Calibration must finish before an absolute move. After a board restart or zero reset, calibrate again.
 
-**Extract Sample** moves only Insert to coordinate `0`. **Insert Sample** moves only Insert to its current firmware upper limit. These actions require a calibrated Insert axis and fresh feedback, but no saved profile. Coordinate `0` must be within the current bounds. X/Y do not move.
+**Extract Sample** moves only Insert to coordinate `0`. **Insert Sample** moves only Insert to 0.03 rotation (0.15 mm) below its current firmware upper limit. Auto calibrate sets that limit where the upper switch closes. A target at the limit would leave the carriage on the switch, and a driver wake can then press it. These actions require a calibrated Insert axis and fresh feedback, but no saved profile. Coordinate `0` must be within the current bounds. X/Y do not move.
 
 In **Calibration**, record the X/Y positions for **Move Out Stage** and **Move to Microscope**, then select **Save profile**. Each record contains only X and Y encoder rotations. In Operate, each button moves Bottom first, then Top, to its target in the selected saved profile. Insert does not move. Recording and moving to these positions do not require Insert calibration or extraction. Missing or out-of-range X/Y targets disable the corresponding action. The moving axes still require healthy encoder feedback and calibrated limits.
 

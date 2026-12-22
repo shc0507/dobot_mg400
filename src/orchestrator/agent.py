@@ -26,6 +26,8 @@ from labkit import ports
 from labkit.errors import ServiceError
 
 from .clients import SERVICE_URLS, SERVICES, ServiceAdapter, robot_verdict
+from .transfer_motion import motors
+from .transfer_retry import NATIVE_MISS
 
 DEFAULT_URL = ports.url("orch", "lab/")
 CAMERA_URL = ports.url("camera")
@@ -44,6 +46,8 @@ STOP_TIMEOUT_S = 2.0
 GAS_STOP_TIMEOUT_S = 10.0
 DO_TIMEOUT_S = 1800.0
 ABORT_WAIT_S = 30.0
+# A goto retry waits for the 1 s cooldown after the native miss, no longer.
+GOTO_RETRY_WAIT_S = 3.0
 EXIT = {"usage": 2, "invalid": 2, "unknown": 3, "timeout": 3, "interrupted": 130}
 
 
@@ -228,6 +232,27 @@ def parse_params(items, stdin=None):
             raise ValueError(f"Expected unique NAME=VALUE parameters, got {item!r}.")
         result[name] = parse_value(value, stdin)
     return result
+
+
+def _pressed(axis):
+    """Name the pressed home switches of a stage axis: bit 0 lower, bit 1 upper."""
+    mask = axis.get("switch_mask")
+    if type(mask) is not int:
+        return []
+    return [side for side, bit in (("lower", 1), ("upper", 2)) if mask & bit]
+
+
+def _toward(axis, target):
+    """The home switch on the way to a target: lower below the position, upper above."""
+    position = axis.get("position_rotations")
+    if type(position) not in (int, float) or target == position:
+        return None
+    return "lower" if target < position else "upper"
+
+
+def _rotations(axis):
+    position = axis.get("position_rotations")
+    return f"{position:.4f} rotations" if type(position) in (int, float) else "an unknown position"
 
 
 class Agent:
@@ -469,6 +494,77 @@ class Agent:
                 "command_id": command_id,
                 "stop": stopped,
             }
+
+    def stage_goto(self, params, *, wait=True, timeout=DEFAULT_TIMEOUT_S):
+        """Send move_to_position; after a confirmed native miss, send the same target once more.
+
+        The firmware can stop a move as it starts: a switch that closes then (a driver
+        wake turns the shaft) can read as the other switch. The retry goes only to a
+        healthy, unfaulted axis after its cooldown, when no Stop or other command came
+        between. The result tells which home switch was pressed after the miss."""
+        first = self.call("stage", "move_to_position", params, wait=wait, timeout=timeout)
+        error = first.get("error") or {}
+        if not wait or first.get("outcome") != "failed" or error.get("message") != NATIVE_MISS:
+            return first
+        motor = params["motor"]
+        last = first.get("last_command") or {}
+        axis = motors(first.get("state") or {}).get(motor, {})
+        switches = _pressed(axis)
+        where = f"After the miss {motor} stopped at {_rotations(axis)}"
+        seen = (
+            f"{where} with the {' and '.join(switches)} home switch pressed."
+            if switches
+            else f"{where}; no home switch was pressed."
+        )
+        retry = {
+            "attempts": 1,
+            "first": {
+                "command_id": first.get("command_id"),
+                "message": error.get("message"),
+                "position_rotations": axis.get("position_rotations"),
+                "switches_pressed": switches,
+            },
+        }
+        try:
+            reason = self._goto_retry_blocked(first.get("state") or {}, motor, last, params)
+        except KeyboardInterrupt:
+            reason = "Interrupted during the cooldown wait."
+        if reason:
+            return {**first, "retry": retry, "notice": f"{seen} No retry was sent: {reason}"}
+        second = self.call("stage", "move_to_position", params, wait=True, timeout=timeout)
+        retry["attempts"] = 2
+        verdict = "it reached the target" if second.get("ok") else "it also failed"
+        notice = f"{seen} labctl sent the same target once more after the cooldown, and {verdict}."
+        return {**second, "retry": retry, "notice": notice}
+
+    def _goto_retry_blocked(self, state, motor, last, params):
+        """Return why a goto retry must not be sent, or None once the axis is ready."""
+        deadline = self.clock() + GOTO_RETRY_WAIT_S
+        epoch = state.get("stop_epoch")
+        while True:
+            axis = motors(state).get(motor)
+            if state.get("locked") or state.get("fault"):
+                return "the stage service is locked or reports a fault."
+            if state.get("reference_valid") is False or axis is None:
+                return "the stage reference is not valid."
+            if axis.get("fault") not in (None, "none") or axis.get("encoder") != "ok":
+                return f"{motor} reports a fault or an unhealthy encoder."
+            latest = state.get("last_command") or {}
+            if latest.get("id") != last.get("id") or state.get("stop_epoch") != epoch:
+                return "a Stop or another command came after the miss."
+            toward = _toward(axis, params["position"])
+            if toward is not None and toward in _pressed(axis):
+                return f"the {toward} home switch is pressed in the travel direction."
+            cooldown = axis.get("cooldown") or 0
+            if not state.get("busy") and axis.get("mode") in (None, "idle") and cooldown <= 0:
+                return None
+            if self.clock() >= deadline:
+                return "the axis did not become ready after the cooldown."
+            self.sleep(max(POLL_S, min(cooldown, 1.0)))
+            try:
+                state = self._read("stage", fresh=True).get("state") or {}
+            except (Unreachable, ServiceError):
+                return "the stage state could not be read."
 
     def _recorded(self, device, action, holder, before):
         """Return the id of this session's newer command of this action, or None."""

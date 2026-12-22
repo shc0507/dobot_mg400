@@ -75,6 +75,8 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 
 位移台坐标使用实测轴圈数。绝对 `goto` 要求完成标定、有效限位和未过期的编码器反馈。已存位置使用 Sample Transfer。旧位移台快捷命令 `home`、`zero`、`pose` 和按名称的 `goto` 均不支持。
 
+结果为 `Motor stopped without reaching the requested position.` 时，`stage goto` 再发送 1 次同一目标。重发前等待 1 秒冷却，最多等 3 秒。以下情况不重发：之后有 Stop 或其他命令，服务已锁定，该轴有故障或编码器异常，参考无效，或运动方向上的限位开关已按下。结果中的 `notice` 写明未到位后哪个开关处于按下状态，`retry.attempts` 给出发送次数。Insert 在上限开关旁开始取出时可能立即停止：驱动器唤醒可能压下上限开关，开关闭合过程中的读数可能像下限开关。`--no-wait` 和 `stage call` 只发送一次。
+
 每条命令等待其结果。默认 `--timeout` 为 300 秒。`--no-wait` 在控制台接受命令后返回。
 
 ## 组合运行

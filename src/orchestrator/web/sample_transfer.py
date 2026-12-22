@@ -17,6 +17,7 @@ from orchestrator.transfer_motion import (
     finite,
     fresh,
     idle,
+    insert_targets,
     motors,
     reached,
     sequence,
@@ -99,7 +100,7 @@ def default_profile_name():
 
 def reference(state):
     axis = motors(state).get("insert", {})
-    targets = {"fully_out": 0.0, "fully_in": axis.get("upper_limit_rotations")}
+    targets = insert_targets(axis)
     ready_targets = {name: target_ready(state, "insert", value) for name, value in targets.items()}
     ready = all(ready_targets.values())
     return {

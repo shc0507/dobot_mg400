@@ -1201,3 +1201,106 @@ def test_an_image_that_cannot_be_saved_fails_without_usage(tmp_path):
     out = tmp_path / "missing" / "s.jpg"
     code, result = run_cli(["microscope", "frame", "microscope", "--out", str(out)], agent)
     assert code == 1 and result["error"]["code"] == "failed"
+
+
+MISS = "Motor stopped without reaching the requested position."
+
+
+def insert_state(last, *, mask=2, cooldown=0.0, position=28.2012, fault="none", **fields):
+    axis = {
+        "id": "insert",
+        "mode": "idle",
+        "fault": fault,
+        "encoder": "ok",
+        "cooldown": cooldown,
+        "switch_mask": mask,
+        "position_rotations": position,
+    }
+    state = {"busy": False, "locked": False, "fault": None, "reference_valid": True}
+    return {**state, "stop_epoch": 4, "last_command": last, "motors": [axis], **fields}
+
+
+def goto_rig(*values):
+    ids = iter(["1", "2", "3"])
+    return make(
+        {
+            "api/console/heartbeat": beat({"device": "stage", "holder": "h"}),
+            "api/console/state/stage": states(*values),
+            "api/console/command/stage": lambda data: (202, {"command_id": next(ids)}),
+        }
+    )
+
+
+def missed(command_id="1", **fields):
+    last = {"id": command_id, "result": "failed", "message": MISS, "client": "h"}
+    return insert_state(last, **fields)
+
+
+def test_goto_retries_once_after_a_native_miss_and_names_the_pressed_switch():
+    reached = {"id": "2", "result": "ok", "message": "Encoder position confirmed."}
+    agent, http = goto_rig(
+        insert_state(None),
+        missed(cooldown=1.0),
+        missed(cooldown=0.0),
+        missed(cooldown=0.0),
+        insert_state(reached, mask=0, position=0.0),
+    )
+    code, result = run_cli(["stage", "goto", "insert", "0", "--speed", "0.4"], agent)
+    assert code == 0 and result["outcome"] == "ok" and result["command_id"] == "2"
+    sent = http.sent("api/console/command/stage")
+    params = {"motor": "insert", "position": 0.0, "speed": 0.4}
+    assert sent == [{"action": "move_to_position", "params": params}] * 2
+    assert result["retry"]["attempts"] == 2
+    assert result["retry"]["first"]["switches_pressed"] == ["upper"]
+    assert "upper home switch pressed" in result["notice"]
+    assert "reached the target" in result["notice"]
+
+
+def test_goto_retries_only_once():
+    agent, http = goto_rig(insert_state(None), missed(), missed(), missed(), missed("2"))
+    code, result = run_cli(["stage", "goto", "insert", "0"], agent)
+    assert code == 1 and result["outcome"] == "failed"
+    assert len(http.sent("api/console/command/stage")) == 2
+    assert result["retry"]["attempts"] == 2 and "also failed" in result["notice"]
+
+
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [
+        (missed(stop_epoch=5), "a Stop or another command"),
+        (insert_state({"id": "9", "result": "ok", "client": "x"}), "a Stop or another command"),
+        (missed(fault="stall"), "fault or an unhealthy encoder"),
+        (missed(reference_valid=False), "reference is not valid"),
+        (missed(locked=True), "locked"),
+        (missed(mask=1, position=5.0), "lower home switch is pressed in the travel direction"),
+        (missed(cooldown=1.0), "did not become ready"),
+    ],
+)
+def test_goto_sends_no_retry_when_the_axis_is_not_safe_to_resend(after, reason):
+    agent, http = goto_rig(insert_state(None), missed(cooldown=1.0), after)
+    code, result = run_cli(["stage", "goto", "insert", "0"], agent)
+    assert code == 1 and result["outcome"] == "failed"
+    assert len(http.sent("api/console/command/stage")) == 1
+    assert result["retry"]["attempts"] == 1
+    assert "No retry was sent" in result["notice"] and reason in result["notice"]
+
+
+def test_goto_reports_no_switch_and_keeps_other_failures_send_once():
+    other = {"id": "1", "result": "stopped", "message": "Stopped by request.", "client": "h"}
+    agent, http = goto_rig(insert_state(None), insert_state(other, mask=0))
+    code, result = run_cli(["stage", "goto", "insert", "0"], agent)
+    assert code == 1 and result["outcome"] == "stopped" and "retry" not in result
+    assert len(http.sent("api/console/command/stage")) == 1
+    # An explicit `stage call` is never resent.
+    agent, http = goto_rig(insert_state(None), missed(mask=0))
+    params = ["motor=insert", "position=0", "speed=0.25"]
+    code, result = run_cli(["stage", "call", "move_to_position", *params], agent)
+    assert code == 1 and "retry" not in result
+    assert len(http.sent("api/console/command/stage")) == 1
+
+
+def test_goto_notice_says_when_no_switch_was_pressed():
+    reached = {"id": "2", "result": "ok", "message": "Encoder position confirmed."}
+    agent, _ = goto_rig(insert_state(None), missed(mask=0), insert_state(reached, mask=0))
+    code, result = run_cli(["stage", "goto", "insert", "10"], agent)
+    assert code == 0 and "no home switch was pressed" in result["notice"]

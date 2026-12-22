@@ -125,6 +125,11 @@ AREAS = [
             "test_console_turret.py",
         ],
     ),
+    ("src/orchestrator/chip_transfer/*", ["test_chip_transfer.py"]),
+    ("scripts/bench/chip_transfer.py", ["test_chip_transfer.py"]),
+    ("scripts/bench/pick_check.py", ["test_chip_transfer.py"]),
+    ("scripts/bench/arm_status.py", ["test_chip_transfer.py"]),
+    ("config/chip_transfer.toml", ["test_chip_transfer.py"]),
     ("src/orchestrator/*", ORCHESTRATOR),
     ("recipes/*", ORCHESTRATOR),
     (

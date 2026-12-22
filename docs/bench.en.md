@@ -209,7 +209,7 @@ Other options of `chip_transfer.py`:
 | `--foreign-owner NAME` | Name recorded with a chip that is not ours |
 | `--force` | `to-tray`: run although the chip record puts our chip on the tray |
 | `--no-foreign-removal` | `to-crucible`: stop when another chip lies in the trench |
-| `--y-bias MM`, `--release-z Z` | Place target and release height in the trench, in place of the settings |
+| `--y-bias MM`, `--release-z Z` | Place target and release flange Z in the trench, in place of the settings. They apply to the place of `to-crucible` and of `resume`. The release Z must be from 11.5 (`z_min`) to 17.5 (`servo_z`). Else the script refuses with `ARGS` |
 | `--always-register` | Wrist registration at every stage-out |
 | `--no-auto-camcal` | Stop with `CAMERA_TURNED` in place of a turn correction |
 | `--no-thin-drag` | No drag of a thin chip near a trench wall |
@@ -223,6 +223,12 @@ Other options of `chip_transfer.py`:
 - Each move goes through `labctl robot move` with the twin check. Only vertical legs in 2 contact zones go without the check. The zones are: over the trench at Z 40 or less, and over the tray at the hover height or less.
 - The script refuses all other moves without the check. It also refuses a speed over 20 and a Z under 11.5.
 - The script releases the held chip at flange Z 22.7 on the tray and at flange Z 13.2 in the trench. The place target in the trench is 0.10 mm +Y of the centre line.
+- After a release in the trench, the script takes 1 trench camera frame after the vent, with the cup still at the release height. Then it lifts and takes the usual landing frame. The place result gives these fields:
+  - `held_offset_y`: the Y offset of the held chip at the hover, from the last place servo reading.
+  - `offset_after_vent` and `offset_after_lift`: the (X, Y) offsets from the trench centre in mm. +Y points toward the +Y rim.
+  - `release_shift_y`: `offset_after_vent` minus `held_offset_y`, in Y only.
+  - `lift_shift`: `offset_after_lift` minus `offset_after_vent`, as X, Y and yaw.
+  - When the frame after the vent fails, the script notes it and continues. `offset_after_vent`, `release_shift_y` and `lift_shift` are then `null`.
 - The stage moves 1 axis at a time. While the arm is on the tray side of the route, bottom stays at 0.6 rot or more. With a chip in the trench, the stage moves at 0.4 rot/s, else at 0.6 rot/s.
 - After each stage-out, the trench camera compares the crucible with the last reference. The wrist camera registers the trench again when the near corners moved more than 5 px.
 - A trench chip that is not ours goes to a free tray place first. The chip record then lists it as foreign. When the script cannot tell whose chip it is, it stops with `CHIP_UNKNOWN`.

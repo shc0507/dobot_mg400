@@ -47,6 +47,8 @@ class SimBench:
         self.tray_seal_mm = 1.0  # the cup seals on a tray chip within this distance
         self.seal_trench_z = 13.05
         self.gauge_trace = []  # gauge reads while sealed, one per read; the last one stays
+        self.gauge_fn = None  # callable(seconds since the seal) -> gauge while sealed
+        self.seal_t = 0.0
         self.collision_level = None
         self.last_reply = None
 
@@ -201,7 +203,11 @@ class SimBench:
         if not self._suck():
             return -18.0
         if self.sealed or self._contact():
+            if not self.sealed:
+                self.seal_t = self.clock
             self.sealed = True
+            if self.gauge_fn is not None:
+                return float(self.gauge_fn(self.clock - self.seal_t))
             if self.gauge_trace:
                 return self.gauge_trace.pop(0) if len(self.gauge_trace) > 1 else self.gauge_trace[0]
             return -650.0

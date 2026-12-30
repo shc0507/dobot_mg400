@@ -178,7 +178,7 @@ Uno 通过 A4/SDA 和 A5/SCL 读取 AS5600。电机释放时仍读取角度。�
 7. 展开 **Recording**，用 **Save snapshot** 保存快照。
 
 在 5×、20× 和 50× 之间切换物镜后，可在 **Operation** 的 **Lens offset** 区域将同一特征移回视野中心附近。
-保持显微镜控制权，选择 **Take stage control** 获取位移台控制权。选择完整的[物镜偏移配置](sample-search.md)，在 **Lens change** 中选择切换方向。
+保持显微镜控制权，选择 **Take stage control** 获取位移台控制权。选择完整的[物镜偏移配置](sample-search.md)，在 **Lens change** 中选择切换方向。重新标定转盘后，该配置仍可使用。
 核对 X/Y 偏移量的正负和数值（单位为转）。每次切换物镜后，只点击一次 **Apply offset**。
 每次应用时，控制台将偏移量加到当前编码器读数上，先移动 Y 轴，再移动 X 轴。物镜、焦点和插杆位置保持不变。要中断移动，请点击 **Stop stage**。
 

@@ -5,7 +5,7 @@
 Sample Search in AI Chemistry Console captures raw images and saves XY calibration and lens-offset profiles.
 Use **Test matching** to compare a saved reference with an image without moving the stage.
 The Console checks calibration compatibility for each objective separately. It checks encoder readings for stability before capture.
-The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target from the best-scoring image.
+The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target of the best match.
 The separate 20x and 50x operations offer full-window search or current-view matching. The operator selects each method separately.
 The 20x window comes from the selected 5x image. The 50x window comes from the selected 20x image.
 Agent search commands remain outside the current scope.
@@ -133,7 +133,7 @@ This operation moves physical equipment. Check clearance and native X/Y travel l
 4. Open **Automatic search → 5×**. Adjust **Movement per capture**. Check the estimated capture count. Click **Preview grid** to inspect the plan.
 5. Click **Start search**. The stage moves directly to the first capture point at the rectangle's minimum X and Y.
    It then sweeps alternate rows in opposite directions. Do not jog or change profiles during the scan.
-6. Wait for the rectangular sweep. The Console moves the highest-scoring match's marked point to the microscope view's center, even below the reporting threshold.
+6. Wait for the rectangular sweep. The Console moves the marked point of the best match to the microscope view's center, even below the reporting threshold.
 7. Inspect the final measured position and top 5 views. Save the report and any images you need before clearing or replacing the search.
 
 ### Set the distance between captures
@@ -171,7 +171,9 @@ Progress shows completed and remaining grid positions and the total planned coun
 The Console saves the grid, spacing, completed views, scores, and next target for continuation.
 
 The Console moves Bottom (Y) before Top (X). It does not move Insert or change the objective.
-Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures and compares a raw image.
+Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures a raw image.
+A capture uses the settled readings of the move before it. If the stage moved after them, the capture waits for new settled readings.
+The Console compares each image while the stage moves to the next view. It finishes every comparison before it selects a target.
 The first capture occurs at the first grid point. Search sends no autofocus or objective-selection commands.
 Views and Resume retain the operator-prepared focus height with `height_retained` evidence.
 Retaining height does not verify focus. Inspect sharpness if the sample surface height varies.
@@ -179,9 +181,13 @@ The report keeps the reported objective and focus state as evidence, separate fr
 
 Every processed view records its requested target, measured X/Y/Insert, image, score or unavailable score, and matching result.
 An image without a geometric match remains a processed view. It does not cause edge turnback or block the remaining sweep.
-The acceptance threshold is reporting information only. It cannot stop scanning or block return to the highest-scoring view.
+The acceptance threshold is reporting information only. It cannot stop scanning or block the move to the best match.
 The score describes matching quality, not the probability of target identity. Undefined or invalid geometric transforms do not receive a fabricated score.
 If no view has a valid score, the scan finishes without a best-view return. Review the captured images and reference settings.
+
+The highest score selects the target. Several views can show this target with nearly the same score.
+Calibration errors grow with the distance from the image center. Therefore, the Console uses the view with the target closest to its image center.
+This choice includes only views within 3 points of the highest score. Their calculated targets must agree within 10% of the shorter image side.
 
 For new searches, the final target equals the winning capture position plus the calibrated movement from the matched point to the raw-image center.
 The full XY conversion includes camera rotation and cross-axis effects. No final rematch or repeated correction is sent.
@@ -256,7 +262,7 @@ Any full scan uses the selected 5x image footprint, preserving its rotation and 
 ### Choose the search method
 
 **Full window search** is the default. It scans every planned field in the selected 5x image footprint.
-After the sweep, it centers the marked point from the highest-scoring view.
+After the sweep, it centers the marked point of the best match.
 The reporting threshold cannot stop the scan or block this move.
 
 **Match current view** first captures at the current prepared stage position. It does not move to the first grid point.
@@ -321,6 +327,7 @@ Only this button requires the selected offset profile.
 The move does not shift the saved search windows. The 50x window still comes from its matching 20x result.
 Control, native bounds, faults, fresh healthy stationary feedback, and active setup checks remain.
 The saved parent result must retain stage identity, reference, and Insert continuity with the current setup.
+A saved Lens Offsets profile remains usable after a new turret calibration. A turret calibration that changes after the parent search still blocks the move.
 A partial parent can supply this move, but it does not enable the next objective's search.
 The result records the requested and measured positions separately, without an extra X/Y target comparison.
 Readiness and results identify the parent objective with `source_objective`.
@@ -457,8 +464,10 @@ Matching runs asynchronously in a CPU subprocess with a 60 s timeout.
 ## Read and retain image results
 
 The prototype uses SIFT feature correspondences and a geometric similarity fit.
+Another microscope can show the sample as a mirror image, which rotation cannot correct. Matching compares the saved reference and its mirror image, and keeps the orientation with the stronger evidence.
+If the mirror image matched, the `mirrored` field in the result is `true`. A mirrored reference does not need a flip before the upload.
 Candidate overlays show the transformed anchor, match-region polygon, and corresponding feature points.
-Coordinates remain in the original image pixels after internal cropping or resizing.
+Coordinates remain in the original image pixels after internal cropping, resizing, or mirroring.
 Positive rotation is clockwise in image coordinates. Scale describes the fitted target size relative to the reference target.
 Inliers are feature matches that agree with the fitted transform.
 The inlier ratio and reprojection error describe that fit. They are not probabilities of physical sample identity.
@@ -660,7 +669,8 @@ Selection does not load or overwrite editing drafts. Clear a selection when that
 The Calibration tab checks the raw image geometry and turret profile of the last capture for each objective.
 Automatic search can reuse a saved XY profile even if the turret profile ID or revision has changed since calibration.
 The Console ignores `turret_profile_id` and `turret_profile_revision` only when it compares the saved XY profile with the current setup.
-This automatic-search exception does not change the manual calibration or Lens Offsets checks.
+Saved Lens Offsets profiles follow the same rule. Older offsets do not need a new recording after a turret calibration.
+This exception does not change the manual calibration checks.
 The Console keeps the original calibration records and bindings. It still checks the raw image dimensions and the XY conversion for the selected objective.
 Saved-profile comparison ignores differences in `insert_rotations`, `camera_session`, `microscope_instance`, `stage_instance`, and `stage_reference_revision` against current state or raw observations.
 This exception applies only to saved-profile compatibility.

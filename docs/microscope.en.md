@@ -178,7 +178,7 @@ The microscope service has no web page. Operate the microscope in the Furnace wo
 7. Open **Recording** and use **Save snapshot** to save a snapshot.
 
 After switching between 5×, 20×, and 50×, use **Lens offset** in **Operation** to bring the same feature back toward the center.
-Keep microscope control and select **Take stage control**. Choose a complete [Lens Offsets profile](sample-search.en.md) and the **Lens change** direction.
+Keep microscope control and select **Take stage control**. Choose a complete [Lens Offsets profile](sample-search.en.md) and the **Lens change** direction. The profile remains usable after a new turret calibration.
 Check the signed X/Y shifts in rotations. Select **Apply offset** once per change.
 Each application adds the shift to the current encoder position and moves Y, then X. The objective, focus, and Insert stay unchanged. Use **Stop stage** to interrupt the move.
 

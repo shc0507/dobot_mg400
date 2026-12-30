@@ -7,12 +7,13 @@ import numpy as np
 from orchestrator.transfer_motion import coordinates, motors
 
 from .acquisition import stationary
+from .match_ahead import MatchAhead
 from .records import compatibility
 from .scan_diagnostics import append_log
 from .scan_motion import motion_step, next_leg, positioning_leg
 from .scan_readiness import ScanReadiness
 from .scan_refinement import CENTER_MODE, marked_target, run_objective, search_method
-from .scan_survey import record_view
+from .scan_survey import PENDING, best_view, record_view
 from .settlement import settle_stage
 from .stage_checks import reached
 from .wizard import validate_targets
@@ -33,6 +34,7 @@ class ScanRun:
         self.readiness = ScanReadiness(self)
         self.direct_motion = None
         self.scan_motion = None
+        self.settled = None
         self.objective = run_objective(self.run)
         self.method = search_method(
             self.run.get("search_method", "full_window"), lens=self.objective
@@ -131,6 +133,9 @@ class ScanRun:
                     )
 
             self.readiness.hold = True
+            # The move that ended here already proved a stable window. The capture
+            # checks that the stage still stands there instead of waiting again.
+            settled, self.settled = self.settled, None
             try:
                 observed = self.adapter.capture(
                     self.page,
@@ -143,6 +148,7 @@ class ScanRun:
                         },
                         "scan_id": self.run["id"],
                         "assumed_objective": self.objective,
+                        "settled": settled,
                         "stage_reader": lambda: self.readiness.read(
                             require_idle=True, reports=True
                         )[0],
@@ -209,7 +215,7 @@ class ScanRun:
         try:
             while True:
                 try:
-                    stage, _ = settle_stage(
+                    self.settled = settle_stage(
                         read,
                         self.guard,
                         progress=self.readiness.settlement_progress,
@@ -221,7 +227,7 @@ class ScanRun:
                     self.readiness.expire()
         finally:
             self.readiness.hold = False
-        return stage
+        return self.settled[0]
 
     def positioning_leg(self, current, target, purpose):
         """Allow direct travel only to a pinned first field or selected best view."""
@@ -366,20 +372,25 @@ class ScanRun:
             # coordinates remain evidence, not input to a correction loop.
             cursor = leg["target_rotations"]
 
-    def match(self, observation):
-        self.boundary()
-        self.update(phase="matching", message="Comparing this image with the saved reference.")
+    def compare(self, observation, check):
+        """Compare a saved image with the reference. Send no device command."""
         result = self.manager.matcher(
             self.directory / "reference.png",
             self.records.artifact(self.run["id"], observation["artifact"]),
             self.run["pinned"]["reference"]["lenses"][self.objective],
             self.directory / "matches",
-            self.check,
+            check,
             focus_roi=None,
             confidence_threshold=self.run["settings"]["confidence_threshold"],
         )
-        self.check()
         result["observation_id"] = observation["id"]
+        return result
+
+    def match(self, observation):
+        self.boundary()
+        self.update(phase="matching", message="Comparing this image with the saved reference.")
+        result = self.compare(observation, self.check)
+        self.check()
         self.update(latest_match=result)
         return result
 
@@ -390,18 +401,29 @@ class ScanRun:
 
             execute(self)
             raise ValueError("Current-view matching ended without a result. Start a new operation.")
-        while self.run["grid"]["remaining"] != 0:
-            self.boundary()
-            index = self.run["grid"]["next_index"]
-            self.move(
-                self.run["grid"]["points"][index],
-                purpose="initial_positioning" if index == 0 else "scan",
-            )
-            self.boundary()
-            observed = self.capture()
-            result = self.match(observed)
-            record_view(self, observed, result, index)
+        if self.manager.match_ahead:
+            with MatchAhead(self) as ahead:
+                while self.run["grid"]["remaining"] != 0:
+                    ahead.check()
+                    index, observed = self.next_field()
+                    record_view(self, observed, {"status": PENDING}, index)
+                    ahead.submit(index, observed)
+        else:
+            while self.run["grid"]["remaining"] != 0:
+                index, observed = self.next_field()
+                record_view(self, observed, self.match(observed), index)
         self.finish()
+
+    def next_field(self):
+        """Move to the next planned field and capture it."""
+        self.boundary()
+        index = self.run["grid"]["next_index"]
+        self.move(
+            self.run["grid"]["points"][index],
+            purpose="initial_positioning" if index == 0 else "scan",
+        )
+        self.boundary()
+        return index, self.capture()
 
     def finish(self):
         self.boundary()
@@ -420,15 +442,19 @@ class ScanRun:
                 "a score; no return move was sent.",
             )
         if not self.run.get("selection"):
-            best = copy.deepcopy(self.run["candidates"][0])
+            best = copy.deepcopy(best_view(self.run))
             winning = {**best, "footprint_rotations": copy.deepcopy(best["footprint"])}
             centering = (
                 marked_target(self.run, best)
                 if self.run.get("finish_mode") == CENTER_MODE
                 else None
             )
+            top = self.run["top_candidates"]
+            if all(row["observation_id"] != best["observation_id"] for row in top):
+                top = [*top[:4], copy.deepcopy(best)]
             self.update(
                 winning_view=winning,
+                top_candidates=top,
                 selection={
                     "status": "returning",
                     "observation_id": best["observation_id"],
@@ -468,7 +494,7 @@ class ScanRun:
             "completed",
             result_status,
             "All planned fields were compared. The stage handler completed the move "
-            "to center the marked target from the highest-scoring image."
+            "to center the marked target of the best match."
             if centered
             else "All planned fields were compared. The stage handler completed "
             "the return move to the highest-scoring captured view.",

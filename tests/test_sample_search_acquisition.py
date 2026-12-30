@@ -118,6 +118,25 @@ def test_capture_pins_identities_and_labels_prior_focus_unverified(harness):
     assert len(harness.writes) == 1
 
 
+@pytest.mark.parametrize("moved", [False, True])
+def test_capture_reuses_the_settled_window_of_the_move_only_if_the_stage_still_stands(
+    harness, moved
+):
+    from orchestrator.sample_search.settlement import settle_stage
+
+    settled = settle_stage(
+        harness.live.stage, lambda: None, clock=harness.live.clock, sleep=harness.live.sleep
+    )
+    if moved:
+        harness.stage["motors"][0]["position_rotations"] += 0.01
+    before = harness.clock.now
+    value = harness.live.capture("page-1", lambda: None, context={"settled": settled})
+    waited = harness.clock.now - before
+    assert waited >= 0.5 if moved else waited == 0
+    assert value["settlement"]["status"] == "settled"
+    assert value["position_rotations"]["x"] == harness.stage["motors"][0]["position_rotations"]
+
+
 def capture_with_stage_change(harness, change, phase, *, automatic):
     command = harness.live.command
 

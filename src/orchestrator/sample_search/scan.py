@@ -91,6 +91,8 @@ class ScanManager:
 
         self.fault_statistics = FaultStatistics(self.records.root)
         self.matcher = matcher or match_pair
+        # The private worker process can run beside a stage move.
+        self.match_ahead = matcher is None
         self.clock = clock or time.monotonic
         self.lock = threading.RLock()
         self.active, self.current, self.closed = None, None, False

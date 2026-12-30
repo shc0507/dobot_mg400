@@ -309,3 +309,45 @@ def test_storage_exhaustion_with_pending_physical_command_requests_owned_stops(s
     saved = manager.records.load(run["id"])
     assert saved["pending"]["kind"] == "moving"
     assert saved["stop_results"]
+
+
+def central_view_run(rows):
+    """Views on a 100 pixel per rotation grid. Each row is (score, target x, pixels off center)."""
+    tiles = []
+    for index, (score, x, off) in enumerate(rows):
+        pose = {"x": x + off / 100, "y": 2.0, "insert": 3.0}
+        tiles.append(
+            {
+                "index": index,
+                "confidence_score": score,
+                "width": 640,
+                "height": 480,
+                "capture_position_rotations": pose,
+                "match": {"anchor": [320 + off, 240]},
+            }
+        )
+    scoring = [row for row in tiles if row["confidence_score"] is not None]
+    mapping = np.array([[100.0, 0.0], [0.0, 100.0]])
+    return {
+        "tiles": tiles,
+        "candidates": sorted(scoring, key=lambda row: -row["confidence_score"])[:5],
+        "grid": {"mapping": mapping.tolist(), "inverse_mapping": np.linalg.inv(mapping).tolist()},
+    }
+
+
+@pytest.mark.parametrize(
+    "rows,chosen",
+    [
+        # Equal evidence for 1 target: the most central image measures it best.
+        ([(98.6, 5, 300), (98.3, 5, 40), (98.5, 5, 120), (None, 5, 0)], 1),
+        # The central image can lie outside the 5 highest scores.
+        ([(99 - i / 10, 5, 300 - i) for i in range(6)] + [(97, 5, 10)], 6),
+        # A clearly lower score or another target never replaces the best score.
+        ([(98.6, 5, 300), (90, 5, 5)], 0),
+        ([(98.6, 5, 300), (98.5, 9, 0)], 0),
+    ],
+)
+def test_final_target_uses_the_most_central_view_of_the_best_target(rows, chosen):
+    from orchestrator.sample_search.scan_survey import best_view
+
+    assert best_view(central_view_run(rows))["index"] == chosen

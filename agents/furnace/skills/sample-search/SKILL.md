@@ -1,77 +1,123 @@
 ---
 name: sample-search
-description: The Console's Sample Search on the furnace bench - finding one known, marked target on the chip under the microscope and centring it at 5x, then 20x, then 50x. Use it when a task is about finding, re-finding or centring a target on the chip under the microscope, about taking a person through that search, or about reading a Sample Search report.
+description: Finding one known feature (a flake, a marked target) on the chip under the furnace bench's microscope and centring it at 5x, then 20x, then 50x, with one command. Use it for any request such as "search this feature", "find this flake" or "centre this again", with or without a picture, for bringing the chip under the microscope for a search, for taking a person through the Console's Sample Search page, and for reading a Sample Search report.
 ---
 
 # Sample Search
 
-Finding one known target on the chip under this bench's microscope and bringing it to the centre of the view:
-first at 5x, then at 20x, then at 50x. It is the Console's own workflow (the **Sample Search** workspace of its
-page). The whole guide is `backend/docs/sample-search.en.md` in your workspace; this page is enough to plan
-with, to take a person through it, and to read its results.
+Finding one known feature on the chip under this bench's microscope and bringing it to the centre of the view:
+first at 5x, then at 20x, then at 50x. The Console does each search (its **Sample Search** workspace);
+`search find` puts the searches in order, with the lens changes, the autofocus and the lens offsets between them.
 
-What is saved on this bench (calibration profiles, target pictures) and what was tried so far changes with
-time, so it is not on this page: it is in the project database (`db_query` on `note`, kind `bench_record`,
-station `furnace`), and the Console's own files are under `/var/lib/mg400/calibration/sample-search/` and
-`/var/lib/mg400/runs/sample-search/`.
+The guide in your workspace, `backend/docs/sample-search.en.md`, is older than these commands. Where the two
+differ, this page holds. What is saved on this bench (profiles, pictures) and what was tried so far changes with
+time: `search state` shows the first, the project database holds the second (`db_query` on `note`, kind
+`bench_record`, station `furnace`).
 
-## What it does
+## "Search this feature": what to do
 
-- **It needs** one search-image profile: pictures of the same target at 5x, 20x and 50x, each with the target
-  marked (an unmarked picture counts its centre).
-- **5x**: the stage sweeps a saved rectangle (the 5x search window) in alternating rows at a fixed spacing. At
-  each point one raw frame is taken and compared with the 5x picture. After the whole sweep the marked point of
-  the best-scoring view is moved to the centre of the view.
-- **20x**: inside the footprint of the winning 5x view (or of another of its top 5, chosen with **Center this
-  target**). Two methods: **Full window search**, as at 5x, or **Match current view**: one frame where the stage
-  stands, one centring move, one frame to review it.
-- **50x**: the same, inside the footprint of the winning 20x view.
-- **It gives**, for each objective, a report (JSON): every view with its requested target, the measured X, Y and
-  Insert, its picture, its score and match result; the top 5 views; the measured position at the end.
+The user wants this to run by itself (2026-12-30). A request to search a feature is the go-ahead for the whole
+procedure up to 50x, with its lens changes, autofocus and stage moves: do not ask again for each step. A
+question about the search, a software test or a rehearsal is not such a request.
 
-## Order of work
+1. **Read the bench**: `python3 -m tools.console all state` and `python3 -m tools.console search state`. Go on
+   when nobody else holds the stage or the microscope, neither has a fault, and `setup` names a window profile
+   and an offset profile that is `ready`.
+2. **Have the picture as an image profile.** `references` in `search state` lists the saved ones. For a new
+   picture see the next section.
+3. **Search**, one call:
 
-1. **Before.** The chip is in the crucible and the crucible in the tube: the search takes this as given, does
-   not check it and never moves Insert. The stage is under the microscope. A person has checked that the lens
-   clears the stage's travel.
-2. **Profiles chosen** in the Console: the 5x search window, an XY profile for each objective (pixels to stage
-   rotations), the search-image profile, and a lens-offset profile if the return move of step 4 is used.
-3. **5x.** A person selects the 5x lens, focuses and sets the light. Stage and microscope are taken. Set the
-   movement per capture (15 to 50 % of the picture's shorter side, 33 % by default), look at the grid preview,
-   start, wait for the sweep, then look at the end position and the top 5 views. Save the report and pictures.
-4. **20x.** A person changes to the 20x lens and focuses. **Return to 5x target** brings the target back under
-   the new lens (it adds the lens offset; it is the only step that needs that profile). The 20x picture may be
-   added to the profile now. Choose the method and start.
-5. **50x.** As step 4, from the 20x result.
-6. **After.** Release the stage and the microscope.
+       python3 -m tools.console search find --reference "NAME" --to 50x
+
+   `NAME` is the name or the id of the image profile. Let the call end by itself: it takes some 10 minutes, and
+   longer when 20x or 50x needs a full window search. `search state` from another shell shows how far it is.
+4. **Report** for each lens: found or not, the score, how it was found (`match_current_view` or `full_window`),
+   and the position at the end. The feature is then in the centre of the 50x view.
+
+What the one call does:
+
+- **5x**: lens, autofocus, a sweep of the whole 5x window, then the best match is centred. The sweep never ends
+  early: the user wants the whole window covered.
+- **20x**: lens, autofocus, back to the 5x target with the saved lens offset, then a match in the current view.
+  Only when that finds nothing: a full window search inside the footprint of the winning 5x view.
+- **50x**: the same, from the 20x target.
+
+It takes the stage and the microscope and releases them at the end. After an unknown result it keeps them.
+
+## When it stops
+
+It ends at the first step that fails, says which, and sends nothing after it. Do not start it again before you
+know why.
+
+- `not_found`: the full window search of that lens had no match, or none above the threshold. Look at the saved
+  pictures of that lens for sharpness and at the crop of that lens, and tell the user what you see.
+- "The stage is outside the 5x search window": the chip is not under the microscope. `transfer insert` brings
+  the crucible in, `transfer microscope` moves the stage to the saved microscope position. They are moves of
+  their own: ask, unless the request included them. They do not change the lens. With 20x or 50x in place, set
+  5x first (`microscope objective 0`).
+- "Select a ... in the Console first": a window, an XY calibration or a lens-offset profile is not chosen. A
+  person chooses it in the Console's page. The offsets do not depend on the date of the turret calibration: an
+  older offset profile is fine.
+- "did not move before the stall fault": the motor power is probably off. A person switches it on, then
+  `stage clear-fault`.
+- `search` is not a known group, or "This Console does not report its search setup": this Console is older than
+  the command. A person then runs the search in the Console's page (last section).
+
+## A new picture
+
+The picture is one file with a panel for each magnification, or one file for each lens.
+
+1. Look at it. Read which panel is which lens. For 5x, 20x and 50x find the box `X,Y,WIDTH,HEIGHT` in pixels
+   from the top left corner: only the microscope image, without frame and label. Cut the boxes out and look at
+   the cut-outs before you save them.
+2. No 50x panel: take the next higher one, for example 100x. The match allows for a change of scale.
+3. Leave a mirrored picture as it is. The search compares both orientations and reports `mirrored`.
+4. The target is the centre of each cut-out. When the feature is not in the centre, name its pixel in the
+   cut-out with `--target LENS=X,Y`. A label or a scale bar inside the box is left out of the comparison with
+   `--exclude LENS=X,Y,WIDTH,HEIGHT`.
+5. Save it under a new name that says what it shows:
+
+       python3 -m tools.console search reference add "NAME" --image FILE --panel 5x=X,Y,W,H --panel 20x=X,Y,W,H --panel 50x=X,Y,W,H
+
+## Single steps
+
+For a step the user asks for by itself. None of them changes the lens or focuses: do that first
+(`microscope objective 0|2|3` for 5x, 20x, 50x, then `microscope autofocus --mode local`).
+
+- `search sweep --reference NAME --lens LENS`: one full window search at the lens in place.
+- `search match --reference NAME --lens 20x|50x`: match the current view and centre the match.
+- `search offset --lens 20x|50x`: back to the target of the lower lens, with the lens offset.
+- `search report --lens LENS --out FILE`: save that lens's report (JSON).
+- `search stop`: stops the search, the stage and the microscope. It does not touch the furnace's heat or gas.
 
 ## Good to know
 
 - X is the Top motor, Y the Bottom motor, Insert carries the sample. Positions are encoder rotations, not mm.
-- The search trusts the preparation: it sends no autofocus and no lens change. The focus height is kept, not
-  checked: look at the sharpness when the surface is not flat.
-- The score (0 to 100) says how good the match is, not how likely it is the right target: consistent matches
-  35 %, number of supporting points 20 %, geometric accuracy 25 %, spread of the features 20 %. The threshold
-  (60 by default) is for the report only. It never stops the sweep and never holds back the centring move: the
-  best view is centred also below it. Only when no view has a valid score is there no move.
+- `--movement` is the movement per capture in percent of the picture's shorter side, 15 to 50. The default of
+  45 is the user's choice.
+- The score (0 to 100) says how good the match is, not how likely it is the right feature: consistent matches
+  35 %, number of supporting points 20 %, geometric accuracy 25 %, spread of the features 20 %. The Console
+  centres the best view also below the threshold (60 by default). `find` takes a match below it as not found.
+- The highest score chooses the target. Among views of the same target within 3 points, the one that shows it
+  closest to the centre of the picture gives the position, because the calibration error is smallest there.
 - A finished sweep does not show that the whole chip was covered. A partial result does not show that the
-  target is absent.
-- **Match current view** with no usable match ends there: no move, no scan of its own, and the next objective
-  stays closed. Start a full window search separately.
-- One search runs at a time. The Console keeps one search per objective and no history: starting another at the
-  same objective, or **Clear search**, deletes its report and pictures. Save them first.
+  feature is absent.
+- The Console keeps one search per lens and no history (the user wants it so): a new search deletes the old
+  report and pictures of that lens. Save them first when they are still needed.
 - Limits of one search: 10000 grid points, 2 GiB of pictures, a 16 MiB report.
 - Moves go Y first, then X, each with the stage's 1 second cooldown. Nobody may move X or Y during a run.
-- **Stop search** asks the stage and the microscope to stop; read each result by itself. It does not touch the
-  furnace's heat or gas.
 
-## What you can do, and what not
+## A person at the Console's page
 
-- **No command of yours starts a search.** `labctl` has none, and the Console's guide puts agent search
-  commands outside its scope. A person starts it in the Console's page.
-- **What your tools do reach**: `stage goto` (the insert, the microscope position), `microscope objective`,
-  `autofocus`, `focus`, `frame`, `record`. So you can bring the chip under the microscope, take frames and look
-  at them, record, and read a report a person saved.
-- **Searching by hand** with those (a grid of `stage goto` and `microscope frame`, looking at each frame
-  yourself) has not been tried here. If you do it: stay inside the saved window and the stage's limits, move one
-  axis at a time, and have a person check the lens clearance first.
+The page has the same searches, without the steps between them.
+
+1. The chip is in the crucible and the crucible in the tube: the search does not check it and never moves
+   Insert. The stage is under the microscope. A person has checked that the lens clears the stage's travel.
+2. Chosen under **Calibration profiles**: the 5x search window, an XY profile for each lens, the search image
+   profile and a lens-offset profile.
+3. **5x**: select the 5x lens, focus, set the light. Set the movement per capture, look at the grid preview,
+   start, wait for the sweep, then look at the end position and the top 5 views (**Center this target** chooses
+   another one).
+4. **20x**: change to 20x and focus. **Return to 5x target** brings the target back with the lens offset. Then
+   **Match current view**, or **Full window search** when that finds nothing.
+5. **50x**: as step 4, from the 20x result. Release the stage and the microscope.

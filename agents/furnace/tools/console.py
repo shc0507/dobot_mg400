@@ -10,9 +10,10 @@ and go to the installed Console as they are: ``sudo -n labctl ... --session qumu
 ``--sim``, which is ``--url http://127.0.0.1:18772/lab/``) they go to a simulated Console through the labctl of
 the Console code in backend/, without sudo.
 
+- QUMUS_FURNACE_SESSION changes the default session name for a separate development workspace.
 - One call sends one command, once. Nothing is retried.
-- A sequence file is read here and handed to labctl on its standard input: the installed labctl runs as the
-  service user, which cannot read files under /home/olares.
+- A sequence file, or the picture of a new search image profile, is read here and handed to labctl on its
+  standard input: the installed labctl runs as the service user, which cannot read files under /home/olares.
 - The tool adds no limits of its own. Caps, leases, locks, the collision check and the stops are the Console's.
 
 The verdict:
@@ -41,12 +42,12 @@ from .answer import answer
 
 STATION = Path(__file__).resolve().parent.parent
 BACKEND = STATION / "backend"            # the Console's code (a separate repository), for the simulator
-SESSION = "qumus-furnace"                # fixed: the Console's Overview shows who holds a device
+SESSION = os.environ.get("QUMUS_FURNACE_SESSION", "qumus-furnace")
 SIM_URL = "http://127.0.0.1:18772/lab/"
 ME = "python3 -m tools.console"
 
 DEVICES = ("robot", "stage", "furnace", "microscope", "vision", "thermal")
-GROUPS = (*DEVICES, "camera", "all", "do", "chip")
+GROUPS = (*DEVICES, "camera", "all", "do", "chip", "search", "transfer")
 #: ports of the installed Console and its services on this host: a --url that names one is not a simulator
 INSTALLED_PORTS = frozenset({80, 443, 8080, 8081, 8082, *range(8760, 8800)})
 UNKNOWN = frozenset({"unknown", "timeout", "unreachable", "interrupted"})
@@ -56,7 +57,10 @@ ALL_READS = {"state", "events", "history", "session"}
 STOP_VERBS = {"stop", "gas-off"}
 #: labctl options that take a value (so the value is not mistaken for the verb or a parameter)
 VALUE_OPTIONS = {"--url", "--session", "--timeout", "--speed", "--ramp", "--out", "--mode", "--name", "--since",
-                 "--device", "--from", "--to"}
+                 "--device", "--from", "--to", "--reference", "--lens", "--movement", "--image", "--panel", "--target",
+                 "--exclude"}
+#: how long labctl itself can wait in the groups that run more than one device command (s)
+LONG_WAITS = {"do": 1800.0, "search": 12000.0, "transfer": 700.0}
 
 
 class NotSent(Exception):
@@ -98,7 +102,7 @@ def classify(args: list[str]) -> str:
         return "stop"
     if group == "all":
         return "read" if verb in ALL_READS else "control"        # all release
-    if group == "camera" or (group == "microscope" and verb == "frame") or verb in READ_VERBS:
+    if group == "camera" or (group, verb) in (("microscope", "frame"), ("search", "report")) or verb in READ_VERBS:
         return "read"
     if verb in ("take", "release"):
         return "control"
@@ -129,6 +133,13 @@ def build(args: list[str], kind: str) -> tuple[list[str], bytes | None]:
         except (OSError, ValueError) as exc:
             raise NotSent(f"the sequence file {path} cannot be used: {exc}") from exc
         args[args.index(words[2])] = "-"
+    picture = _option(args, "--image") if words[:2] == ["search", "reference"] else None
+    if picture and picture != "-" and args.count("--image") == 1 and picture.partition("=")[0] not in ("5x", "20x", "50x"):
+        try:
+            stdin = Path(picture).read_bytes()
+        except OSError as exc:
+            raise NotSent(f"the picture {picture} cannot be read: {exc}") from exc
+        args[args.index("--image") + 1] = "-"
     session = [] if kind == "stop" else ["--session", SESSION]      # a stop needs no control and no session
     if simulator_url(args) is None:
         prefix = shlex.split(os.environ.get("QUMUS_FURNACE_LABCTL") or "sudo -n labctl")
@@ -143,7 +154,7 @@ def wait_limit(args: list[str]) -> float:
     labctl that is cut off while it waits sends a stop to its device."""
     own = _option(args, "--timeout")
     try:
-        own_s = float(own) if own is not None else (1800.0 if _words(args)[:1] == ["do"] else 300.0)
+        own_s = float(own) if own is not None else LONG_WAITS.get(_words(args)[0], 300.0)
     except ValueError:
         own_s = 300.0
     return own_s + 90.0
@@ -221,6 +232,18 @@ def device_line(name: str, state: dict) -> str:
     return f"{name}: " + ", ".join(str(p) for p in parts)
 
 
+def search_line(step: dict) -> str:
+    """One step of a feature search in one line."""
+    lens = step.get("lens")
+    if step.get("step") == "focus":
+        return f"{lens}: lens set and focused in {step.get('seconds')} s"
+    if step.get("step") == "offset":
+        return f"{lens}: move to the lower lens's target with the lens offset {step.get('status')}"
+    found = "found and centred" if step.get("found") else "NOT found"
+    return (f"{lens} {step.get('method')}: {found}, score {step.get('score')} (threshold {step.get('threshold')}), "
+            f"{step.get('views')} pictures, {step.get('seconds')} s, search {step.get('status')}")
+
+
 def _number(text: str) -> float | None:
     try:
         return float(text)
@@ -253,6 +276,15 @@ def readback(args: list[str], data: dict, sent: dict | None) -> dict:
         last = state.get("last_command") or data.get("last_command") or {}
         return {"verdict": "confirmed", "evidence": f"vision command {last.get('id')} ended {last.get('result')}; "
                 "the result is in output.state.last_command.output"}
+    if group == "search":
+        if verb == "reference":
+            return {"verdict": "confirmed", "evidence": f"image profile {data.get('name')!r} saved with "
+                    f"{', '.join(data.get('lenses') or {})}", "note": "look at the crops: the search uses them as they are"}
+        steps = [search_line(s) for s in data.get("steps") or []]
+        if data.get("found") or (verb == "offset" and steps):
+            return {"verdict": "confirmed", "evidence": steps}
+    if group == "transfer" and data.get("position_rotations"):
+        return {"verdict": "confirmed", "evidence": f"the move ended and the encoders read {data['position_rotations']}"}
     if group == "furnace":
         seq, flow = state.get("sequence") or {}, state.get("flow") or {}
         if action == "start_sequence":
@@ -352,7 +384,7 @@ def judge(args: list[str], kind: str, rc: int, data: dict | None, err: str, sent
     did = "labctl " + " ".join(args)
     words = _words(args)
     group = words[0]
-    see = f"{ME} {'all' if group in ('all', 'do', 'chip', 'camera') else group} state"
+    see = f"{ME} {'all' if group in ('all', 'do', 'chip', 'camera', 'transfer') else group} state"
     if data is None:
         return answer("error", did, check=f"read the state first: {see}", exit_code=rc,
                       reason=f"labctl gave no JSON answer (exit {rc}). {err.strip()}".strip())
@@ -389,6 +421,8 @@ def judge(args: list[str], kind: str, rc: int, data: dict | None, err: str, sent
         elif len(words) > 1 and words[1] == "state" and group in DEVICES:
             evidence = [device_line(group, data.get("state") or {}), f"control: {data.get('holder') or 'free'}"
                         + (" (this session)" if data.get("mine") else "")]
+        elif words[:2] == ["search", "state"]:
+            evidence = [search_line(run) for run in (data.get("runs") or {}).values()] or ["no saved search"]
         elif data.get("path") or data.get("file"):
             evidence = [f"saved {data.get('path') or data.get('file')}"]
         else:
@@ -427,7 +461,7 @@ def call(args: list[str], dry_run: bool = False) -> dict:
     except NotSent as exc:
         return answer("refused", did, reason=f"{exc}. Nothing was sent.")
     sent = None
-    if stdin is not None:
+    if stdin is not None and args[0] == "furnace":
         sent = json.loads(stdin)
     where = "the simulated Console" if _option(args, "--url") else "the installed Console (real instruments)"
     if dry_run:

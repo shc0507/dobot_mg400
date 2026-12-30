@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from tools.console import NotSent, build, call, classify, judge
+from tools.console import NotSent, build, call, classify, judge, wait_limit
 
 
 def test_reads_stops_and_actions_are_told_apart():
@@ -132,6 +132,58 @@ def test_one_call_is_sent_once_and_answered_in_the_common_form(tmp_path, monkeyp
     assert out["verdict"] == "confirmed" and out["kind"] == "act" and "not that it ran" in out["note"]
     dry = call(["furnace", "sequence", str(plan), "--start"], dry_run=True)
     assert dry["dry_run"] and "sudo" not in dry["command"] and len(log.read_text().splitlines()) == 1   # nothing sent
+
+
+FIND = ["search", "find", "--reference", "flake 7", "--to", "50x"]
+STEPS = [{"step": "focus", "lens": "5x", "seconds": 60.1},
+         {"step": "search", "lens": "5x", "method": "full_window", "status": "completed", "found": True, "score": 98.6,
+          "threshold": 60, "views": 36, "seconds": 170.0},
+         {"step": "offset", "lens": "20x", "status": "completed"},
+         {"step": "search", "lens": "20x", "method": "match_current_view", "status": "completed", "found": False,
+          "score": None, "threshold": 60, "views": 1, "seconds": 5.0}]
+
+
+def test_a_feature_search_is_1_call_that_the_tool_waits_for():
+    assert classify(FIND) == "act" and classify(["transfer", "microscope"]) == "act"
+    assert classify(["search", "state"]) == classify(["search", "report", "--lens", "5x"]) == "read"
+    assert classify(["search", "stop"]) == "stop"
+    cmd, stdin = build(FIND, "act")
+    assert cmd == ["sudo", "-n", "labctl", *FIND, "--session", "qumus-furnace"] and stdin is None
+    assert wait_limit(FIND) > 5 * 1860 and wait_limit(["transfer", "insert"]) > 630    # labctl ends by itself first
+
+
+def test_a_feature_search_is_confirmed_only_when_the_last_lens_found_it():
+    done = {"ok": True, "outcome": "ok", "action": "find", "found": True, "lens": "5x", "steps": STEPS[:2]}
+    out = judge(FIND, "act", 0, done, "")
+    assert out["verdict"] == "confirmed" and "score 98.6" in out["evidence"][1] and out["output"] == done
+    missing = {"ok": False, "outcome": "failed", "found": False, "steps": STEPS,
+               "error": {"code": "not_found", "message": "The feature was not found at 20x."}}
+    out = judge(FIND, "act", 1, missing, "")
+    assert out["verdict"] == "failed" and "not found at 20x" in out["reason"] and out["check"].endswith("search state")
+    unknown = {"ok": False, "outcome": "unknown", "error": {"code": "timeout", "message": "No result."}}
+    assert judge(FIND, "act", 3, unknown, "")["verdict"] == "error"
+    offset = {"ok": True, "outcome": "ok", "action": "offset", "steps": STEPS[2:3]}
+    assert judge(["search", "offset", "--lens", "20x"], "act", 0, offset, "")["verdict"] == "confirmed"
+    state = {"ok": True, "runs": {"5x": STEPS[1]}}
+    assert "36 pictures" in judge(["search", "state"], "read", 0, state, "")["evidence"][0]
+    moved = {"ok": True, "outcome": "ok", "action": "microscope", "position_rotations": {"x": 2.4312, "y": 2.3342}}
+    assert "2.4312" in judge(["transfer", "microscope"], "act", 0, moved, "")["evidence"][0]
+    lost = judge(["transfer", "microscope"], "act", 3, unknown, "")
+    assert lost["verdict"] == "error" and "tools.console all state" in lost["check"]
+
+
+def test_a_picture_goes_to_labctl_on_its_standard_input(tmp_path):
+    picture = tmp_path / "flake.png"
+    picture.write_bytes(b"picture")
+    add = ["search", "reference", "add", "flake 7", "--panel", "5x=0,0,10,10", "--image"]
+    cmd, stdin = build([*add, str(picture)], "act")
+    assert stdin == b"picture" and cmd[cmd.index("--image") + 1] == "-"          # the service user cannot read it
+    cmd, stdin = build([*add, "5x=" + str(picture)], "act")
+    assert stdin is None and "5x=" + str(picture) in cmd                          # 1 picture for each lens: as given
+    with pytest.raises(NotSent):
+        build([*add, str(tmp_path / "missing.png")], "act")
+    dry = call([*add, str(picture)], dry_run=True)
+    assert dry["dry_run"] and "sequence" not in dry
 
 
 def test_a_lens_change_is_confirmed_by_the_turret_not_by_the_answer():

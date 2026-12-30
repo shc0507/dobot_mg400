@@ -103,16 +103,30 @@ Agent Connect does not expose recipe dispatch.
 
 Encoder stages cannot run the legacy `crucible-load` or `crucible-unload` recipes. These catalog entries require a new coordinate design before encoder use. Sample Transfer buttons move the stage only and do not replace the robot transfer workflow.
 
-## Sample Transfer
+## Sample Search and Sample Transfer
 
 | Command | Effect |
 | --- | --- |
+| `labctl search find --reference NAME --to LENS [--movement PERCENT]` | Run the [complete search](sample-search.en.md#run-the-complete-search-with-labctl) from 5x to `LENS` |
+| `labctl search state` | Saved searches, the selected window and lens offsets, and the image profiles |
+| `labctl search sweep --reference NAME --lens LENS [--movement PERCENT]` | Run 1 full-window search at the current lens |
+| `labctl search match --reference NAME --lens LENS` | Match the current view at 20x or 50x and center the match |
+| `labctl search offset --lens LENS` | Return to the target of the lower lens at 20x or 50x, with the saved lens offset |
+| `labctl search report --lens LENS [--out PATH]` | Save the report JSON of the search at this lens |
+| `labctl search reference add NAME --image FILE --panel LENS=X,Y,WIDTH,HEIGHT` | Save feature images as a new search-image profile |
+| `labctl search stop` | Stop the search, the stage and the microscope |
 | `labctl transfer insert`, `labctl transfer extract` | Move Insert to the **Insert Sample** or **Extract Sample** target of Sample Transfer |
 | `labctl transfer microscope` | Move X and Y to the saved **Microscope** position of Sample Transfer |
 
-- These commands take the stage, and release it if they took it. After an unknown result or an interrupt, they keep the stage.
-- These commands wait for the result.
+- `LENS` is `5x`, `20x` or `50x`. For `--reference`, `NAME` is the name or ID of a search-image profile.
+- `sweep`, `match` and `offset` each run 1 step of `find`. They send no lens change and no autofocus. Select the lens and run autofocus first.
+- `find`, `sweep`, `match`, `offset` and `transfer` take the devices that they use, and release the devices that they took. After an unknown result or an interrupt, they keep the devices.
+- These commands wait for the result. 1 search can take up to 1800 seconds.
 - `transfer` does not change the lens. Check the clearance of the current lens before the move.
+- `--panel` crops the image of 1 lens from the picture, in picture pixels. Repeat it for each lens. If each lens has its own picture, use `--image LENS=FILE` for each lens.
+- `--target LENS=X,Y` marks the feature in the cropped image. Without it, the image center is the target. `--exclude LENS=X,Y,WIDTH,HEIGHT` ignores an area, for example a label or a scale bar.
+- A picture that shows the sample mirrored needs no flip.
+- The installed CLI cannot read files in `/home/olares`. Use `--image -` and send the picture on stdin.
 
 ## Stops
 
@@ -122,6 +136,7 @@ Stops need no control and no session. They are sent once and never retried.
 | --- | --- |
 | `labctl all stop` | STOP ALL MOTION: the console stop (it also holds a run) and a stop of the robot, the stage and the microscope |
 | `labctl <device> stop` | Stop 1 device |
+| `labctl search stop` | Stop the search, the stage and the microscope |
 | `labctl furnace stop` | Heat and gas off |
 | `labctl furnace gas-off [CHANNEL]` | Stop 1 gas channel, or all 3 |
 
@@ -181,7 +196,7 @@ A refusal:
 ```
 
 - `outcome`: `ok`, `accepted`, `failed`, `rejected`, `stopped`, `refused`, `unknown`, `interrupted`.
-- `error.code`: `usage`, `invalid`, `not_controlled`, `held_by_other`, `locked`, `busy`, `collision`, `refused`, `failed`, `rejected`, `stopped`, `unknown`, `timeout`, `unreachable`, `interrupted`.
+- `error.code`: `usage`, `invalid`, `not_controlled`, `held_by_other`, `locked`, `busy`, `collision`, `refused`, `failed`, `rejected`, `stopped`, `not_found`, `unknown`, `timeout`, `unreachable`, `interrupted`.
 - `hint`: the next command to run, when one applies.
 - A stop prints `results` with `confirmed`, `pending`, `unconfirmed`, `unreachable` or `not-configured` for each device.
 - If the reply to a command is lost, the CLI reads the device state for up to 3 s. If the service recorded the command for this session, the CLI reports that result. A robot command stays `unknown`.
@@ -189,7 +204,7 @@ A refusal:
 | Exit | Meaning | Next step |
 | --- | --- | --- |
 | 0 | `ok` or `accepted` | Continue |
-| 1 | Refused, failed, rejected or stopped | Read `error` and `hint` |
+| 1 | Refused, failed, rejected, stopped, or feature not found | Read `error` and `hint` |
 | 2 | Usage error or invalid parameters | Correct the call |
 | 3 | Outcome unknown: a timeout, a lost connection after the send, or an unconfirmed stop | Read the state first. Do not repeat a motion without a check |
 | 130 | Interrupted. The CLI sent 1 stop for the device that it waited on | Read the state |

@@ -103,16 +103,30 @@ Agent Connect 不提供配方派发。
 
 编码器位移台不能运行旧版 `crucible-load` 或 `crucible-unload` 配方。为编码器重新设计坐标后，才能使用这些目录条目。Sample Transfer 按钮只移动位移台，不替代机器人转移流程。
 
-## 样品转移
+## 样品搜索和样品转移
 
 | 命令 | 作用 |
 | --- | --- |
+| `labctl search find --reference NAME --to LENS [--movement PERCENT]` | 运行从 5x 到 `LENS` 的[整个搜索](sample-search.md#用-labctl-完成整个搜索) |
+| `labctl search state` | 已存搜索、所选窗口和物镜偏移，以及图像配置 |
+| `labctl search sweep --reference NAME --lens LENS [--movement PERCENT]` | 用当前物镜运行 1 次完整窗口搜索 |
+| `labctl search match --reference NAME --lens LENS` | 在 20x 或 50x 下匹配当前视野，并将匹配居中 |
+| `labctl search offset --lens LENS` | 在 20x 或 50x 下，用已存的物镜偏移返回低一级物镜的目标 |
+| `labctl search report --lens LENS [--out PATH]` | 保存该物镜搜索的报告 JSON |
+| `labctl search reference add NAME --image FILE --panel LENS=X,Y,WIDTH,HEIGHT` | 将特征图像保存为新的搜索图像配置 |
+| `labctl search stop` | 停止搜索、位移台和显微镜 |
 | `labctl transfer insert`, `labctl transfer extract` | 将 Insert 移到 Sample Transfer 的 **Insert Sample** 或 **Extract Sample** 目标 |
 | `labctl transfer microscope` | 将 X 和 Y 移到 Sample Transfer 已存的 **Microscope** 位置 |
 
-- 这些命令取得位移台，并在由它们取得时释放。结果未知或被中断后，保留位移台。
-- 这些命令等待结果。
+- `LENS` 为 `5x`、`20x` 或 `50x`。`--reference` 中的 `NAME` 是搜索图像配置的名称或 ID。
+- `sweep`、`match` 和 `offset` 各运行 `find` 的 1 个步骤。它们不切换物镜，也不自动对焦。先选择物镜并自动对焦。
+- `find`、`sweep`、`match`、`offset` 和 `transfer` 取得所用设备，并释放由它们取得的设备。结果未知或被中断后，保留这些设备。
+- 这些命令等待结果。1 次搜索最多用时 1800 秒。
 - `transfer` 不切换物镜。移动前，检查当前物镜的间隙。
+- `--panel` 从图片中裁剪 1 个物镜的图像，单位为图片像素。对每个物镜重复此选项。如果各物镜有单独的图片，为每个物镜使用 `--image LENS=FILE`。
+- `--target LENS=X,Y` 在裁剪后的图像中标记特征。没有此选项时，目标为图像中心。`--exclude LENS=X,Y,WIDTH,HEIGHT` 忽略一个区域，例如标签或比例尺。
+- 图片显示样品的镜像时，不必翻转。
+- 已安装的命令行不能读取 `/home/olares` 中的文件。使用 `--image -`，从 stdin 发送图片。
 
 ## 停止
 
@@ -122,6 +136,7 @@ Agent Connect 不提供配方派发。
 | --- | --- |
 | `labctl all stop` | STOP ALL MOTION：控制台停止（同时保持运行）以及机器人、位移台和显微镜的停止 |
 | `labctl <device> stop` | 停止 1 台设备 |
+| `labctl search stop` | 停止搜索、位移台和显微镜 |
 | `labctl furnace stop` | 关闭加热和气体 |
 | `labctl furnace gas-off [CHANNEL]` | 停止 1 路气体，或全部 3 路 |
 
@@ -181,7 +196,7 @@ Agent Connect 不提供配方派发。
 ```
 
 - `outcome`：`ok`、`accepted`、`failed`、`rejected`、`stopped`、`refused`、`unknown`、`interrupted`。
-- `error.code`：`usage`、`invalid`、`not_controlled`、`held_by_other`、`locked`、`busy`、`collision`、`refused`、`failed`、`rejected`、`stopped`、`unknown`、`timeout`、`unreachable`、`interrupted`。
+- `error.code`：`usage`、`invalid`、`not_controlled`、`held_by_other`、`locked`、`busy`、`collision`、`refused`、`failed`、`rejected`、`stopped`、`not_found`、`unknown`、`timeout`、`unreachable`、`interrupted`。
 - `hint`：适用时给出下一条要运行的命令。
 - 停止输出 `results`，每台设备为 `confirmed`、`pending`、`unconfirmed`、`unreachable` 或 `not-configured`。
 - 命令的回复丢失时，命令行最多读取 3 s 设备状态。服务记录了本会话的该命令时，命令行报告记录的结果。机器人命令仍为 `unknown`。
@@ -189,7 +204,7 @@ Agent Connect 不提供配方派发。
 | 退出码 | 含义 | 下一步 |
 | --- | --- | --- |
 | 0 | `ok` 或 `accepted` | 继续 |
-| 1 | 被拒绝、失败、被驳回或已停止 | 读取 `error` 和 `hint` |
+| 1 | 被拒绝、失败、被驳回、已停止或未找到特征 | 读取 `error` 和 `hint` |
 | 2 | 用法错误或参数无效 | 修正调用 |
 | 3 | 结果未知：超时、发送后连接中断或停止未确认 | 先读取状态。未检查前不要重复运动 |
 | 130 | 被中断。命令行已向正在等待的设备发送 1 次停止 | 读取状态 |

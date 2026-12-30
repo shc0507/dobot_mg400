@@ -8,7 +8,7 @@ The Console checks calibration compatibility for each objective separately. It c
 The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target of the best match.
 The separate 20x and 50x operations offer full-window search or current-view matching. The operator selects each method separately.
 The 20x window comes from the selected 5x image. The 50x window comes from the selected 20x image.
-Agent search commands remain outside the current scope.
+`labctl search find` runs the searches from 5x to 50x as 1 command. See [Run the complete search with labctl](#run-the-complete-search-with-labctl).
 Button names below use English UI text.
 
 ## Prepare and capture
@@ -398,6 +398,48 @@ The **Warnings and errors** log retains timestamps, severity, causes, retry coun
 **Stage fault statistics** persists counts by axis, code, and recovery outcome across searches and restarts.
 **Reset fault statistics** clears only those counters. It does not clear device faults, erase saved logs, or reset an active retry budget.
 
+## Run the complete search with labctl
+
+`labctl search find` looks for 1 feature at 5x, then at 20x and 50x. It uses the same searches, limits, and checks as the workspace.
+This command moves physical equipment. Run it only at the operator's request.
+
+Prepare the search:
+
+1. Save the feature images in 1 search-image profile. Include an image for each lens from 5x to the last lens.
+2. Under **Calibration profiles**, select the 5x search window, an XY profile for each lens, and a ready Lens Offsets profile.
+3. Bring the sample under the microscope. `labctl transfer microscope` moves the stage to the saved position.
+4. Check the physical clearance of each lens that the search uses.
+
+Then run the command:
+
+```bash
+labctl search find --reference "NAME" --to 50x
+```
+
+The command does these steps in order:
+
+1. Select the 5x lens. Run autofocus at the current height.
+2. Sweep the full 5x window and center the best match.
+3. Select the 20x lens. Run autofocus.
+4. Return to the 5x target with the saved lens offset.
+5. Match the current view. If this view has no match, run a full-window search in the winning 5x image footprint.
+6. Repeat steps 3, 4, and 5 for 50x with the 20x target.
+
+`--to` names the last lens. With this option, the operator also states that each lens up to the last lens clears the sample. The system cannot check this clearance.
+`--movement` sets the movement per capture for full-window searches. The default is 45%. The range is 15% to 50%.
+
+This command treats a match below the reporting threshold as no match. The threshold still does not change the searches themselves.
+If a full-window search finds no match, the command stops at that lens and reports `not_found`.
+If a lens change, autofocus, or a move fails, the command stops and sends no further step.
+If the stage is outside the 5x search window, the command sends no lens change and no movement.
+
+The command takes stage and microscope control. At the end, it releases the devices that it took. After an unknown result or an interrupt, it keeps them.
+Ctrl+C stops the search, the stage, and the microscope.
+Each search replaces the saved search at the same lens.
+The result lists each step with its lens, method, score, and duration.
+
+For single steps and for images that you crop from 1 picture, see [Agent CLI](agent-cli.en.md#sample-search-and-sample-transfer).
+
 ## Prepare calibration test images
 
 Open **Calibration** → **Test Images** to prepare images for matching tests.
@@ -480,7 +522,6 @@ Reprojection error is the RMS distance between matched test points and transform
 Blur, glare, changed illumination, occlusion, and repeated patterns can prevent a useful result.
 Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
 **Test matching** compares images without moving equipment. The operator starts the fixed-window scan separately under **Automatic search → 5×**.
-Agent search commands remain planned for a later phase.
 
 The JSON report records the exact reference revision, selected objective, algorithm identifier, input identities, and available capture evidence.
 Completed image results include the OpenCV and Python versions. Input SHA-256 hashes identify the retained reference and test files.

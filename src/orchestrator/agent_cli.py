@@ -11,7 +11,7 @@ import signal
 import sys
 from contextlib import contextmanager
 
-from . import collision
+from . import agent_search, collision
 from .agent import (
     DEFAULT_TIMEOUT_S,
     DEFAULT_URL,
@@ -26,7 +26,7 @@ from .agent import (
 from .agent_transfer import MOVES, transfer
 
 DEVICES = ("robot", "stage", "furnace", "microscope", "vision", "thermal")
-GROUPS = frozenset({*DEVICES, "camera", "all", "do", "chip", "transfer"})
+GROUPS = frozenset({*DEVICES, "camera", "all", "do", "chip", "search", "transfer"})
 # Shortcuts: name -> (action, fixed params).
 ROBOT_PLAIN = {
     "enable": "enable",
@@ -193,6 +193,38 @@ def _parser():
     do.add_argument("--timeout", type=float, default=DO_TIMEOUT_S, metavar="S")
     verbs = group("chip")
     verb(verbs, "locate").add_argument("slot")
+
+    verbs = group("search")
+    verb(verbs, "state")
+    verb(verbs, "stop")
+    find = verb(verbs, "find")
+    find.add_argument("--reference", required=True, metavar="NAME")
+    find.add_argument("--to", required=True, choices=agent_search.LENSES)
+    sweep = verb(verbs, "sweep")
+    sweep.add_argument("--reference", required=True, metavar="NAME")
+    sweep.add_argument("--lens", required=True, choices=agent_search.LENSES)
+    for item in (find, sweep):
+        item.add_argument(
+            "--movement",
+            type=int,
+            default=agent_search.MOVEMENT,
+            metavar="PERCENT",
+            help="Movement per capture, as a percentage of the shorter image side",
+        )
+    match = verb(verbs, "match")
+    match.add_argument("--reference", required=True, metavar="NAME")
+    match.add_argument("--lens", required=True, choices=list(agent_search.PARENTS))
+    verb(verbs, "offset").add_argument("--lens", required=True, choices=list(agent_search.PARENTS))
+    report = verb(verbs, "report")
+    report.add_argument("--lens", required=True, choices=agent_search.LENSES)
+    report.add_argument("--out")
+    reference = verb(verbs, "reference")
+    reference.add_argument("operation", choices=["add"])
+    reference.add_argument("name")
+    reference.add_argument("--image", action="append", required=True, metavar="[LENS=]FILE")
+    reference.add_argument("--panel", action="append", metavar="LENS=X,Y,WIDTH,HEIGHT")
+    reference.add_argument("--target", action="append", metavar="LENS=X,Y")
+    reference.add_argument("--exclude", action="append", metavar="LENS=X,Y,WIDTH,HEIGHT")
 
     verbs = group("transfer")
     for name in MOVES:
@@ -405,8 +437,30 @@ def _shortcut(agent, args):
     raise UsageError(f"Unknown command: {group} {verb}")
 
 
+def _search(agent, args):
+    search, verb = agent_search.Search(agent), args.verb
+    low, high = agent_search.MIN_MOVEMENT, agent_search.MAX_MOVEMENT
+    if verb in {"find", "sweep"} and not low <= args.movement <= high:
+        raise UsageError(f"--movement must be {low} to {high} percent.")
+    if verb == "find":
+        return search.find(args.reference, args.to, args.movement)
+    if verb == "sweep":
+        return search.single("sweep", args.lens, args.reference, args.movement)
+    if verb == "match":
+        return search.single("match", args.lens, args.reference)
+    if verb == "offset":
+        return search.single("offset", args.lens)
+    if verb == "report":
+        return search.report(args.lens, args.out)
+    if verb == "reference":
+        return search.add_reference(args.name, args.image, args.panel, args.target, args.exclude)
+    return {"state": search.state, "stop": search.stop}[verb]()
+
+
 def dispatch(agent, args):
     group, verb = args.group, getattr(args, "verb", None)
+    if group == "search":
+        return _search(agent, args)
     if group == "transfer":
         return transfer(agent, verb)
     if group == "all":

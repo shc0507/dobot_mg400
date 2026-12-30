@@ -69,6 +69,14 @@ def _xy_summary(profile):
     }
 
 
+def _saved(store):
+    """The selected profile of a store, or None when none can be read."""
+    try:
+        return store.selected()
+    except (OSError, ValueError):
+        return None
+
+
 def resumable(run):
     return bool(
         run
@@ -248,6 +256,8 @@ class ScanManager:
                 profile = self.owner.stores["xy"].selected(lens)
                 profiles[lens] = _xy_summary(profile) if profile else None
             timing = {lens: elapsed / count for lens, (elapsed, count) in self._timing.items()}
+            window = _saved(self.owner.window_profiles)
+            offsets = _saved(self.owner.stores["offset"])
         return {
             "busy": self.busy,
             "has_control": self.adapter.owns(page),
@@ -257,6 +267,19 @@ class ScanManager:
             "refinement": refinements["20x"],
             "refinements_by_objective": refinements,
             "selected_xy_profiles": profiles,
+            "search_setup": {
+                "window_profile": {
+                    key: copy.deepcopy(window[key]) for key in ("id", "revision", "name", "bounds")
+                }
+                if window and window["bounds"]
+                else None,
+                "offset_profile": {
+                    **{key: offsets[key] for key in ("id", "revision", "name")},
+                    "ready": calibration_complete(offsets),
+                }
+                if offsets
+                else None,
+            },
             "history": self.history(),
             "seconds_per_capture_by_objective": timing,
             "fault_statistics": self.fault_statistics.snapshot(),

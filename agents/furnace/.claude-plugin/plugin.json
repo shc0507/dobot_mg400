@@ -1,0 +1,5 @@
+{
+  "name": "furnace",
+  "description": "Skills of the furnace station's agent: procedures it reads when a task needs them.",
+  "version": "0.1.0"
+}

@@ -100,7 +100,9 @@ The paths below are relative to Mark's directory.
 - Before deployment, reconcile service `instance`, Console `boot_id`, client identity, `control_epoch`, and stage `reference_revision` where used.
 - Keep missing identities explicit. Never infer continuity across a restart or a stage reference change.
 - Read [deployment](docs/deploy.en.md) for installation and [Agent CLI](docs/agent-cli.en.md) before using `sudo labctl <device> ...`.
-- Read [Bench entrypoints](docs/bench.en.md) before running a script in `scripts/bench/`. Heating, gas flow, deployment and arm motion need the owner's yes for each run.
+- Read [Bench entrypoints](docs/bench.en.md) before running a script in `scripts/bench/`.
+- Heating, gas flow and arm motion need the owner's yes for the experiment plan, not for each run. The plan gives the temperatures, the gas, the duration and the devices. Inside the plan, you can write and run your own scripts. These scripts operate devices only through `labctl` and `scripts/bench/`. Before you go outside the plan, get a new yes.
+- Each deployment needs the owner's yes.
 
 ## Device operation boundaries
 

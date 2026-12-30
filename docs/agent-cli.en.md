@@ -108,6 +108,7 @@ Encoder stages cannot run the legacy `crucible-load` or `crucible-unload` recipe
 | Command | Effect |
 | --- | --- |
 | `labctl search find --reference NAME --to LENS [--movement PERCENT]` | Run the [complete search](sample-search.en.md#run-the-complete-search-with-labctl) from 5x to `LENS` |
+| `labctl search focus --to LENS` | Select and [focus](sample-search.en.md#focus-in-the-complete-search) each lens from 5x to `LENS`, without a search or a stage move |
 | `labctl search state` | Saved searches, the selected window and lens offsets, and the image profiles |
 | `labctl search sweep --reference NAME --lens LENS [--movement PERCENT]` | Run 1 full-window search at the current lens |
 | `labctl search match --reference NAME --lens LENS` | Match the current view at 20x or 50x and center the match |
@@ -120,7 +121,7 @@ Encoder stages cannot run the legacy `crucible-load` or `crucible-unload` recipe
 
 - `LENS` is `5x`, `20x` or `50x`. For `--reference`, `NAME` is the name or ID of a search-image profile.
 - `sweep`, `match` and `offset` each run 1 step of `find`. They send no lens change and no autofocus. Select the lens and run autofocus first.
-- `find`, `sweep`, `match`, `offset` and `transfer` take the devices that they use, and release the devices that they took. After an unknown result or an interrupt, they keep the devices.
+- `find`, `focus`, `sweep`, `match`, `offset` and `transfer` take the devices that they use, and release the devices that they took. After an unknown result or an interrupt, they keep the devices.
 - These commands wait for the result. 1 search can take up to 1800 seconds.
 - `transfer` does not change the lens. Check the clearance of the current lens before the move.
 - `--panel` crops the image of 1 lens from the picture, in picture pixels. Repeat it for each lens. If each lens has its own picture, use `--image LENS=FILE` for each lens.

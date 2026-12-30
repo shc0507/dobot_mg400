@@ -128,6 +128,15 @@ class Http:
             body = {"error": payload[:200].decode("utf-8", "replace")}
         return status, body if isinstance(body, dict) else {"value": body}
 
+    def picture(self, url):
+        """Return (frame number, bytes) of 1 camera picture, or (None, None) without one."""
+        try:
+            with self.opener.open(url, timeout=self.timeout) as response:
+                number, payload = response.headers.get("X-Frame-Id"), response.read()
+        except (OSError, http.client.HTTPException):
+            return None, None
+        return (int(number), payload) if number and payload else (None, None)
+
 
 def exit_code(result):
     """0 ok, 1 refused or failed, 2 usage, 3 outcome unknown, 130 interrupted."""

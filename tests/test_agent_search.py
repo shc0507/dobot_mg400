@@ -14,7 +14,7 @@ from test_sample_search_result_positioning import offset_profile
 from test_sample_search_scan import no_match, scored
 from test_sample_search_scan import scan as scan
 
-from orchestrator import agent_search
+from orchestrator import agent_focus, agent_search
 from orchestrator.agent import Agent
 from orchestrator.sample_search.search_image_profiles import SearchImageProfileStore
 
@@ -108,7 +108,8 @@ class Console:
 
 
 @pytest.fixture
-def console(fifty):
+def console(fifty, tmp_path, monkeypatch):
+    monkeypatch.setenv(agent_focus.STATE_DIR, str(tmp_path / "labctl"))
     values = add_50x_image(fifty)
     offset_profile(values)
     values[2].sleep = values[2].clock.sleep

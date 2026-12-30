@@ -108,6 +108,7 @@ Agent Connect 不提供配方派发。
 | 命令 | 作用 |
 | --- | --- |
 | `labctl search find --reference NAME --to LENS [--movement PERCENT]` | 运行从 5x 到 `LENS` 的[整个搜索](sample-search.md#用-labctl-完成整个搜索) |
+| `labctl search focus --to LENS` | 从 5x 到 `LENS`，依次选择各物镜并[对焦](sample-search.md#整个搜索中的对焦)，不搜索，也不移动位移台 |
 | `labctl search state` | 已存搜索、所选窗口和物镜偏移，以及图像配置 |
 | `labctl search sweep --reference NAME --lens LENS [--movement PERCENT]` | 用当前物镜运行 1 次完整窗口搜索 |
 | `labctl search match --reference NAME --lens LENS` | 在 20x 或 50x 下匹配当前视野，并将匹配居中 |
@@ -120,7 +121,7 @@ Agent Connect 不提供配方派发。
 
 - `LENS` 为 `5x`、`20x` 或 `50x`。`--reference` 中的 `NAME` 是搜索图像配置的名称或 ID。
 - `sweep`、`match` 和 `offset` 各运行 `find` 的 1 个步骤。它们不切换物镜，也不自动对焦。先选择物镜并自动对焦。
-- `find`、`sweep`、`match`、`offset` 和 `transfer` 取得所用设备，并释放由它们取得的设备。结果未知或被中断后，保留这些设备。
+- `find`、`focus`、`sweep`、`match`、`offset` 和 `transfer` 取得所用设备，并释放由它们取得的设备。结果未知或被中断后，保留这些设备。
 - 这些命令等待结果。1 次搜索最多用时 1800 秒。
 - `transfer` 不切换物镜。移动前，检查当前物镜的间隙。
 - `--panel` 从图片中裁剪 1 个物镜的图像，单位为图片像素。对每个物镜重复此选项。如果各物镜有单独的图片，为每个物镜使用 `--image LENS=FILE`。

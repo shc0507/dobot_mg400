@@ -200,6 +200,7 @@ def _parser():
     find = verb(verbs, "find")
     find.add_argument("--reference", required=True, metavar="NAME")
     find.add_argument("--to", required=True, choices=agent_search.LENSES)
+    verb(verbs, "focus").add_argument("--to", required=True, choices=agent_search.LENSES)
     sweep = verb(verbs, "sweep")
     sweep.add_argument("--reference", required=True, metavar="NAME")
     sweep.add_argument("--lens", required=True, choices=agent_search.LENSES)
@@ -444,6 +445,8 @@ def _search(agent, args):
         raise UsageError(f"--movement must be {low} to {high} percent.")
     if verb == "find":
         return search.find(args.reference, args.to, args.movement)
+    if verb == "focus":
+        return search.focus(args.to)
     if verb == "sweep":
         return search.single("sweep", args.lens, args.reference, args.movement)
     if verb == "match":

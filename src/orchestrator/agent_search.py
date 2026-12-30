@@ -1,7 +1,7 @@
 """labctl search: find 1 feature from the 5x window up to 50x with the Console's Sample Search.
 
 The Console runs each sweep, match and stage move with its own checks. `find` puts them in
-order: 5x full window; then for each higher lens: lens change, autofocus, saved lens offset,
+order: 5x full window; then for each higher lens: lens change, focus, saved lens offset,
 match in the current view, and a full window search only when that view shows no match.
 """
 
@@ -13,11 +13,16 @@ from pathlib import Path
 from labkit.errors import ServiceError
 
 from .agent import Unreachable, code_for, failure
+from .agent_focus import LENSES, Focus, Heights
 from .transfer_motion import coordinates, motors
 
 ROUTE = "ws/sample-search/"
-LENSES = ("5x", "20x", "50x")
 LENS_IDS = {"5x": 0, "20x": 2, "50x": 3}
+RANGE_FIELDS = {
+    "5x": "five_x_half_range_pulses",
+    "20x": "twenty_x_half_range_pulses",
+    "50x": "fifty_x_half_range_pulses",
+}
 PARENTS = {"20x": "5x", "50x": "20x"}
 DEVICES = ("stage", "microscope")
 # Percent of the shorter image side between captures: the default, and the Console's range.
@@ -106,6 +111,8 @@ class Search:
     def __init__(self, agent):
         self.agent = agent
         self.steps = []
+        self.heights = Heights()
+        self.focused = None  # The last lens that this command focused.
 
     # Console requests ---------------------------------------------------------
 
@@ -322,9 +329,8 @@ class Search:
 
     # Steps --------------------------------------------------------------------
 
-    def _device(self, device, action, params):
-        self._ready()
-        result = self.agent.call(device, action, params)
+    def _microscope(self, action, params):
+        result = self.agent.call("microscope", action, params)
         if result.get("outcome") == "interrupted":
             raise KeyboardInterrupt  # The call stopped 1 device. Stop both and end the search.
         if not result.get("ok"):
@@ -411,11 +417,31 @@ class Search:
             )
 
     def lens(self, lens):
+        """Select a lens and focus it."""
+        self._ready()
         started = self.agent.clock()
-        self._device("microscope", "select_objective", {"id": LENS_IDS[lens]})
-        self._device("microscope", "autofocus", {"mode": "local"})
+        state = self.agent._read("microscope", fresh=True).get("state") or {}
+        # Without a focus in this command, trust that the current lens is in focus. A wrong
+        # height shows no peak there, so the native autofocus follows.
+        names = {number: name for name, number in LENS_IDS.items()}
+        start = self.focused or names.get(state.get("objective_id"))
+        self._microscope("select_objective", {"id": LENS_IDS[lens]})
+        limit = (state.get("autofocus_settings") or {}).get(RANGE_FIELDS[lens])
+        found = Focus(self.agent, self._microscope, self.heights).run(lens, start, limit)
+        if self.focused and found["pulses"] is not None:
+            try:
+                self.heights.save(self.focused, lens, found["pulses"])
+            except OSError as error:
+                # The lens is in focus. Only the next search must measure this height again.
+                found["height_not_saved"] = str(error)
+        self.focused = lens
         self.steps.append(
-            {"step": "focus", "lens": lens, "seconds": round(self.agent.clock() - started, 1)}
+            {
+                "step": "focus",
+                "lens": lens,
+                "seconds": round(self.agent.clock() - started, 1),
+                **found,
+            }
         )
 
     def scan(self, reference, lens, method, movement):
@@ -532,6 +558,29 @@ class Search:
 
         report = self._controlled("find", procedure)
         return {**report, "reference": name, "seconds": round(self.agent.clock() - started, 1)}
+
+    def focus(self, last):
+        """Select and focus 5x, then each higher lens. No stage move and no search."""
+
+        def read():
+            window = (self._get("scan/state").get("search_setup") or {}).get("window_profile")
+            if not window:
+                _refuse("Select a complete 5x search window in the Console first.")
+            return {"ok": True, "window": window}
+
+        started = self.agent.clock()
+        checked = self._run(read)
+        if not checked["ok"]:
+            return {**checked, "action": "focus", "steps": []}
+
+        def procedure():
+            self._above_sample(checked["window"])
+            for lens in LENSES[: LENSES.index(last) + 1]:
+                self.lens(lens)
+            return {"ok": True, "outcome": "ok", "lens": last}
+
+        report = self._controlled("focus", procedure)
+        return {**report, "seconds": round(self.agent.clock() - started, 1)}
 
     def single(self, action, lens, name=None, movement=MOVEMENT):
         """1 step of the procedure at the current lens, without a lens change or autofocus."""

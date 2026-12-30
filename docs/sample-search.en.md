@@ -418,9 +418,9 @@ labctl search find --reference "NAME" --to 50x
 
 The command does these steps in order:
 
-1. Select the 5x lens. Run autofocus at the current height.
+1. Select the 5x lens. [Focus](#focus-in-the-complete-search) it.
 2. Sweep the full 5x window and center the best match.
-3. Select the 20x lens. Run autofocus.
+3. Select the 20x lens. Focus it.
 4. Return to the 5x target with the saved lens offset.
 5. Match the current view. If this view has no match, run a full-window search in the winning 5x image footprint.
 6. Repeat steps 3, 4, and 5 for 50x with the 20x target.
@@ -430,7 +430,7 @@ The command does these steps in order:
 
 This command treats a match below the reporting threshold as no match. The threshold still does not change the searches themselves.
 If a full-window search finds no match, the command stops at that lens and reports `not_found`.
-If a lens change, autofocus, or a move fails, the command stops and sends no further step.
+If a lens change, focus, or a move fails, the command stops and sends no further step.
 If the stage is outside the 5x search window, the command sends no lens change and no movement.
 
 The command takes stage and microscope control. At the end, it releases the devices that it took. After an unknown result or an interrupt, it keeps them.
@@ -439,6 +439,35 @@ Each search replaces the saved search at the same lens.
 The result lists each step with its lens, method, score, and duration.
 
 For single steps and for images that you crop from 1 picture, see [Agent CLI](agent-cli.en.md#sample-search-and-sample-transfer).
+
+### Focus in the complete search
+
+The focus height changes by almost the same number of pulses at each change between 2 lenses. `find` uses this difference to shorten the focus:
+
+1. After the lens change, it moves the focus motor by the measured difference between the 2 lenses.
+2. It scans down through a short range around that height. It scores 3 new pictures at each stop with the sharpness score of the native autofocus.
+3. It stops after the sharpness falls on both sides of a peak. It returns to the peak and checks the sharpness again.
+
+| Lens | Range around the known height | Distance between stops |
+| --- | --- | --- |
+| 5x | ±750 pulses | 250 pulses |
+| 20x | ±300 pulses | 60 pulses |
+| 50x | ±250 pulses | 50 pulses |
+
+The native autofocus runs from the height at the lens change in these cases:
+
+- No difference is known for this change between lenses.
+- The known height is outside the saved autofocus range of the lens.
+- The short scan shows no clear peak, for example after a sample with another thickness.
+
+All focus moves stay inside the saved autofocus range of the lens, measured from the height at the lens change.
+For 5x, the command assumes that the lens in use at the start is in focus. If it is not, the short scan shows no clear peak.
+
+Each focus at 20x and 50x saves the measured difference from the next lower lens. No calibration is necessary.
+The file is `focus-heights.json` in `~/.local/state/labctl`. `MG400_AGENT_STATE_DIR` selects another folder. Delete the file to measure all differences again.
+
+`labctl search focus --to 50x` runs only the lens changes and the focus, without a search or a stage move. As with `find`, `--to` states that each lens clears the sample.
+In the result, `focused_by` is `known_height` or `autofocus`.
 
 ## Prepare calibration test images
 

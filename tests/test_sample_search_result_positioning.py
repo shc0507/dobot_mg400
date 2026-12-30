@@ -592,6 +592,20 @@ def test_changing_5x_target_invalidates_old_20x_parent_for_new_50x(fifty):
     assert manager.records.load(child["id"]) == saved_child
 
 
+def test_offsets_recorded_with_an_older_turret_calibration_move_to_the_parent(refinement):
+    manager, owner, _, _ = refinement
+    run = completed_5x(refinement)
+    profile = offset_profile(refinement)
+    for bindings in (profile["bindings"], *(p["bindings"] for p in profile["positions"].values())):
+        bindings.update(turret_profile_id="old", turret_profile_revision="old-digest")
+    profile = owner.stores["offset"].save(profile, as_new=True)
+    owner.stores["offset"].select(profile["id"])
+    assert manager.state("page")["centering_by_objective"]["20x"]["ready"]
+    result = move_from_5x(refinement, run, "20x", profile)
+    assert result["status"] == "completed", result["message"]
+    assert result["offset_delta_rotations"] == pytest.approx({"x": 0.1, "y": -0.2})
+
+
 @pytest.mark.parametrize("change", ["missing", "revision", "incomplete", "turret"])
 def test_missing_changed_or_incompatible_offsets_block_only_offset_button(refinement, change):
     manager, owner, adapter, _ = refinement

@@ -9,7 +9,7 @@ from uuid import uuid4
 from orchestrator.transfer_motion import coordinates, fresh, motors
 
 from .acquisition import stage_binding, stationary
-from .calibration_profiles import calibration_compatibility, calibration_complete
+from .calibration_profiles import calibration_complete, offset_compatibility
 from .match_jobs import now
 from .offset_center import limits
 from .offset_positions import current_bindings, offset_between
@@ -193,7 +193,7 @@ class ResultPositioning:
                     **(run["pinned"]["xy"].get("bindings") or {}),
                     **current_bindings(stage, microscope, coordinates(stage)),
                 }
-                compatible = calibration_compatibility(profile, bindings)
+                compatible = offset_compatibility(profile, bindings)
                 if not calibration_complete(profile) or not compatible["compatible"]:
                     raise ValueError("Select a ready, compatible Lens Offsets profile.")
                 delta = self.offset_delta(profile, source_lens, lens)

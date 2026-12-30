@@ -5,6 +5,10 @@ import time
 from .chat_request_runtime import check_cancelled
 
 
+class StreamTooLarge(ValueError):
+    """The response exceeded the configured byte limit."""
+
+
 def _lines(chunks):
     line, first, skip_lf = bytearray(), True, False
     for raw in chunks:
@@ -43,7 +47,7 @@ def _events(chunks):
         raise ValueError("Incomplete model event.")
 
 
-def _parse_stream(chunks, *, loads):
+def _parse_stream(chunks, *, loads, on_delta=None):
     """Use only content from choice 0. Require stop and the final DONE event."""
     content, finished, response_id, usage = [], False, None, None
     for data in _events(chunks):
@@ -102,12 +106,14 @@ def _parse_stream(chunks, *, loads):
             if reason != "stop":
                 raise ValueError("Incomplete model response.")
             finished = True
+        if value and on_delta is not None:
+            on_delta(value)
         if isinstance(chunk.get("usage"), dict):
             usage = chunk["usage"]
     raise ValueError("Incomplete model stream.")
 
 
-def read_stream(response, *, loads, max_bytes, timeout_s, cancelled=None):
+def read_stream(response, *, loads, max_bytes, timeout_s, cancelled=None, on_delta=None):
     """Stop reading at DONE. Bound the bytes and check the deadline between reads."""
     deadline = time.monotonic() + timeout_s
 
@@ -125,7 +131,7 @@ def read_stream(response, *, loads, max_bytes, timeout_s, cancelled=None):
                 return
             size += len(raw)
             if size > max_bytes:
-                raise ValueError("The model stream is too large.")
+                raise StreamTooLarge("The model stream is too large.")
             yield raw
 
-    return _parse_stream(chunks(), loads=loads)
+    return _parse_stream(chunks(), loads=loads, on_delta=on_delta)

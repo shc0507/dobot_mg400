@@ -2,7 +2,7 @@
 
 # Olares configuration and maintenance
 
-[Project home](../README.md) · [Network](#network) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
+[Project home](../README.md) · [Network](#network) · [Disk usage](#disk-usage) · [Get the code](#get-the-code) · [Migration](#migrate-from-the-old-layout) · [Cameras](#cameras)
 
 This page covers settings and troubleshooting specific to Olares.
 See [Host deployment](deploy.en.md) for installation, updates, configuration, and daily commands.
@@ -88,6 +88,40 @@ Caddy forwards WebSocket `Upgrade` and `Connection` through its native reverse p
 The upstream connect timeout is `2` s. Upstream response-header and read timeouts are `60` s.
 The proxy adds no request retry. It disables its admin API, configuration persistence, and request logs.
 This HTTP entry uses the VPN connection. It does not enable public HTTPS.
+
+## Disk usage
+
+Use `df` to check available space on each filesystem. Use `du` to measure allocated space by directory.
+Run the checks with read access to the directories. A permission error means the total is incomplete.
+
+```sh
+df -h /opt/mg400 /opt/mg400-twin-test /var/lib/mg400
+du -xh --max-depth=1 /opt/mg400 /opt/mg400-twin-test /usr/local/lib/mg400 /var/lib/mg400
+```
+
+Count each filesystem once. Both Console installations can share the root filesystem while `/var` uses a separate volume.
+Each parent total includes its subdirectories. The main and test directories include their own `.venv` environments.
+The shared vision service uses `/opt/mg400/.venv-vision`. Models, profiles and run records use space under `/var/lib/mg400`.
+
+To measure only the UI and backend files in each `src` directory, sum their file sizes in bytes.
+This excludes Python caches and installed environments. Check [service overrides](deploy.en.md#identify-the-effective-backend) for additional source directories.
+
+```sh
+for dir in /opt/mg400/src /opt/mg400-twin-test/src
+do
+    find "$dir" -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -printf '%s\n' |
+        awk -v path="$dir" '{bytes += $1} END {print path, bytes}'
+done
+```
+
+Measure development files separately. Use the directories that exist on the host.
+
+```sh
+du -xsh /home/olares/dobot_mg400 /home/olares/console-work/mark /var/lib/mg400-work /var/tmp/ai-chemistry-console/mark
+```
+
+These commands count hard-linked files once per `du` invocation. They do not follow symbolic links.
+Preserve service paths, calibration data and [recovery files](deploy.en.md#backup) during cleanup.
 
 ## Get the code
 

@@ -16,6 +16,7 @@ proxy routes ``/lab/api/console/socket`` here.
 import json
 import logging
 import re
+import secrets
 import socket
 import threading
 import time
@@ -37,6 +38,7 @@ from mg400.websocket import (
 # Only control requests. Every other request stays on HTTP.
 ROUTES = re.compile(
     r"/api/(?:console/(?:ws/motion/(?:keys|stage/hold|stage/release)"
+    r"|ws/sample-transfer/chip/heartbeat"
     r"|stop/[a-z][a-z0-9-]{0,31})|dashboard/(?:motion|heat|gas)|agent/control/stop)"
 )
 MAX_SOCKETS = 32
@@ -45,8 +47,47 @@ MAX_PENDING = 8
 # the browser's pong ends a read wait.
 PING_S = 20.0
 IDLE_S = 60.0
+CHIP_BEAT = "/api/console/ws/sample-transfer/chip/heartbeat"
+CHIP_PING_S = 0.75
 
 log = logging.getLogger(__name__)
+
+
+class _ChipPulse:
+    """Only the socket that sent an accepted Chip Transfer heartbeat can renew it."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.changed = 0
+        self.binding = None
+        self.challenge = None
+        self.answered = threading.Event()
+
+    def bind(self, received, generation=None, epoch=None):
+        with self.lock:
+            # A slow reply from before the page left must not reattach its socket.
+            if received > self.changed:
+                self.changed = received
+                self.binding = (generation, epoch) if generation is not None else None
+
+    def pong(self, payload):
+        # Never call the Console on the reader thread. Stop shares this connection.
+        if payload == self.challenge:
+            self.answered.set()
+
+    def probe(self, connection, done):
+        binding = self.binding
+        if binding is None:
+            return None
+        self.answered.clear()
+        self.challenge = secrets.token_bytes(12)
+        try:
+            connection.ping(self.challenge)
+            if self.answered.wait(CHIP_PING_S) and not done.is_set() and binding == self.binding:
+                return binding
+        finally:
+            self.challenge = None
+        return None
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -151,12 +192,16 @@ class _Handler(BaseHTTPRequestHandler):
         connection = Connection(self.connection, self.rfile, self.wfile)
         self.server.track(connection)
         done = threading.Event()
+        self.chip = _ChipPulse()
         slots = threading.BoundedSemaphore(MAX_PENDING)
         threading.Thread(
-            target=self._ping, args=(connection, done), name="console-socket-ping", daemon=True
+            target=self._ping,
+            args=(connection, done, page),
+            name="console-socket-ping",
+            daemon=True,
         ).start()
         try:
-            while (text := connection.receive()) is not None:
+            while (text := connection.receive(on_pong=self.chip.pong)) is not None:
                 self._message(connection, page, text, slots)
         except ProtocolError as error:
             connection.close(error.code, str(error))
@@ -169,13 +214,38 @@ class _Handler(BaseHTTPRequestHandler):
             connection.abort()
             self.server.untrack(connection)
 
-    @staticmethod
-    def _ping(connection, done):
-        while not done.wait(PING_S):
+    def _ping(self, connection, done, page):
+        next_ping = time.monotonic() + PING_S
+        while not done.wait(CHIP_PING_S):
             try:
-                connection.ping()
+                if self.chip.binding is None:
+                    if time.monotonic() >= next_ping:
+                        connection.ping()
+                        next_ping = time.monotonic() + PING_S
+                    continue
+                binding = self.chip.probe(connection, done)
+                if binding is None:
+                    continue
+                # A browser can answer a protocol ping while tab timers are suspended.
+                # Reuse the guarded heartbeat route. A pong cannot take control.
+                generation, epoch = binding
+                received = time.monotonic()
+                status, _ = self.server.call(
+                    page,
+                    CHIP_BEAT,
+                    {},
+                    self.client_address[0],
+                    credential_headers=self.credential_headers,
+                    epoch=epoch,
+                    chip_generation=generation,
+                )
+                if status != 200:
+                    self.chip.bind(received)
             except ConnectionClosed:
                 return
+            except Exception:
+                log.exception("Chip Transfer connection check failed")
+                self.chip.bind(time.monotonic())
 
     def _message(self, connection, page, text, slots):
         from orchestrator.agent_connect.access import is_stop
@@ -206,6 +276,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(
                 connection, seq, 400, {"error": "Send the current control version."}, received
             )
+        elif path == CHIP_BEAT and body.get("detach") is True and len(body) == 1:
+            # Disarm just this connection, even when Stop or a blocked cup prevents release.
+            self.chip.bind(received)
+            self._reply(connection, seq, 200, {"ok": True}, received)
         elif not emergency and not slots.acquire(blocking=False):
             self._reply(connection, seq, 503, {"error": "Too many requests wait."}, received)
         else:
@@ -238,6 +312,9 @@ class _Handler(BaseHTTPRequestHandler):
                 epoch=epoch,
                 stop_id=stop_id,
             )
+            if path == CHIP_BEAT:
+                generation = data.get("generation") if status == 200 else None
+                self.chip.bind(received, generation, epoch)
         except Exception:
             log.exception("Console socket request failed")
             status, data = 500, {"error": "The console failed."}
@@ -294,7 +371,18 @@ class _Server(ThreadingHTTPServer):
         for connection in connections:
             connection.abort()
 
-    def call(self, page, path, body, address, *, credential_headers=None, epoch=None, stop_id=None):
+    def call(
+        self,
+        page,
+        path,
+        body,
+        address,
+        *,
+        credential_headers=None,
+        epoch=None,
+        stop_id=None,
+        chip_generation=None,
+    ):
         """Run one POST route of the app, as the HTTP client of this page would."""
         headers = {"X-MG400-Client": page}
         headers.update(credential_headers or {})
@@ -307,7 +395,11 @@ class _Server(ThreadingHTTPServer):
             method="POST",
             json=body,
             headers=headers,
-            environ_base={"REMOTE_ADDR": address, "mg400.transport": "websocket"},
+            environ_base={
+                "REMOTE_ADDR": address,
+                "mg400.transport": "websocket",
+                "mg400.chip_generation": chip_generation,
+            },
         )
         try:
             environ = builder.get_environ()

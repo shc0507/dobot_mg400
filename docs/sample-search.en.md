@@ -3,8 +3,8 @@
 # Sample Search: images, matching, and calibration
 
 Sample Search in AI Chemistry Console captures raw images and saves XY calibration and lens-offset profiles.
-Phase 0 adds saved reference images and image-only test matching.
-Phase 1 adds measured capture settlement and independent compatibility checks for each objective.
+Use **Test matching** to compare a saved reference with an image without moving the stage.
+The Console checks calibration compatibility for each objective separately. It checks encoder readings for stability before capture.
 The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target from the best-scoring image.
 The separate 20x and 50x operations offer full-window search or current-view matching. The operator selects each method separately.
 The 20x window comes from the selected 5x image. The 50x window comes from the selected 20x image.
@@ -352,37 +352,39 @@ Start each objective separately. Finishing 20x does not start 50x, change the le
 
 ### Read motion warnings and fault statistics
 
-Transient missing or outdated readings, unsettled motion, cooldown, and status-read failures trigger read-only checks for up to 10 s.
-The same deadline includes capture settlement. Before the next axis command or capture, all axes must report positioning readiness after any native stage cooldown.
-The same deadline and its diagnostics include that cooldown. The Console reports unavailable readiness separately from a target outside the travel bounds.
-During a wait, the Console shows the cause and the remaining time. On timeout, the search stops with an error.
+If readings are missing or stale, motion continues, or a status read fails, the Console retries reads for up to 10 s.
+This deadline includes stage cooldown and settling before capture. All axes must report readiness after cooldown before the next axis command or capture.
+The Console shows the cause and remaining time, including cooldown. On timeout, the search stops with an error.
+The Console reports an axis that is not ready separately from a target outside the travel limits.
 
 An accepted movement keeps its original command receipt. Missing feedback never authorizes a duplicate unknown command.
 While that command awaits completion, recovery still retries reads only. It uses a fixed 10 s completion-feedback deadline and reports `stage_feedback_timeout` on expiry.
 The Console retains the first and latest rejected snapshots, axis causes, report ages, and command identity.
 
-After a confirmed position miss at the end of a native move, the existing handler can retry the same absolute axis target.
-It can also retry after an explicit cooldown refusal. It allows up to 10 retries after the initial attempt, for 11 attempts total. Completed axes and relative jogs are not repeated.
-Before each retry, the Console requires matching command receipts, fresh healthy stationary readings, completed cooldown, unchanged context, and calibrated travel bounds.
-The log keeps each attempt and the original failure. When the retries run out, the search reports that failure, not a generic cancellation.
+The Console can retry the same absolute axis target only in these cases.
 
-Recoverable faults use the existing stage service `clear_fault` handler after fresh trusted feedback and stopped axes are established.
-The Console records the fault before recovery.
-Recovery checks the exact command receipt and only its expected single Stop revision increment before it updates the search context. Any additional Stop remains blocking.
-After recovery, all axes must report healthy stationary readings and positioning readiness before work continues.
-A retry of the same absolute axis target then uses the same budget of 10 retries, for 11 attempts total.
-This recovery changes neither firmware fault detection nor manual Motion behavior.
+- The stage reports that the motor stopped without reaching its target. A difference in the settled reading alone does not trigger a retry.
+- The stage explicitly refuses the command because of cooldown. The refusal can name the stage or the individual axis.
+- The stage clears a recoverable fault. The Console verifies the result and checks that the reference did not change.
 
-These conditions still interrupt the scan:
+These cases share a limit of 10 retries after the initial attempt, for 11 attempts total. The Console never repeats completed axes or relative jogs.
+Each retry requires matching command receipts, fresh healthy stationary readings, completed cooldown, unchanged context, and a target within calibrated limits.
+The log keeps each attempt and the original failure. If all attempts fail, the search reports `stage_retry_exhausted` and the last cause.
 
-- Stop, loss of control, or an unknown command outcome
-- a stage refusal other than a cooldown refusal
-- an unrecoverable fault, encoder disconnection, a magnet fault, or untrusted encoder feedback
-- failed or unconfirmed fault clearing
-- changed identities, references, profiles, or limits
-- active Insert movement
+Before recovery, the Console records the fault. It checks that all axes are stationary and encoder feedback is fresh and trusted.
+It sends `clear_fault` with `preserve_reference=true`. Automatic search cannot set a new zero after tracking loss.
+The Console updates the search context only if the receipt matches and the Stop revision increases exactly once.
+Before work continues, all axes must report healthy stationary readings and readiness for positioning.
+Firmware fault detection and manual [recovery in Motion](stage-panel.en.md#recover-a-lost-position) remain unchanged.
 
-Stop, unrecoverable faults, unknown outcomes, explicit encoder hardware or reference faults, and changes to control, identity, profile, limits, or Insert interrupt the scan immediately.
+The following conditions interrupt the scan immediately.
+
+- A Stop request, loss of control, or an unknown command outcome.
+- A stage refusal for any reason other than cooldown.
+- An unrecoverable fault, disconnected encoder, magnet fault, encoder hardware or reference fault, or untrusted encoder feedback.
+- Failed or unconfirmed fault recovery.
+- A change in identity, reference, profile, or limits.
+- Insert movement.
 
 Expand **Diagnostics** below **Full automation**. The panel starts collapsed.
 The **Warnings and errors** log retains timestamps, severity, causes, retry counts, and measured position differences.
@@ -706,7 +708,10 @@ Live calibration still requires both stage and microscope control.
 
 ## Stop and resolve unknown results
 
-Click **STOP** to cancel further work and request stage and microscope stops. Stop requires no control lease and remains available while another request is pending.
+Click **Stop search** in the scan panel or **STOP** in the workspace header.
+Both buttons cancel further work and request stops for the stage and microscope.
+Neither requires a control lease or an agent operator grant. You can request a stop while another request is pending.
+During autofocus, **STOP** can cancel further work while the Console reads stage feedback.
 The stage can continue moving while it decelerates. Wait for measured settlement before another operation.
 Read each device result separately. One confirmed stop does not confirm the other device stopped.
 If a result is pending, unconfirmed, or unknown, inspect device state before another operation.

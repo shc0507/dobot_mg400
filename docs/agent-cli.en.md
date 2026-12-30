@@ -214,6 +214,16 @@ A refusal:
 
 The scripts in `scripts/bench/` run bench operations with fixed steps and checked arguments: status reads, gas check, gas run, heat run, chip transfer, tray pick check, and the furnace and Console deploys. They send every device request through `labctl`. Run them as `sudo -n /opt/mg400/scripts/bench/<name>.py`. See [Bench entrypoints](bench.en.md).
 
+## Furnace agent
+
+`agents/furnace/` contains a Claude Code agent for the furnace station. Its tools call `labctl` and the bench scripts, and give each result a verdict. They connect to no device directly and add no limits.
+
+- Start the agent in its folder: `cd agents/furnace && claude --plugin-dir .`. Claude Code reads `CLAUDE.md` and the skills `firing` and `sample-search`.
+- The default session is `furnace-agent-USER`. To use another name, set `QUMUS_FURNACE_SESSION`.
+- For the simulated Console, start the demo and put `--sim` first: `python3 -m tools.console --sim furnace state`.
+- Heating, gas flow and arm motion need the owner's yes. See [Bench entrypoints](bench.en.md).
+- `chip_transfer` gets the settings file `agents/furnace/config/chip_transfer.held2.8.toml`. Only `held_width` is different from `config/chip_transfer.toml`.
+
 ## Limitations
 
 - No operator prompt for a held run: `do` aborts it.

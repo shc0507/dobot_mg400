@@ -68,6 +68,8 @@ packages = ["src/mg400", "src/stage_controller", "src/labkit", "src/vision", "sr
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The furnace agent's tools run from their own folder: python3 -m tools.<name>
+pythonpath = ["agents/furnace"]
 # A test that hangs prints the stack of every thread after 120 s.
 faulthandler_timeout = 120
 
@@ -79,3 +81,7 @@ extend-exclude = ["work", ".agents", "src/thermal_cam/_vendor", "src/toupcam_cam
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# Long help texts and messages, kept as the furnace station wrote them.
+"agents/furnace/tools/*.py" = ["E501"]

@@ -9,16 +9,14 @@ Finding one known feature on the chip under this bench's microscope and bringing
 first at 5x, then at 20x, then at 50x. The Console does each search (its **Sample Search** workspace);
 `search find` puts the searches in order, with the lens changes, the autofocus and the lens offsets between them.
 
-The guide in your workspace, `backend/docs/sample-search.en.md`, is older than these commands. Where the two
-differ, this page holds. What is saved on this bench (profiles, pictures) and what was tried so far changes with
-time: `search state` shows the first, the project database holds the second (`db_query` on `note`, kind
-`bench_record`, station `furnace`).
+The whole guide is `docs/sample-search.en.md` from the top of the repository. `search state` shows what is saved on
+this bench: the profiles, the pictures and the last searches.
 
 ## "Search this feature": what to do
 
-The user wants this to run by itself (2026-12-30). A request to search a feature is the go-ahead for the whole
-procedure up to 50x, with its lens changes, autofocus and stage moves: do not ask again for each step. A
-question about the search, a software test or a rehearsal is not such a request.
+A request to search a feature is the go-ahead for the whole procedure up to 50x, with its lens changes, focus and
+stage moves, and says that the lenses clear the sample: do not ask again for each step.
+A question about the search, a software test or a rehearsal is not such a request.
 
 1. **Read the bench**: `python3 -m tools.console all state` and `python3 -m tools.console search state`. Go on
    when nobody else holds the stage or the microscope, neither has a fault, and `setup` names a window profile
@@ -29,7 +27,7 @@ question about the search, a software test or a rehearsal is not such a request.
 
        python3 -m tools.console search find --reference "NAME" --to 50x
 
-   `NAME` is the name or the id of the image profile. Let the call end by itself: it takes some 10 minutes, and
+   `NAME` is the name or the id of the image profile. Let the call end by itself: it takes 5 to 10 minutes, and
    longer when 20x or 50x needs a full window search. `search state` from another shell shows how far it is.
 4. **Report** for each lens: found or not, the score, how it was found (`match_current_view` or `full_window`),
    and the position at the end. The feature is then in the centre of the 50x view.
@@ -37,10 +35,13 @@ question about the search, a software test or a rehearsal is not such a request.
 What the one call does:
 
 - **5x**: lens, autofocus, a sweep of the whole 5x window, then the best match is centred. The sweep never ends
-  early: the user wants the whole window covered.
-- **20x**: lens, autofocus, back to the 5x target with the saved lens offset, then a match in the current view.
+  early.
+- **20x**: lens, focus, back to the 5x target with the saved lens offset, then a match in the current view.
   Only when that finds nothing: a full window search inside the footprint of the winning 5x view.
 - **50x**: the same, from the 20x target.
+
+At 20x and 50x the focus is a short scan around the height difference between the 2 lenses, measured before. The
+autofocus runs when no difference is known or the scan has no clear peak.
 
 It takes the stage and the microscope and releases them at the end. After an unknown result it keeps them.
 
@@ -81,9 +82,11 @@ The picture is one file with a panel for each magnification, or one file for eac
 
 ## Single steps
 
-For a step the user asks for by itself. None of them changes the lens or focuses: do that first
-(`microscope objective 0|2|3` for 5x, 20x, 50x, then `microscope autofocus --mode local`).
+For a step the user asks for by itself. Only `search focus` changes the lens or focuses. Before the others do that
+(`microscope objective 0|2|3` for 5x, 20x, 50x, then `microscope autofocus local`).
 
+- `search focus --to LENS`: 5x, then each higher lens up to LENS, each focused. It says that the lenses clear the
+  sample. No search and no stage move.
 - `search sweep --reference NAME --lens LENS`: one full window search at the lens in place.
 - `search match --reference NAME --lens 20x|50x`: match the current view and centre the match.
 - `search offset --lens 20x|50x`: back to the target of the lower lens, with the lens offset.
@@ -93,8 +96,8 @@ For a step the user asks for by itself. None of them changes the lens or focuses
 ## Good to know
 
 - X is the Top motor, Y the Bottom motor, Insert carries the sample. Positions are encoder rotations, not mm.
-- `--movement` is the movement per capture in percent of the picture's shorter side, 15 to 50. The default of
-  45 is the user's choice.
+- `--movement` is the movement per capture in percent of the picture's shorter side, 15 to 50
+  (45 by default).
 - The score (0 to 100) says how good the match is, not how likely it is the right feature: consistent matches
   35 %, number of supporting points 20 %, geometric accuracy 25 %, spread of the features 20 %. The Console
   centres the best view also below the threshold (60 by default). `find` takes a match below it as not found.
@@ -102,7 +105,7 @@ For a step the user asks for by itself. None of them changes the lens or focuses
   closest to the centre of the picture gives the position, because the calibration error is smallest there.
 - A finished sweep does not show that the whole chip was covered. A partial result does not show that the
   feature is absent.
-- The Console keeps one search per lens and no history (the user wants it so): a new search deletes the old
+- The Console keeps one search per lens and no history: a new search deletes the old
   report and pictures of that lens. Save them first when they are still needed.
 - Limits of one search: 10000 grid points, 2 GiB of pictures, a 16 MiB report.
 - Moves go Y first, then X, each with the stage's 1 second cooldown. Nobody may move X or Y during a run.

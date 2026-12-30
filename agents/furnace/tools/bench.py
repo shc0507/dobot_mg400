@@ -7,7 +7,7 @@
     python3 -m tools.bench chip_transfer finish
     python3 -m tools.bench --sim chip_transfer to-crucible        the script's own simulator: nothing real moves
 
-The bench scripts are the Console's whole operations with fixed steps (backend/docs/bench.en.md): the chip between
+The bench scripts are the Console's whole operations with fixed steps (docs/bench.en.md): the chip between
 the tray and the crucible's trench (``chip_transfer``, ``pick_check``), one watched heating step (``heat_run``), gas
 steps (``gas_run``, ``gas_check``), and two reports that change nothing (``status``, ``arm_status``). The installed
 copy is run, ``sudo -n /opt/mg400/scripts/bench/<name>.py``: it is the only one that runs on real instruments.
@@ -28,11 +28,11 @@ unless the call names another. The copy's own line says which installed version 
 Console's settings change, make it anew. A value that starts with a minus sign is handed on joined to its
 option (``--chip -17,-246`` becomes ``--chip=-17,-246``), as the scripts need it.
 
-The scripts that take control of a device get ``--session qumus-furnace``, the session of the other tools. The
+The scripts that take control of a device get ``--session`` with the session of the other tools. The
 Console ends a session that sends nothing for 600 s, and the end of the arm's session disables the arm; with
 one session, every call of a tool (also a read, also tools.wait) keeps what the scripts hold.
 
-With ``--sim`` (or when the hub runs on the simulated Console, QUMUS2_FURNACE_SIM=1) the script gets ``--sim``.
+With ``--sim`` (or with QUMUS2_FURNACE_SIM=1 in the environment) the script gets ``--sim``.
 Only the arm scripts have a simulator; the others are refused then, except with ``--dry-run`` and the two
 reports, which read the REAL bench and send nothing.
 """
@@ -51,10 +51,18 @@ from .console import SESSION, STATION
 
 SCRIPTS = "/opt/mg400/scripts/bench"
 NAMES = ("status", "arm_status", "chip_transfer", "pick_check", "heat_run", "gas_run", "gas_check")
-SIMULATED = ("chip_transfer", "pick_check")            # the scripts that have their own simulator
-READS = ("status", "arm_status")                       # they change nothing
-HOLDERS = ("chip_transfer", "pick_check", "heat_run", "gas_run", "gas_check")   # they take control of a device
-SETTINGS = STATION / "config" / "chip_transfer.held2.8.toml"                    # this station's copy, for chip_transfer
+SIMULATED = ("chip_transfer", "pick_check")  # the scripts that have their own simulator
+READS = ("status", "arm_status")  # they change nothing
+HOLDERS = (
+    "chip_transfer",
+    "pick_check",
+    "heat_run",
+    "gas_run",
+    "gas_check",
+)  # they take control of a device
+SETTINGS = (
+    STATION / "config" / "chip_transfer.held2.8.toml"
+)  # this station's copy, for chip_transfer
 
 
 def joined(args: list[str]) -> list[str]:
@@ -62,7 +70,14 @@ def joined(args: list[str]) -> list[str]:
     sign. Left apart, the script takes the value for another option and prints its usage."""
     out: list[str] = []
     for a in args:
-        if out and out[-1].startswith("--") and "=" not in out[-1] and len(a) > 1 and a[0] == "-" and a[1].isdigit():
+        if (
+            out
+            and out[-1].startswith("--")
+            and "=" not in out[-1]
+            and len(a) > 1
+            and a[0] == "-"
+            and a[1].isdigit()
+        ):
             out[-1] = f"{out[-1]}={a}"
         else:
             out.append(a)
@@ -70,7 +85,7 @@ def joined(args: list[str]) -> list[str]:
 
 
 def sim_mode() -> bool:
-    """The hub runs on the simulated Console: every tool goes to a simulator without being told."""
+    """QUMUS2_FURNACE_SIM=1: every tool goes to a simulator without being told."""
     return os.environ.get("QUMUS2_FURNACE_SIM") == "1"
 
 
@@ -79,14 +94,18 @@ def build(name: str, args: list[str], sim: bool) -> list[str]:
     if name not in NAMES:
         raise ValueError(f"no bench script {name!r}: {', '.join(NAMES)}")
     args = joined(args)
-    if name == "chip_transfer" and not any(a == "--config" or a.startswith("--config=") for a in args):
+    if name == "chip_transfer" and not any(
+        a == "--config" or a.startswith("--config=") for a in args
+    ):
         args = [*args, "--config", str(SETTINGS)]
     if sim and "--sim" not in args and name in SIMULATED and args[:1] != ["status"]:
         args = [*args, "--sim"]
     reads_only = name in READS or args[:1] == ["status"] or "--dry-run" in args
     if sim and "--sim" not in args and not reads_only:
-        raise ValueError(f"{name} has no simulator and would act on the real bench; this call is for a simulation. "
-                         "A firing is simulated with tools.console --sim; --dry-run reads the real bench and sends nothing")
+        raise ValueError(
+            f"{name} has no simulator and would act on the real bench; this call is for a simulation. "
+            "A firing is simulated with tools.console --sim; --dry-run reads the real bench and sends nothing"
+        )
     if name in HOLDERS and "--session" not in args:
         args = [*args, "--session", SESSION]
     prefix = shlex.split(os.environ.get("QUMUS_FURNACE_BENCH") or f"sudo -n {SCRIPTS}/{{name}}.py")
@@ -101,7 +120,9 @@ def placed(data: dict | None) -> dict | None:
     put = (data.get("result") or {}).get("placed")
     if not put and data.get("result_dir"):
         try:
-            saved = json.loads((Path(data["result_dir"]) / "result.json").read_text(encoding="utf-8"))
+            saved = json.loads(
+                (Path(data["result_dir"]) / "result.json").read_text(encoding="utf-8")
+            )
             put = (saved.get("result") or {}).get("placed")
         except (OSError, ValueError):
             put = None
@@ -109,43 +130,103 @@ def placed(data: dict | None) -> dict | None:
 
 
 def judge(rc: int, data: dict | None, err: str, did: str, sim: bool) -> dict:
-    extra = {"exit": rc, "to": "the script's simulator" if sim else "the installed Console (real instruments)"}
-    if data is None and rc == 2:                       # the script printed its usage: the command line was wrong
-        return answer("refused", did, reason="the script did not take this command line (nothing was run): "
-                      + (err.strip().splitlines() or ["no message"])[-1][-300:], **extra,
-                      check="a value that starts with a minus sign is given with an equals sign, as in --chip=-17,-246")
+    extra = {
+        "exit": rc,
+        "to": "the script's simulator" if sim else "the installed Console (real instruments)",
+    }
+    if data is None and rc == 2:  # the script printed its usage: the command line was wrong
+        return answer(
+            "refused",
+            did,
+            reason="the script did not take this command line (nothing was run): "
+            + (err.strip().splitlines() or ["no message"])[-1][-300:],
+            **extra,
+            check="a value that starts with a minus sign is given with an equals sign, as in --chip=-17,-246",
+        )
     if data is None:
-        return answer("error", did, reason=f"the script gave no answer (exit {rc}): {err.strip()[-300:] or 'nothing printed'}",
-                      check="python3 -m tools.bench arm_status", **extra)
+        return answer(
+            "error",
+            did,
+            reason=f"the script gave no answer (exit {rc}): {err.strip()[-300:] or 'nothing printed'}",
+            check="python3 -m tools.bench arm_status",
+            **extra,
+        )
     outcome, stop = data.get("outcome"), data.get("stop") or {}
-    facts = {k: data[k] for k in ("outcome", "cmd", "chip_at", "result_dir", "message", "ready", "timing_s", "hold") if k in data}
+    facts = {
+        k: data[k]
+        for k in ("outcome", "cmd", "chip_at", "result_dir", "message", "ready", "timing_s", "hold")
+        if k in data
+    }
     if stop:
         facts["stop"] = stop
     why = stop.get("message") or data.get("message")
-    if "would_send" in data:           # e.g. ``finish`` with --sim or --dry-run: the script only lists the commands
-        return answer("unconfirmed", did, dry_run=True, output={**facts, "would_send": data["would_send"]}, **extra,
-                      reason="the script did nothing: it only listed what it would send")
+    if (
+        "would_send" in data
+    ):  # e.g. ``finish`` with --sim or --dry-run: the script only lists the commands
+        return answer(
+            "unconfirmed",
+            did,
+            dry_run=True,
+            output={**facts, "would_send": data["would_send"]},
+            **extra,
+            reason="the script did nothing: it only listed what it would send",
+        )
     if data.get("dry_run") or (data.get("simulated") and not sim):
-        return answer("refused" if rc else "unconfirmed", did, dry_run=True, output=facts, **extra,
-                      reason=("the dry run stopped: " + str(why)) if rc else "dry run: its checks passed; nothing was sent to a device")
+        return answer(
+            "refused" if rc else "unconfirmed",
+            did,
+            dry_run=True,
+            output=facts,
+            **extra,
+            reason=("the dry run stopped: " + str(why))
+            if rc
+            else "dry run: its checks passed; nothing was sent to a device",
+        )
     put = placed(data)
     if rc == 0 and outcome == "done" and put and put.get("after_lift_status") not in (None, "ok"):
-        return answer("unconfirmed", did, output={**facts, "placed": put}, **extra,
-                      reason="the script ended done, but its own measurement of the chip after the place is not valid: "
-                             + str(put.get("after_lift_status")),
-                      check="look at the trench camera picture of the place (t_pl_after_overlay.jpg in result_dir) "
-                            "before the crucible moves")
+        return answer(
+            "unconfirmed",
+            did,
+            output={**facts, "placed": put},
+            **extra,
+            reason="the script ended done, but its own measurement of the chip after the place is not valid: "
+            + str(put.get("after_lift_status")),
+            check="look at the trench camera picture of the place (t_pl_after_overlay.jpg in result_dir) "
+            "before the crucible moves",
+        )
     if rc == 0 and outcome in ("done", "ok", "status"):
-        return answer("confirmed", did, evidence=[f"the script ended {outcome}" + (f"; chip at {data['chip_at']}" if data.get("chip_at") else "")],
-                      output=data if outcome == "status" else facts, **extra)
+        return answer(
+            "confirmed",
+            did,
+            evidence=[
+                f"the script ended {outcome}"
+                + (f"; chip at {data['chip_at']}" if data.get("chip_at") else "")
+            ],
+            output=data if outcome == "status" else facts,
+            **extra,
+        )
     if rc in (1, 2):
-        return answer("refused", did, reason=why or f"the script refused (exit {rc})", output=facts, **extra)
+        return answer(
+            "refused", did, reason=why or f"the script refused (exit {rc})", output=facts, **extra
+        )
     if rc == 3:
-        return answer("failed", did, reason=why or "the script stopped during the work", output=facts, **extra,
-                      check="the script read back a safe state; find the cause before a new run (python3 -m tools.bench arm_status)")
-    return answer("error", did, reason=why or f"the script ended with exit {rc}", output=facts, **extra,
-                  check="the safe state is not verified: read the devices (python3 -m tools.bench arm_status, "
-                        "python3 -m tools.console all state) and look at the cameras before anything else")
+        return answer(
+            "failed",
+            did,
+            reason=why or "the script stopped during the work",
+            output=facts,
+            **extra,
+            check="the script read back a safe state; find the cause before a new run (python3 -m tools.bench arm_status)",
+        )
+    return answer(
+        "error",
+        did,
+        reason=why or f"the script ended with exit {rc}",
+        output=facts,
+        **extra,
+        check="the safe state is not verified: read the devices (python3 -m tools.bench arm_status, "
+        "python3 -m tools.console all state) and look at the cameras before anything else",
+    )
 
 
 def run(name: str, args: list[str], sim: bool = False) -> dict:
@@ -156,7 +237,9 @@ def run(name: str, args: list[str], sim: bool = False) -> dict:
     except ValueError as exc:
         return answer("refused", did, reason=f"{exc}. Nothing was run.")
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)      # no time limit: a cut-off script stops mid-move
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True
+        )  # no time limit: a cut-off script stops mid-move
     except OSError as exc:
         return answer("error", did, reason=f"the script could not be started: {exc}")
     data = None

@@ -5,7 +5,9 @@ description: Firing a chip in the tube furnace - the chip's way from the tray in
 
 # Firing
 
-A starting point, not a rule: change it when the evidence says so, and record why.
+A starting point, not a rule: change it when the evidence says so, and record why. Heating, gas and arm motion
+need the owner's yes first (your page, "Before heat, gas or arm motion"). Paths that start with `docs/` are from
+the top of the repository.
 
 ## The order
 
@@ -28,11 +30,11 @@ locked, the controller link is connected, every gas target is 0 and nobody else 
   switch (28.1658 with a limit of 28.1958; a new calibration changes the limit). Then read the stage: insert
   about N, `switch_mask` 0. Out again: `stage goto insert 0 --speed 0.4 --timeout 150`; at or under 0.05 the
   crucible counts as out.
-- **Under the microscope**, with the crucible in: `stage goto bottom 2.3342`, then `stage goto top 2.4312`. This
-  travel needs no clearance check first. `to-tray` takes this position as stage in. Two stage moves in a row can
-  be refused for the 1 second cooldown: send the second once more.
-- What each stop code of the transfer means and what follows is in `backend/docs/bench.en.md` (Held chip, Stops,
-  Common refusals). Seen here: `YAW` (finished with `resume`), and `CHIP_UNKNOWN` (the script cannot tell whose
+- **Under the microscope**, with the crucible in: `stage goto bottom 2.3342`, then `stage goto top 2.4312`. A
+  person must have said that the lens in place clears the stage on this travel. `to-tray` takes this position as
+  stage in. Two stage moves in a row can be refused for the 1 second cooldown: send the second once more.
+- What each stop code of the transfer means and what follows is in `docs/bench.en.md` (Held chip, Stops, Common
+  refusals). Seen here: `YAW` (finished with `resume`), and `CHIP_UNKNOWN` (the script cannot tell whose
   chip is in the trench and wants `--trench-chip ours` or `foreign`).
 - `--sim` runs a whole transfer in the script's own simulator. `--dry-run` reads the live bench and sends
   nothing; with a real trench reference saved it ends with `CAMERA_BUMPED`, because the simulated trench is

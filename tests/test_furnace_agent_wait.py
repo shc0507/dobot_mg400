@@ -6,10 +6,22 @@ from tools.wait import wait
 
 
 def furnace(phase, pv=100.0, **more):
-    return {"connected": True, "pv_c": pv, "sv": 200.0, "run_state": "RUN", "fault": None, "locked": False,
-            "controller_link": {"state": "connected"},
-            "sequence": {"phase": phase, "running": phase in ("ramping", "holding"), "current_index": 0, "steps": [{}]},
-            **more}
+    return {
+        "connected": True,
+        "pv_c": pv,
+        "sv": 200.0,
+        "run_state": "RUN",
+        "fault": None,
+        "locked": False,
+        "controller_link": {"state": "connected"},
+        "sequence": {
+            "phase": phase,
+            "running": phase in ("ramping", "holding"),
+            "current_index": 0,
+            "steps": [{}],
+        },
+        **more,
+    }
 
 
 class Bench:
@@ -24,14 +36,24 @@ class Bench:
         return (r, "") if isinstance(r, dict) else (None, r)
 
     def run(self, until, timeout=3000.0, **kw):
-        return wait(until, timeout, reader=self.reader, clock=lambda: self.now,
-                    sleep=lambda s: setattr(self, "now", self.now + s), **kw)
+        return wait(
+            until,
+            timeout,
+            reader=self.reader,
+            clock=lambda: self.now,
+            sleep=lambda s: setattr(self, "now", self.now + s),
+            **kw,
+        )
 
 
 def test_it_returns_when_the_phase_is_read():
     b = Bench(furnace("ramping"), furnace("ramping"), furnace("holding"))
     out = b.run("holding")
-    assert out["verdict"] == "confirmed" and out["phases_seen"] == ["ramping", "holding"] and b.reads == 3
+    assert (
+        out["verdict"] == "confirmed"
+        and out["phases_seen"] == ["ramping", "holding"]
+        and b.reads == 3
+    )
 
 
 def test_a_phase_already_passed_counts_as_reached():
@@ -42,15 +64,22 @@ def test_a_phase_already_passed_counts_as_reached():
 
 def test_time_up_is_unconfirmed_and_the_sequence_runs_on():
     out = Bench(furnace("ramping")).run("complete", timeout=30.0)
-    assert out["verdict"] == "unconfirmed" and "call again" in out["check"] and out["waited_s"] >= 30
+    assert (
+        out["verdict"] == "unconfirmed" and "call again" in out["check"] and out["waited_s"] >= 30
+    )
 
 
 def test_a_fault_a_lock_or_a_stopped_sequence_ends_the_wait_as_failed():
-    assert Bench(furnace("ramping"), furnace("fault", fault={"code": "x"})).run("complete")["verdict"] == "failed"
+    assert (
+        Bench(furnace("ramping"), furnace("fault", fault={"code": "x"})).run("complete")["verdict"]
+        == "failed"
+    )
     assert Bench(furnace("holding", locked=True)).run("complete")["verdict"] == "failed"
     assert Bench(furnace("ramping"), furnace("stopped")).run("complete")["verdict"] == "failed"
     assert Bench(furnace("idle")).run("holding")["verdict"] == "failed"
-    assert Bench(furnace("complete")).run("ramping")["verdict"] == "confirmed"      # ramping is over, not missing
+    assert (
+        Bench(furnace("complete")).run("ramping")["verdict"] == "confirmed"
+    )  # ramping is over, not missing
 
 
 def test_a_lost_controller_link_is_an_error_not_a_temperature():

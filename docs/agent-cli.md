@@ -214,6 +214,16 @@ Agent Connect 不提供配方派发。
 
 `scripts/bench/` 中的脚本以固定步骤和经过检查的参数执行实验台操作：状态读取、气路检查、通气运行、加热运行、芯片转移、托盘取片检查，以及炉子和 Console 部署。所有设备请求都经过 `labctl`。用 `sudo -n /opt/mg400/scripts/bench/<name>.py` 运行。见[实验台入口脚本](bench.md)。
 
+## 炉子智能体
+
+`agents/furnace/` 包含炉子工位的 Claude Code 智能体。它的工具调用 `labctl` 和实验台脚本，并为每个结果给出结论。这些工具不直接连接设备，也不增加限制。
+
+- 在它的目录中启动智能体：`cd agents/furnace && claude --plugin-dir .`。Claude Code 读取 `CLAUDE.md` 以及技能 `firing` 和 `sample-search`。
+- 默认会话为 `furnace-agent-USER`。如果要用其他名称，设置 `QUMUS_FURNACE_SESSION`。
+- 如果要用模拟 Console，先启动演示，再把 `--sim` 放在最前面：`python3 -m tools.console --sim furnace state`。
+- 加热、通气和机械臂运动前，必须取得所有者同意。见[实验台入口脚本](bench.md)。
+- `chip_transfer` 使用设置文件 `agents/furnace/config/chip_transfer.held2.8.toml`。它和 `config/chip_transfer.toml` 只有 `held_width` 不同。
+
 ## 限制
 
 - 没有保持运行的操作员提示：`do` 终止该运行。

@@ -1,5 +1,4 @@
-"""How every tool answers: what it did, the verdict, the evidence. The same form as the exfoliation station's
-tools, so the hub and the project database read both alike.
+"""How every tool answers: what it did, the verdict, the evidence.
 
     confirmed    a reading shows the aim was reached (name the reading in ``evidence``)
     failed       a reading shows it was not

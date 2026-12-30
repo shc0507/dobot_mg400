@@ -73,9 +73,11 @@ Objective selection permits any lens in any order, without prior autofocus or a 
 The human sets each lens's search half-range in Operation. The defaults are 5000 quarter-step pulses for 5x, 10x and 20x, and 3000 for 50x. Both native autofocus modes use the selected lens's saved range. The Console and Agent Connect use local mode. The optional combined command starts with 5x and advances only after verified autofocus.
 The legacy `microscope zero` and `microscope home` shortcuts remain in the CLI parser, but the current profile-based service does not support them.
 
-Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.
+Stage coordinates use measured shaft rotations. Absolute `goto` requires completed calibration, valid bounds and fresh encoder feedback. Use `labctl transfer` or Sample Transfer for saved positions. The old stage `home`, `zero` and `pose` shortcuts, and named `goto`, are unsupported.
 
 After the result `Motor stopped without reaching the requested position.`, `stage goto` sends the same target 1 more time. It waits for the 1 second cooldown, at most 3 seconds. It sends no retry after a Stop or another command, or when the service is locked, the axis reports a fault or an unhealthy encoder, the reference is not valid, or the switch in the travel direction is pressed. The result `notice` tells which switch was pressed after the miss, and `retry.attempts` gives the number of sends. An Insert extraction that starts next to the upper switch can stop at once: a driver wake can press the upper switch, and while it closes the reading can look like the lower switch. `--no-wait` and `stage call` send once.
+
+If a stage motor reports a stall and did not move, the result `notice` tells you to check the motor power. `labctl transfer` gives the same notice.
 
 Each command waits for its result. The default `--timeout` is 300 seconds. `--no-wait` returns after the console accepts the command.
 
@@ -100,6 +102,17 @@ Agent Connect does not expose recipe dispatch.
 - One-step catalog recipes: `slot-state`, `station-transfer`, `crucible-load`, `crucible-unload`, `microscope-record`, `check-calibration`. `chip-pick` and `tray-transfer` are also in the catalog.
 
 Encoder stages cannot run the legacy `crucible-load` or `crucible-unload` recipes. These catalog entries require a new coordinate design before encoder use. Sample Transfer buttons move the stage only and do not replace the robot transfer workflow.
+
+## Sample Transfer
+
+| Command | Effect |
+| --- | --- |
+| `labctl transfer insert`, `labctl transfer extract` | Move Insert to the **Insert Sample** or **Extract Sample** target of Sample Transfer |
+| `labctl transfer microscope` | Move X and Y to the saved **Microscope** position of Sample Transfer |
+
+- These commands take the stage, and release it if they took it. After an unknown result or an interrupt, they keep the stage.
+- These commands wait for the result.
+- `transfer` does not change the lens. Check the clearance of the current lens before the move.
 
 ## Stops
 

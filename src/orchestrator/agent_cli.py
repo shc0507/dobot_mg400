@@ -23,9 +23,10 @@ from .agent import (
     failure,
     parse_params,
 )
+from .agent_transfer import MOVES, transfer
 
 DEVICES = ("robot", "stage", "furnace", "microscope", "vision", "thermal")
-GROUPS = frozenset({*DEVICES, "camera", "all", "do", "chip"})
+GROUPS = frozenset({*DEVICES, "camera", "all", "do", "chip", "transfer"})
 # Shortcuts: name -> (action, fixed params).
 ROBOT_PLAIN = {
     "enable": "enable",
@@ -192,6 +193,10 @@ def _parser():
     do.add_argument("--timeout", type=float, default=DO_TIMEOUT_S, metavar="S")
     verbs = group("chip")
     verb(verbs, "locate").add_argument("slot")
+
+    verbs = group("transfer")
+    for name in MOVES:
+        verb(verbs, name)
 
     verbs = group("all")
     verb(verbs, "state")
@@ -402,6 +407,8 @@ def _shortcut(agent, args):
 
 def dispatch(agent, args):
     group, verb = args.group, getattr(args, "verb", None)
+    if group == "transfer":
+        return transfer(agent, verb)
     if group == "all":
         return {
             "state": agent.all_state,

@@ -35,6 +35,7 @@ ROBOT = [
 ORCHESTRATOR = [
     "test_orchestrator_*.py",
     "test_agent_cli*.py",
+    "test_agent_transfer.py",
     "test_recipe_*.py",
     "test_deploy_labctl.py",
     "test_console*.py",
@@ -115,7 +116,14 @@ AREAS = [
         "scripts/agent_portal.py",
         ["test_agent_connect.py", "test_agent_connect_live.py", "test_agent_connect_fallback.py"],
     ),
-    ("src/orchestrator/agent*.py", ["test_agent_cli*.py", "test_orchestrator_cli.py"]),
+    (
+        "src/orchestrator/agent*.py",
+        [
+            "test_agent_cli*.py",
+            "test_agent_transfer.py",
+            "test_orchestrator_cli.py",
+        ],
+    ),
     ("scripts/console_font.py", ["test_console.py"]),
     (
         "scripts/console_preview.py",

@@ -73,9 +73,11 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 人工在 Operation 分别设置各物镜的搜索半范围。5x、10x、20x 默认使用 5000 个四分之一步脉冲，50x 默认使用 3000。服务的两种自动对焦模式都使用所选物镜保存的范围。Console 和 Agent Connect 使用 local 模式。组合命令可选，从 5x 开始，每次自动对焦验证成功后才继续。
 命令行解析器仍保留旧的 `microscope zero` 和 `microscope home` 快捷命令，但当前基于配置的服务不支持它们。
 
-位移台坐标使用实测轴圈数。绝对 `goto` 要求完成标定、有效限位和未过期的编码器反馈。已存位置使用 Sample Transfer。旧位移台快捷命令 `home`、`zero`、`pose` 和按名称的 `goto` 均不支持。
+位移台坐标使用实测轴圈数。绝对 `goto` 要求完成标定、有效限位和未过期的编码器反馈。已存位置使用 `labctl transfer` 或 Sample Transfer。旧位移台快捷命令 `home`、`zero`、`pose` 和按名称的 `goto` 均不支持。
 
 结果为 `Motor stopped without reaching the requested position.` 时，`stage goto` 再发送 1 次同一目标。重发前等待 1 秒冷却，最多等 3 秒。以下情况不重发：之后有 Stop 或其他命令，服务已锁定，该轴有故障或编码器异常，参考无效，或运动方向上的限位开关已按下。结果中的 `notice` 写明未到位后哪个开关处于按下状态，`retry.attempts` 给出发送次数。Insert 在上限开关旁开始取出时可能立即停止：驱动器唤醒可能压下上限开关，开关闭合过程中的读数可能像下限开关。`--no-wait` 和 `stage call` 只发送一次。
+
+如果位移台电机报告堵转且没有移动，结果中的 `notice` 提示检查电机电源。`labctl transfer` 给出相同提示。
 
 每条命令等待其结果。默认 `--timeout` 为 300 秒。`--no-wait` 在控制台接受命令后返回。
 
@@ -100,6 +102,17 @@ Agent Connect 不提供配方派发。
 - 单步目录配方：`slot-state`、`station-transfer`、`crucible-load`、`crucible-unload`、`microscope-record`、`check-calibration`。目录中还有 `chip-pick` 和 `tray-transfer`。
 
 编码器位移台不能运行旧版 `crucible-load` 或 `crucible-unload` 配方。为编码器重新设计坐标后，才能使用这些目录条目。Sample Transfer 按钮只移动位移台，不替代机器人转移流程。
+
+## 样品转移
+
+| 命令 | 作用 |
+| --- | --- |
+| `labctl transfer insert`, `labctl transfer extract` | 将 Insert 移到 Sample Transfer 的 **Insert Sample** 或 **Extract Sample** 目标 |
+| `labctl transfer microscope` | 将 X 和 Y 移到 Sample Transfer 已存的 **Microscope** 位置 |
+
+- 这些命令取得位移台，并在由它们取得时释放。结果未知或被中断后，保留位移台。
+- 这些命令等待结果。
+- `transfer` 不切换物镜。移动前，检查当前物镜的间隙。
 
 ## 停止
 

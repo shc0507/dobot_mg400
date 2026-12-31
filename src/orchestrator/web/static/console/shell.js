@@ -189,7 +189,7 @@
 
   function isStop(path, data) {
     if (["/api/stop", "/api/dashboard/motion", "/api/dashboard/heat", "/api/dashboard/gas",
-      "/api/console/ws/process/gas-stop", "/api/console/ws/sample-transfer/stop",
+      "/api/console/ws/process/gas-stop", "/api/console/ws/sample-transfer/stop", "/api/console/ws/sample-transfer/chip/stop",
       "/api/console/ws/sample-search/stop", "/api/console/ws/sample-search/scan/stop",
       "/api/console/ws/motion/stage/release"].includes(path)) return true;
     if (path.startsWith("/api/console/stop/")) return SERVICES.includes(path.slice("/api/console/stop/".length));
@@ -199,13 +199,15 @@
 
   function setAuthority(value) {
     if (!value || typeof value !== "object") return;
+    const initial = authority.value === null;
     authority.value = value;
     authority.at = now();
     const session = value.boot_id || "";
     if (session !== authority.session) {
       authority.session = session;
-      // A Console restart invalidates the old socket and control version.
-      if (link.ws) { link.open = false; link.ws.close?.(); }
+      // The first status read establishes the boot ID. Only a subsequent change
+      // invalidates the socket. Chip Transfer can bind as soon as control is taken.
+      if (!initial && link.ws) { link.open = false; link.ws.close?.(); }
     }
   }
 
@@ -232,7 +234,8 @@
 
   async function request(path, data, options = {}) {
     if (!path.startsWith("/api/")) throw new RequestError("Invalid console path.");
-    const normalWrite = data !== undefined && !isStop(path, data) && !path.startsWith("/api/agent/control/");
+    const normalWrite = data !== undefined && !isStop(path, data) &&
+      !path.startsWith("/api/agent/control/") && !path.startsWith("/api/console/ws/account/");
     if (normalWrite && !options.keepalive && now() - authority.at >= 1000) await refreshAuthority();
     const epoch = normalWrite && typeof authority.value?.control_epoch === "string" ? authority.value.control_epoch : undefined;
     if (options.socket && link.open && data !== undefined) return viaSocket(path, data, { ...options, epoch });
@@ -401,6 +404,35 @@
     if (pill) { pill.className = "lc-pill" + (mine.length ? " active" : ""); pill.hidden = !mine.length; }
   }
 
+  function accountChip(status, elapsedSeconds, language) {
+    const zh = language === "zh";
+    const label = { id: "account", name: status?.simulated ? (zh ? "AI 模拟" : "AI demo") : "AI" };
+    if (!status || elapsedSeconds >= 8) return { ...label, tone: "warn", detail: zh ? "未知" : "Unknown" };
+    const session = status.session;
+    const left = session?.expires_at == null ? Infinity : session.expires_at - status.now - elapsedSeconds;
+    if (!session || left <= 0) return { ...label, tone: "off", detail: zh ? "已关闭" : "Off" };
+    const time = left === Infinity ? "∞" : Math.ceil(left / 60) + (zh ? " 分钟" : " min");
+    return { ...label, tone: left <= 300 ? "warn" : "ok", detail: session.user_name + " · " + time };
+  }
+
+  async function pollAccount() {
+    if (shell.accountBusy) { shell.accountQueued = true; return; }
+    shell.accountBusy = true;
+    try {
+      const detail = await request("/api/console/ws/account/status", undefined, { timeout: 4000 });
+      shell.account = detail;
+      shell.accountAt = now();
+      shell.doc.dispatchEvent(new root.CustomEvent("account-status", { detail }));
+    } catch {
+      shell.account = null;
+      shell.doc.dispatchEvent(new root.CustomEvent("account-status", { detail: null }));
+    } finally {
+      shell.accountBusy = false;
+      renderStrip();
+      if (shell.accountQueued) { shell.accountQueued = false; pollAccount(); }
+    }
+  }
+
   function renderStrip() {
     const strip = $("lc-strip");
     if (!strip) return;
@@ -411,11 +443,13 @@
       }
       return { ...row, name: deviceName(row.id), detail: (row.key ? t(row.key) : row.text) + (row.demo ? " · " + t("chip.demo") : "") };
     });
+    if (workspaces.has("account")) rows.push(accountChip(shell.account, (now() - shell.accountAt) / 1000, shell.lang));
     // The strip is a live region. Replace it only when its text changes, so a screen reader reads a change once.
     const sig = JSON.stringify(rows);
     if (sig === shell.stripSig) return;
     shell.stripSig = sig;
-    strip.replaceChildren(...rows.map(row => el("span", { class: "lc-chip tone-" + row.tone, "data-service": row.id },
+    strip.replaceChildren(...rows.map(row => el(row.id === "account" ? "a" : "span", {
+      href: row.id === "account" ? "#account" : null, class: "lc-chip tone-" + row.tone, "data-service": row.id },
       el("span", { class: "lc-dot", "aria-hidden": "true" }),
       el("span", { class: "lc-chip-name", text: row.name }),
       el("span", { class: "lc-chip-detail", text: row.detail }))));
@@ -719,6 +753,12 @@
     poll();
     shell.pollTimer = setInterval(() => { poll(); }, POLL_MS);
     shell.beatTimer = setInterval(() => { beat(); }, BEAT_MS);
+    if (workspaces.has("account")) {
+      pollAccount();
+      doc.addEventListener("account-changed", pollAccount);
+      doc.addEventListener("visibilitychange", () => { if (!doc.hidden) pollAccount(); });
+      setInterval(pollAccount, 3000);
+    }
     setInterval(renderStrip, 1000);
     connect();
   }
@@ -729,7 +769,7 @@
 
   return {
     register, start, strings, shell, setAuthority,
-    logic: { translate, pickLanguage, serviceChip, runsChip, chips, filterEvents, latestOperation, stopView, isStop },
+    logic: { translate, pickLanguage, serviceChip, runsChip, chips, filterEvents, latestOperation, stopView, isStop, accountChip },
     STALE_MS, BEAT_MS, SERVICES,
     _internal: { request, relay, take, release, beat, applyControl, poll, setLanguage, myControls, connect, link, stop, stopAll, safetyStop, stops, authority, refreshAuthority, notify },
   };

@@ -24,7 +24,7 @@ Vision services can use trained models to extract observations. Experimental rea
 
 The agent is a separate process or application. It can run on another PC or on Olares.
 It can combine deterministic code, a language model, and human choices. Its model provider and planning method do not belong to the Console interface.
-The local agent portal in this repository is one client implementation, even though its source shares the repository.
+The local agent portal and the furnace agent (`agents/furnace/`) in this repository are client implementations, even though their source shares the repository.
 
 ## From hardware to reusable operations
 

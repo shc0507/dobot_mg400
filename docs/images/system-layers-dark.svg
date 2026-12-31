@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="548" viewBox="0 0 960 548" role="img" aria-labelledby="title desc">
+<!-- system-layers.svg and system-layers-dark.svg are the same drawing. Only the style block is different. -->
+<title id="title">System structure</title><desc id="desc">The browser and the AI agent reach the main Console or the test Console. Both Consoles use the same device services and the same equipment. A stop from labctl also goes directly to the device services.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.b{font-weight:600}
+.ink{fill:#f0f6fc}.soft{fill:#9da7b3}.plate{fill:#0d1117}
+.t{fill-opacity:.11;stroke-opacity:.45;stroke-width:1.5}
+.i{fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.l{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.d{stroke-dasharray:2 6}
+.line{fill:#7d8590}.line-f{fill:#7d8590}.line-s{stroke:#7d8590}
+.you{fill:#6cb6ff}.you-f{fill:#6cb6ff}.you-s{stroke:#6cb6ff}
+.agent{fill:#f5a267}.agent-f{fill:#f5a267}.agent-s{stroke:#f5a267}
+.console{fill:#56d4c3}.console-f{fill:#56d4c3}.console-s{stroke:#56d4c3}
+.device{fill:#a8b3bf}.device-f{fill:#a8b3bf}.device-s{stroke:#a8b3bf}
+.stop{fill:#ff8079}.stop-f{fill:#ff8079}.stop-s{stroke:#ff8079}
+</style>
+<defs><marker id="line" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="line"/></marker><marker id="you" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="you"/></marker><marker id="agent" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="agent"/></marker><marker id="console" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="console"/></marker><marker id="device" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="device"/></marker><marker id="stop" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="stop"/></marker></defs>
+<text x="0" y="56.0" class="ink b" font-size="16">Ways in</text>
+<text x="0" y="77.0" class="soft" font-size="13">person or agent</text>
+<text x="0" y="196.0" class="ink b" font-size="16">Console</text>
+<text x="0" y="217.0" class="soft" font-size="13">who controls what</text>
+<text x="0" y="342.0" class="ink b" font-size="16">Services</text>
+<text x="0" y="363.0" class="soft" font-size="13">limits and stops</text>
+<text x="0" y="488.0" class="ink b" font-size="16">Equipment</text>
+<text x="0" y="509.0" class="soft" font-size="13">1 set, shared</text>
+<rect x="140" y="8" width="238" height="100" rx="12" class="t you-f you-s"/>
+<path transform="translate(156 24) scale(1)" d="M3 5h18v14H3z M3 9.2h18 M6 7.1h.01 M8.6 7.1h.01" class="i you-s"/>
+<text x="190" y="42" class="ink b" font-size="17">Browser</text>
+<text x="158" y="70" class="soft" font-size="14">Connected through the</text>
+<text x="158" y="91" class="soft" font-size="14">lab VPN</text>
+<rect x="406" y="8" width="462" height="100" rx="12" class="t agent-f agent-s"/>
+<path transform="translate(422 24) scale(1)" d="M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2.6 2.6 M15.4 15.4L18 18 M18 6l-2.6 2.6 M8.6 15.4L6 18" class="i agent-s"/>
+<text x="456" y="42" class="ink b" font-size="17">AI agent</text>
+<rect x="424" y="58" width="194" height="36" rx="8" class="t agent-f agent-s"/>
+<text x="436" y="81" class="agent m" font-size="13">labctl</text>
+<text x="606" y="81" class="soft" font-size="13" text-anchor="end">1 command</text>
+<rect x="630" y="58" width="222" height="36" rx="8" class="t agent-f agent-s"/>
+<text x="642" y="81" class="agent m" font-size="13">bench scripts</text>
+<text x="840" y="81" class="soft" font-size="13" text-anchor="end">1 operation</text>
+<rect x="140" y="156" width="350" height="84" rx="12" class="t console-f console-s"/>
+<path transform="translate(156 172) scale(1)" d="M4 7h9 M17 7h3 M4 12h3 M11 12h9 M4 17h10 M18 17h2 M15 5v4 M9 10v4 M16 15v4" class="i console-s"/>
+<text x="190" y="190" class="ink b" font-size="17">Main Console, port 8080</text>
+<text x="158" y="218" class="soft" font-size="14">The normal way. labctl uses it by default.</text>
+<rect x="518" y="156" width="350" height="84" rx="12" class="t console-f console-s"/>
+<path transform="translate(534 172) scale(1)" d="M4 7h9 M17 7h3 M4 12h3 M11 12h9 M4 17h10 M18 17h2 M15 5v4 M9 10v4 M16 15v4" class="i console-s"/>
+<text x="568" y="190" class="ink b" font-size="17">Test Console, port 8082</text>
+<text x="536" y="218" class="soft" font-size="14">New versions, same real equipment</text>
+<rect x="140" y="288" width="728" height="112" rx="14" class="t device-f device-s"/>
+<path transform="translate(180.0 300) scale(1)" d="M4 20h7 M7.5 20v-5 M7.5 15l3-8 M10.5 7l7 2.5 M17.5 9.5V14 M15.5 14h4 M10.5 7h.01" class="i device-s"/>
+<text x="192.0" y="348" class="ink b" font-size="14" text-anchor="middle">Robot</text>
+<text x="192.0" y="370" class="soft m" font-size="13" text-anchor="middle">8766</text>
+<path d="M192 400V452" class="l device-s" marker-end="url(#device)"/>
+<rect x="144.0" y="456" width="96" height="68" rx="10" class="t device-f device-s"/>
+<text x="192.0" y="495" class="ink" font-size="13" text-anchor="middle">MG400 arm</text>
+<path transform="translate(284.0 300) scale(1)" d="M12 3v18 M3 12h18 M9.5 5.5L12 3l2.5 2.5 M9.5 18.5L12 21l2.5-2.5 M5.5 9.5L3 12l2.5 2.5 M18.5 9.5L21 12l-2.5 2.5" class="i device-s"/>
+<text x="296.0" y="348" class="ink b" font-size="14" text-anchor="middle">Stage</text>
+<text x="296.0" y="370" class="soft m" font-size="13" text-anchor="middle">8767</text>
+<path d="M296 400V452" class="l device-s" marker-end="url(#device)"/>
+<rect x="248.0" y="456" width="96" height="68" rx="10" class="t device-f device-s"/>
+<text x="296.0" y="495" class="ink" font-size="13" text-anchor="middle">3 motors</text>
+<path transform="translate(388.0 300) scale(1)" d="M12 3c.8 3.6 5.5 5.6 5.5 10.4A5.5 5.5 0 0 1 12 19a5.500 5.500 0 0 1-5.500-5.600c0-2.300 1.300-3.700 2.500-5 .2 1.700.9 2.600 1.800 3C10.600 8.500 10.700 5.500 12 3z" class="i device-s"/>
+<text x="400.0" y="348" class="ink b" font-size="14" text-anchor="middle">Furnace</text>
+<text x="400.0" y="370" class="soft m" font-size="13" text-anchor="middle">8769</text>
+<path d="M400 400V452" class="l device-s" marker-end="url(#device)"/>
+<rect x="352.0" y="456" width="96" height="68" rx="10" class="t device-f device-s"/>
+<text x="400.0" y="495" class="ink" font-size="13" text-anchor="middle">Heat, gas</text>
+<path transform="translate(492.0 300) scale(1)" d="M9 3.500h4v8H9z M11 11.500v3 M13 6h1.500a5.500 5.500 0 0 1 1.800 10.700 M6 20h13 M8 14.500h6" class="i device-s"/>
+<text x="504.0" y="348" class="ink b" font-size="14" text-anchor="middle">Microscope</text>
+<text x="504.0" y="370" class="soft m" font-size="13" text-anchor="middle">8770</text>
+<path d="M504 400V452" class="l device-s" marker-end="url(#device)"/>
+<rect x="456.0" y="456" width="96" height="68" rx="10" class="t device-f device-s"/>
+<text x="504.0" y="495" class="ink" font-size="13" text-anchor="middle">Lens, focus</text>
+<path transform="translate(596.0 300) scale(1)" d="M10 14V5a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0z M12 10v7.500" class="i device-s"/>
+<text x="608.0" y="348" class="ink b" font-size="14" text-anchor="middle">Thermal</text>
+<text x="608.0" y="370" class="soft m" font-size="13" text-anchor="middle">8768</text>
+<path d="M608 400V452" class="l device-s" marker-end="url(#device)"/>
+<rect x="560.0" y="456" width="96" height="68" rx="10" class="t device-f device-s"/>
+<text x="608.0" y="495" class="ink" font-size="13" text-anchor="middle">Heat camera</text>
+<path transform="translate(700.0 300) scale(1)" d="M3 7.500h4l1.500-2.500h7L17 7.500h4V19H3z M12 16.200a3.300 3.300 0 1 0 0-6.600 3.300 3.300 0 0 0 0 6.600z" class="i device-s"/>
+<text x="712.0" y="348" class="ink b" font-size="14" text-anchor="middle">Cameras</text>
+<text x="712.0" y="370" class="soft m" font-size="13" text-anchor="middle">1985</text>
+<path d="M712 400V452" class="l device-s" marker-end="url(#device)"/>
+<path transform="translate(804.0 300) scale(1)" d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z M12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z" class="i device-s"/>
+<text x="816.0" y="348" class="ink b" font-size="14" text-anchor="middle">Vision</text>
+<text x="816.0" y="370" class="soft m" font-size="13" text-anchor="middle">8771</text>
+<rect x="664" y="456" width="204" height="68" rx="10" class="t device-f device-s"/>
+<text x="766" y="487" class="ink" font-size="13" text-anchor="middle">USB cameras: stage, insert,</text>
+<text x="766" y="506" class="ink" font-size="13" text-anchor="middle">crucible, wrist</text>
+<path d="M259 108V152" class="l you-s" marker-end="url(#you)"/>
+<path d="M448 108V152" class="l agent-s" marker-end="url(#agent)"/>
+<path d="M693 108V152" class="l agent-s d" marker-end="url(#agent)"/>
+<text x="460" y="135" class="soft" font-size="13">default</text>
+<text x="705" y="135" class="soft m" font-size="13">labctl --url</text>
+<path d="M315 240V284" class="l console-s" marker-end="url(#console)"/>
+<path d="M693 240V284" class="l console-s" marker-end="url(#console)"/>
+<path d="M868 58H902Q916 58 916 72V330Q916 344 902 344H872" class="l stop-s" marker-end="url(#stop)"/>
+<rect x="888" y="183" width="56" height="30" rx="15" class="plate"/>
+<rect x="888" y="183" width="56" height="30" rx="15" class="t stop-f stop-s"/>
+<text x="916" y="203" class="stop m" font-size="13" text-anchor="middle">stop</text>
+</svg>

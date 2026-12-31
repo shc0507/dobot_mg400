@@ -54,7 +54,7 @@ CALIBRATION_MAX_DEPTH = 32
 # which merges stderr into stdout and writes \r\n.
 AGENT_GROUPS = {
     *("robot", "stage", "furnace", "microscope", "vision", "thermal", "camera", "all"),
-    *("do", "chip"),
+    *("do", "chip", "search", "transfer"),
 }
 ORCHESTRATOR_COMMANDS = {"run", "rehearse", "runs", "station", *AGENT_GROUPS}
 STATION_ACTIONS = {"save", "list", "show", "rm", "retool"}

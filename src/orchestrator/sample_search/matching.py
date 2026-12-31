@@ -14,7 +14,7 @@ from .match_confidence import (
     confidence_threshold as validate_confidence_threshold,
 )
 
-ALGORITHM = "sift-ratio-ransac-similarity-v2"
+ALGORITHM = "sift-ratio-ransac-similarity-v3"
 MAX_INPUT_PIXELS = 48_000_000
 MAX_WORK_PIXELS = 1_200_000
 MAX_WORK_EDGE = 1400
@@ -232,40 +232,22 @@ def _fit_candidates(source, target, roi, anchor, dimensions, threshold):
     return candidates, attempts, bool(remaining.sum() >= MIN_INLIERS and attempts >= MAX_FITS)
 
 
-def match_images(
-    reference,
-    test,
-    *,
-    anchor,
-    roi,
-    exclusions=None,
-    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
-):
-    """Find image candidates without equipment access or physical identity claims.
+def _flip_points(points, width):
+    """Reflect pixel-center X coordinates about the vertical image axis."""
+    points = np.array(points, dtype=float)
+    points[..., 0] = width - 1 - points[..., 0]
+    return points
 
-    ``anchor``, ``roi`` and ``exclusions`` use full reference-image pixels. Rectangles
-    are [left, top, width, height], with exclusive right and bottom edges. Returned
-    coordinates and residuals use original image pixels, including after resizing.
-    Invalid inputs raise ValueError. A result reports geometric evidence, not a
-    probability or proof that the pictured object is the same physical sample.
-    Confidence is a geometric quality score from 0 to 100. The threshold changes
-    acceptance only. It does not alter the image features, fits, or score.
-    """
-    confidence_threshold = validate_confidence_threshold(confidence_threshold)
-    reference_dimensions = _image(reference, "Reference")
-    test_dimensions = _image(test, "Test")
-    roi = _rectangle(roi, reference_dimensions, "ROI")
-    anchor = _numbers(anchor, 2, "Anchor")
-    if exclusions is None:
-        exclusions = []
-    if not isinstance(exclusions, (list, tuple)) or len(exclusions) > 32:
-        raise ValueError("Use at most 32 exclusion rectangles.")
-    exclusions = [_rectangle(rect, reference_dimensions, "Exclusion") for rect in exclusions]
-    if not _inside(anchor, roi) or any(_inside(anchor, rect) for rect in exclusions):
-        raise ValueError("Anchor must be inside the ROI and outside every exclusion.")
+
+def _flip_rectangle(rect, width):
+    """Reflect [left, top, width, height]. Keep exclusive right and bottom edges."""
+    return np.array([width - rect[0] - rect[2], rect[1], rect[2], rect[3]])
+
+
+def _match_view(reference, features, dimensions, *, anchor, roi, exclusions, threshold):
+    """Fit one reference orientation to the already extracted test features."""
     ref_points, ref_descriptors, ref_factors, ref_size = _features(reference, roi, exclusions)
-    test_roi = np.asarray([0, 0, *test_dimensions], dtype=float)
-    test_points, test_descriptors, test_factors, test_size = _features(test, test_roi, [])
+    test_points, test_descriptors, test_factors, test_size = features
     diagnostics = {
         "reference_features": len(ref_points),
         "test_features": len(test_points),
@@ -282,9 +264,6 @@ def match_images(
         "message": "No image candidate passed the geometric checks.",
         "candidates": [],
         "diagnostics": diagnostics,
-        "algorithm": ALGORITHM,
-        "confidence_threshold": confidence_threshold,
-        "confidence_version": CONFIDENCE_VERSION,
     }
     if min(len(ref_points), len(test_points)) < MIN_INLIERS:
         result["message"] = "Too few distinct image features. Select a larger textured region."
@@ -303,17 +282,15 @@ def match_images(
         return result
     source = np.asarray([ref_points[match.trainIdx] for match in pairs])
     target = np.asarray([test_points[match.queryIdx] for match in pairs])
-    threshold = 3.0 / min(test_factors)
-    diagnostics["ransac_threshold_px"] = threshold
-    candidates, attempts, limited = _fit_candidates(
-        source, target, roi, anchor, test_dimensions, threshold
-    )
+    limit = 3.0 / min(test_factors)
+    diagnostics["ransac_threshold_px"] = limit
+    candidates, attempts, limited = _fit_candidates(source, target, roi, anchor, dimensions, limit)
     diagnostics.update(
         fit_attempts=attempts, search_limited=limited or len(candidates) >= MAX_CANDIDATES
     )
     result["candidates"] = candidates
     for candidate in candidates:
-        candidate["accepted"] = candidate["confidence_score"] >= confidence_threshold
+        candidate["accepted"] = candidate["confidence_score"] >= threshold
     accepted = sum(candidate["accepted"] for candidate in candidates)
     if accepted > 1 or (accepted and diagnostics["search_limited"]):
         result.update(
@@ -331,3 +308,84 @@ def match_images(
             message="Image candidates were found, but none reached the confidence threshold.",
         )
     return result
+
+
+def _evidence(result):
+    """Rank an orientation by its best candidate. Support separates saturated scores."""
+    best = result["candidates"][0] if result["candidates"] else None
+    return (best["accepted"], best["inliers"], best["confidence_score"]) if best else (False, 0, 0)
+
+
+def match_images(
+    reference,
+    test,
+    *,
+    anchor,
+    roi,
+    exclusions=None,
+    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+):
+    """Find image candidates without equipment access or physical identity claims.
+
+    ``anchor``, ``roi`` and ``exclusions`` use full reference-image pixels. Rectangles
+    are [left, top, width, height], with exclusive right and bottom edges. Returned
+    coordinates and residuals use original image pixels, including after resizing.
+    Invalid inputs raise ValueError. A result reports geometric evidence, not a
+    probability or proof that the pictured object is the same physical sample.
+    Confidence is a geometric quality score from 0 to 100. The threshold changes
+    acceptance only. It does not alter the image features, fits, or score.
+
+    Another microscope can show the same sample as a mirror image. A rotation cannot
+    undo that, so the reference is compared as saved and mirrored. All candidates come
+    from the orientation with the stronger evidence. ``mirrored`` names it, and
+    correspondences keep the pixels of the saved reference.
+    """
+    confidence_threshold = validate_confidence_threshold(confidence_threshold)
+    reference_dimensions = _image(reference, "Reference")
+    test_dimensions = _image(test, "Test")
+    roi = _rectangle(roi, reference_dimensions, "ROI")
+    anchor = _numbers(anchor, 2, "Anchor")
+    if exclusions is None:
+        exclusions = []
+    if not isinstance(exclusions, (list, tuple)) or len(exclusions) > 32:
+        raise ValueError("Use at most 32 exclusion rectangles.")
+    exclusions = [_rectangle(rect, reference_dimensions, "Exclusion") for rect in exclusions]
+    if not _inside(anchor, roi) or any(_inside(anchor, rect) for rect in exclusions):
+        raise ValueError("Anchor must be inside the ROI and outside every exclusion.")
+    test_roi = np.asarray([0, 0, *test_dimensions], dtype=float)
+    features = _features(test, test_roi, [])
+    options = {"threshold": confidence_threshold}
+    result = _match_view(
+        reference,
+        features,
+        test_dimensions,
+        anchor=anchor,
+        roi=roi,
+        exclusions=exclusions,
+        **options,
+    )
+    width = reference_dimensions[0]
+    mirrored = _match_view(
+        cv2.flip(reference, 1),
+        features,
+        test_dimensions,
+        anchor=_flip_points(anchor, width),
+        roi=_flip_rectangle(roi, width),
+        exclusions=[_flip_rectangle(rect, width) for rect in exclusions],
+        **options,
+    )
+    use_mirror = _evidence(mirrored) > _evidence(result)
+    if use_mirror:
+        result = mirrored
+        for candidate in result["candidates"]:
+            for pair in candidate["correspondences"]:
+                pair["reference"] = _flip_points(pair["reference"], width).tolist()
+    for candidate in result["candidates"]:
+        candidate["mirrored"] = use_mirror
+    return {
+        **result,
+        "mirrored": use_mirror,
+        "algorithm": ALGORITHM,
+        "confidence_threshold": confidence_threshold,
+        "confidence_version": CONFIDENCE_VERSION,
+    }

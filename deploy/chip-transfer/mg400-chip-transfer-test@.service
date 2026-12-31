@@ -1,0 +1,11 @@
+[Unit]
+Description=Chip Transfer request for the test Console
+
+[Service]
+User=@BENCH_USER@
+WorkingDirectory=@BENCH_ROOT@
+ExecStart=@BENCH_ROOT@/.venv/bin/python -B /usr/local/lib/mg400-chip-transfer-test/chip_transfer_bridge.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077

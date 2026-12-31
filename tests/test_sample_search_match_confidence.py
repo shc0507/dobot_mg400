@@ -158,7 +158,9 @@ def test_threshold_only_changes_acceptance_without_rounding_or_removing_evidence
     assert low["candidates"][0]["accepted"] and not high["candidates"][0]["accepted"]
     for result in (low, exact, high):
         row = result["candidates"][0]
+        assert row.pop("mirrored") is False
         assert {key: value for key, value in row.items() if key != "accepted"} == candidate
+        row["mirrored"] = False
         assert_serializable(result)
     assert low["diagnostics"] == exact["diagnostics"] == high["diagnostics"]
 

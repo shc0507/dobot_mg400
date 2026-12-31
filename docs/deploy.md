@@ -63,7 +63,7 @@
 | --- | --- | --- |
 | 主 Console | `mg400-orchestrator.service`：HTTP `127.0.0.1:8772`，WebSocket `127.0.0.1:8774` | 主检出目录 `/opt/mg400` |
 | 主代理 | `mg400-proxy.service`：VPN 端口 `8080` 和 `8081`，`/etc/mg400/Caddyfile` | 转发主面板和摄像头 |
-| 测试 Console | `mg400-twin-test.service`：HTTP `127.0.0.2:8872`，WebSocket `127.0.0.2:8774` | 测试检出目录 `/opt/mg400-twin-test` |
+| 测试 Console | `mg400-twin-test.service`：HTTP `127.0.0.2:8872`，WebSocket `127.0.0.2:8774` | 测试部署目录 `/opt/mg400-twin-test` |
 | 测试代理 | `mg400-twin-proxy.service`：VPN 端口 `8082`，`/etc/mg400/twin-test.Caddyfile` | 转发测试面板、摄像头和紧急备用路径 |
 | 紧急网关 | `mg400-agent-emergency-test.service`：`127.0.0.2:8874` | 独立的固定 Stop 和状态路由 |
 
@@ -72,6 +72,10 @@
 更新代理配置时，保留 `8082` 上现有的紧急 Stop 和状态路由。
 
 两个 Console 共用上方清单中的设备和摄像头服务。共享后端修改可能影响两个面板。
+测试 Console 将自身的运行记录保存在 `/var/lib/mg400/twin-test/runs`。
+两个连接实机的 Console 共用[样品搜索](sample-search.md)配置目录 `/var/lib/mg400/calibration/sample-search` 和证据目录 `/var/lib/mg400/runs/sample-search`。
+在任一 Console 清除搜索，都会删除双方共用的对应文件。
+
 测试单元不在该清单中。`labctl start all`、`labctl stop all` 和 `labctl status` 不管理或报告它们。
 [紧急网关指南](agent-connect.md#独立-stop-网关)说明开机启动、代理路由、检查和单独重启流程。
 更新测试 Console 不会重启该网关、测试代理或共享设备服务。
@@ -79,13 +83,24 @@
 
 ### 确认实际后端
 
-修改共享服务前，检查单元、覆盖文件、可执行程序、工作目录和 `PYTHONPATH`。例如：
+修改共享服务前，检查单元、覆盖文件、可执行程序、工作目录和 `PYTHONPATH`。
+重新加载 systemd 后，运行中的进程仍可能沿用原配置。
+以显微镜为例，用 root 身份对照单元配置和运行中的进程。
 
 ```sh
 systemctl cat mg400-microscope.service
 systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecStart -p WorkingDirectory -p Environment
 ```
 
+如果 `MainPID` 为 `0`，服务没有主进程。跳过 `/proc` 检查。
+
+```sh
+pid=$(systemctl show mg400-microscope.service -p MainPID --value)
+readlink "/proc/$pid/cwd"
+tr '\0' '\n' < "/proc/$pid/environ" | grep '^PYTHONPATH='
+```
+
+如果进程没有设置 `PYTHONPATH`，最后一条命令没有输出。
 使用服务的解释器和导入环境检查模块位置，不打开设备。
 候选目录或 Git 版本本身不能确定服务实际加载的源码。
 已安装的 `mark-service-identity.conf` 可以替换 `mark-motion-v2.conf` 中的 `PYTHONPATH`。
@@ -120,6 +135,7 @@ systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecSt
 ## 安装与更新
 
 以 root 身份运行本节命令。
+如果只更新 `8082` 上的测试 Console，改用[测试更新脚本](#从-windows-更新控制台测试实例)。
 更新前，先停止服务：`labctl stop all`。
 
 1. 获取代码。首次安装时运行：
@@ -188,13 +204,20 @@ systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecSt
 电脑必须有 SSH 密钥 `~/.ssh/olares_ed25519`，项目内必须有 `work/olares-known_hosts`。
 
 先完成[按修改影响范围要求的验证](development.md#开发检查)。
-在项目根目录的 PowerShell 中预览更新：
+在两个 Console 上检查受影响设备的运行任务和控制租约。等待这些设备空闲。
+即使使用 `--check`，远程状态检查也可能恢复中断的部署。
+在项目根目录的 PowerShell 中，用 `git status --short --branch` 核对分支和工作区。
+用 `git rev-parse HEAD` 记录提交。预览更新。
 
 ```powershell
 .\.venv\Scripts\python.exe deploy/twin.py --check
 ```
 
-此命令预览新更新。远程状态步骤可能恢复之前中断的事务，因此它不属于严格只读操作。
+核对文件清单，包含待删除的文件。更新脚本比较工作文件的 SHA-256 哈希值。
+仅更改行尾符也会改变哈希值。如果预览中出现意外的依赖更改，运行 `git ls-files --eol pyproject.toml uv.lock`。
+从 `main` 发布时，核对工作文件与目标提交是否一致。
+另做发布归档包时，只在比较依赖文件时忽略行尾符差异。仅当内容相同时，才保留主机原有的依赖文件。
+将旧文件和对应的部署清单一起保存，供更新成功后恢复旧版。
 
 不加 `--check` 时，脚本部署更新：
 
@@ -208,17 +231,26 @@ systemctl show mg400-microscope.service -p FragmentPath -p DropInPaths -p ExecSt
 - 删除以前部署过、现已在本地删除的源文件。
 - 只有 `pyproject.toml` 或 `uv.lock` 更改时才同步依赖，否则复用已安装的包。
 - 只更改控制台静态 JavaScript/CSS 时，不重启服务。
-- 后端代码或模板更改时，重启 `mg400-twin-test`。
+- 后端代码、模板、配置、配方或依赖更改时，重启 `mg400-twin-test`。
 - 下述相机覆盖配置已生效且通过检查时，相机代码或依赖更改会重启 `mg400-camera-preview.service`。
   此次重启会停止 go2rtc，并中断两个控制台的摄像头视频流。只在没有显微镜或视觉任务运行时部署此类更改。
 
 脚本保留校准配置和运行数据目录。
-部署后，脚本检查服务健康状态，不运行测试。
-部署失败时，脚本回滚本次更新。
-更新后，打开[控制台测试实例](http://100.64.0.1:8082/lab/#motion)。
+脚本检查服务健康状态，不运行测试。
+部署失败时，脚本回滚本次更新。部署成功后，脚本删除临时恢复文件。
 
-测试实例的原生尺寸采样使用相机服务覆盖文件。
-由 root 手动安装 `/etc/systemd/system/mg400-camera-preview.service.d/twin-sampling.conf`：
+### 验证测试 Console
+
+1. 对照目标文件，核实 `/var/lib/mg400/twin-test/deployment-manifest.json` 中的文件哈希值。仅凭 `base_commit` 无法识别本地修改。
+2. 打开[控制台测试实例](http://100.64.0.1:8082/lab/#motion)。检查受影响的视图和代理返回的文件。
+3. 重启 Console 后，再次读取 `GET /lab/api/agent/control/status`。发送命令时使用当前的 `command_boot_id` 和 `control_epoch`。
+4. 确认 `GET /lab/api/agent/emergency/status` 返回 `stop_enabled: true`。这项检查不会发送 Stop 命令。
+5. 如果只重启测试 Console，确认主 Console 的 `boot_id` 保持不变。核对设备 `instance`、位移台 `reference_revision` 和已选配置是否与重启前一致。
+
+### 可选的摄像头预览覆盖配置
+
+共享预览服务可以从 `/opt/mg400` 启动，为两个 Console 提供视频。
+如需测试部署目录中的预览代码，以 root 身份安装 `/etc/systemd/system/mg400-camera-preview.service.d/twin-sampling.conf`。
 
 ```ini
 [Service]
@@ -246,6 +278,7 @@ systemctl restart mg400-camera-preview.service
 仅在位移台空闲且无有效控制租约时重启。
 重启后，检查服务保持断开连接且各轴参考已清除。
 
+以下步骤仅适用于单独的位移台运行目录。更新 Console 不必设置此覆盖配置。
 保留主机原包。按以下步骤准备编码器运行目录：
 
 1. 保存 `/var/lib/mg400/twin-test/stage-runtime` 的当前链接目标和下述覆盖文件。文件不存在时，也记录此状态。
@@ -299,6 +332,7 @@ systemctl restart mg400-twin-test.service
 先复制当前运行源码作为候选目录，再应用经过检查的显微镜修改。保留运行基线中其他开发者的修改。
 主机配置仍位于 `/etc/mg400/mg400.env`。保留所选后端保存的操作设置和校准配置。
 配置文件仍保存在 `/var/lib/mg400/calibration/microscope/turret_profiles`。重启清除调焦参考和未保存草稿，但保留已保存配置。
+重启显微镜服务会重置 Arduino。选镜前，手动对准 5×，重新设置转盘零点。
 此显微镜专用流程不更新其他设备服务。保留并核对已有的服务身份覆盖配置。
 
 仅在显微镜空闲、无有效控制租约且未录像时重启。

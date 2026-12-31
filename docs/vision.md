@@ -542,11 +542,11 @@ cross_check_slots(location, *, taught_stations, chips,
 `config/cameras/wrist.json` 保存 `3840x2160` 画面的校准：
 
 - 相机矩阵和 OpenCV 有理模型的 8 个畸变系数。
-- 安装位置：相机在腕部连杆坐标系中的位置，即相对工具轴的 x 和 y，以及连杆坐标系到相机坐标系的旋转。校准不给出相机相对法兰的高度。
+- `mount.offset_xy_mm` 表示相机在腕部连杆坐标系中相对工具轴的 X 和 Y 偏移，单位为 mm。`mount.rotation_link_to_camera` 表示从连杆坐标系到相机坐标系的旋转。校准不给出相机相对法兰的高度。
 - `arm_radial_scale` 和 `calibration_radius_mm`：标定板运行使用法兰的真实位置，取自 `src/mg400/kinematics.py` 的 `ERROR`。径向移动与标定板仍有差别时，运行给它定出比例系数，以及该系数所围绕的半径。该系数只在运行位姿附近有效，即 X -79 到 41、Y -316 到 -236。映射函数不使用它。
 - `camera_above_tip_mm`：镜头高出吸盘尖端的距离。
 - `arm`：在观察位姿和接触点之间，机械臂沿伸展方向报告的移动比真实移动长。映射在连杆坐标系中把法兰到目标点的向量的伸展分量乘以 `radial_scale`，再加上 `radial_drift` 乘以观察位姿的法兰半径与 `radius_mm` 之差。机械臂的横向移动是准确的。这些项是 `src/mg400/kinematics.py` 的 `ERROR` 没有包含的那部分机械臂误差。
-- `tool`：`offset_xy_mm` 是吸盘中心相对法兰轴的位置，在法兰坐标系中表示。
+- `tool.offset_xy_mm` 表示吸盘中心在法兰坐标系中相对法兰轴的 X 和 Y 偏移，单位为 mm。只修正相机安装位置时，保留该值。
 - `touch_fit`：接触拟合的数据数量和误差。
 - 拟合误差，单位为像素。
 

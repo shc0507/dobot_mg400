@@ -5,7 +5,12 @@ import math
 
 from orchestrator.transfer_motion import AXES, coordinates, motors
 
-from .calibration_profiles import calibration_compatibility, calibration_complete
+from .calibration_profiles import (
+    calibration_compatibility,
+    calibration_complete,
+    offset_compatibility,
+    without_turret_profile,
+)
 from .microscope_reference import encoder_reference
 from .offset_positions import current_bindings
 from .registration import LENSES
@@ -49,14 +54,7 @@ def _capture_compatibility(profile, bindings, *, automatic_search):
     """Only the saved XY conversion may come from a different turret profile."""
     result = calibration_compatibility(profile, bindings)
     if automatic_search and profile["kind"] == "xy" and profile.get("bindings"):
-        saved = profile["bindings"]
-        ignored = {
-            key
-            for key in ("turret_profile_id", "turret_profile_revision")
-            if saved.get(key) and bindings.get(key)
-        }
-        result["mismatches"] = [key for key in result["mismatches"] if key not in ignored]
-        result["compatible"] = not result["mismatches"]
+        return without_turret_profile(result, profile, bindings)
     return result
 
 
@@ -67,7 +65,7 @@ def compatibility(
         return {"compatible": False, "mismatches": ["no_profile_selected"]}
     if profile.get("schema_version") in (4, 5) and profile.get("kind") == "offset":
         try:
-            result = calibration_compatibility(
+            result = offset_compatibility(
                 profile, current_bindings(stage, microscope, coordinates(stage))
             )
             if not calibration_complete(profile):

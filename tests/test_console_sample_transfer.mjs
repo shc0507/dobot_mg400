@@ -452,6 +452,16 @@ test("page close sends an owned operation STOP with keepalive", async () => {
   assert.equal(page.calls.at(-1)[0], "stop"); assert.equal(page.calls.at(-1)[2].keepalive, true);
 });
 
+test("hiding a manual Sample Transfer move still requests a stop", async () => {
+  const page = setup(state(), path => path === "move" ? state({ operation: { id: "own", mine: true, status: "moving" } }) : state());
+  await page.ui.show();
+  await page.role("move-fully_out").click();
+  page.environment.document.hidden = true;
+  await page.listeners.visibilitychange();
+  assert.deepEqual(page.calls.at(-1).slice(0, 2), ["stop", {}]);
+  assert.equal(page.calls.at(-1)[2].keepalive, true);
+});
+
 test("hide during pending motion stops immediately and again after late acceptance", async () => {
   const move = deferred(); let stops = 0;
   const page = setup(state(), async path => {
@@ -564,4 +574,252 @@ test("an unconfirmed or unknown STOP outcome is shown", async () => {
     await page.role("stop-fully_out").click();
     assert.equal(page.root.textContent.includes(`Stage stop is ${outcome}.`), shown, outcome);
   }
+});
+
+const chipState = (override = {}) => ({
+  available: true, blocked: false, mine: true, holder: "client", revision: 52,
+  account: { signer: "Mark", active: true, expires_at: null },
+  run: { status: "idle", events: [] }, stop_results: {},
+  frame: { id: "still", kind: "tray", url: "/api/console/ws/sample-transfer/chip/frame/still",
+    chips: [{ id: 1, x: .45, y: .35, width_mm: 3.4, height_mm: 11, xy: [1, 2] }] },
+  ...override,
+});
+async function chipPage(initial, command) {
+  let current = initial;
+  const page = setup(state(), (path, ...args) => {
+    if (path === "state") return state();
+    if (path === "chip/state") return current;
+    if (path === "chip/heartbeat") return { ok: true };
+    return command ? command(path, ...args) : current;
+  });
+  page.ct = id => walk(page.root).find(node => node.getAttribute("data-role") === "ct-" + id);
+  page.chips = value => { current = value; };
+  page.loaded = () => {
+    const img = walk(page.root).find(node => node.tagName === "img" && node.listeners.load);
+    Object.assign(img, { naturalWidth: 960, naturalHeight: 540 });
+    img.listeners.load();
+  };
+  await page.ui.show(); await page.role("tab-chip").click();
+  return page;
+}
+
+test("Chip Transfer shows a read-only view with no motion or sign-in and an independent Stop", async () => {
+  const page = await chipPage(chipState({ mine: false, holder: "other" }), () => ({ stopping: true }));
+  assert.deepEqual(page.calls.map(([path]) => path), ["state", "chip/state"]);
+  assert.match(page.ct("account").textContent, /Mark/);
+  assert.match(page.root.textContent, /Control held by other/);
+  for (const key of ["start", "control", "prepare", "tray"]) assert.equal(page.ct(key).disabled, true);
+  assert.equal(page.ct("stop").disabled, false);
+  page.chips(chipState({ mine: false, holder: "other", stop_results: { robot: "confirmed", stage: "unknown" } }));
+  await page.ct("stop").click();
+  assert.equal(page.calls.at(-2)[0], "chip/stop");
+  assert.equal(page.calls.at(-1)[0], "chip/state");
+  assert.match(page.ct("stops").textContent, /Arm · Confirmed.*Stage · Unknown/);
+  await page.ui.hide();
+  assert.equal(page.calls.at(-1)[0], "chip/state");
+});
+
+test("a backgrounded Take control binds the chip heartbeat immediately and continues without polling", async () => {
+  const take = deferred();
+  const page = await chipPage(chipState({ mine: false, holder: null }), () => take.promise);
+  const command = page.ct("control").click();
+  await page.listeners.blur();
+  page.environment.document.hidden = true;
+  await page.listeners.visibilitychange();
+  take.resolve(chipState());
+  await command;
+  assert.deepEqual(page.calls.slice(2).map(([path]) => path), ["chip/take", "chip/heartbeat"]);
+  await page.tick();
+  assert.deepEqual(page.calls.slice(3), Array(2).fill(["chip/heartbeat", {}, { socket: true, keepalive: true, timeout: 1800 }]));
+  await page.listeners.pagehide();
+  assert.deepEqual(page.calls.at(-2), ["chip/heartbeat", { detach: true }, { socket: true, keepalive: true, timeout: 1800 }]);
+  assert.deepEqual(page.calls.at(-1), ["chip/release", {}, { keepalive: true }]);
+});
+
+test("switching apps preserves the selected chip and refocus refreshes ownership", async () => {
+  const page = await chipPage(chipState());
+  page.loaded(); page.ct("chip-1").click();
+  await page.listeners.blur();
+  await page.listeners.focus();
+  assert.deepEqual(page.calls.slice(2).map(([path]) => path), ["chip/state"]);
+  assert.equal(page.ct("pick-1").getAttribute("aria-pressed"), "true");
+  assert.equal(page.ct("start").disabled, false);
+  page.chips(chipState({ mine: false, holder: "other" }));
+  await page.listeners.focus();
+  assert.equal(page.ct("start").disabled, true);
+  page.environment.document.hidden = true;
+  await page.listeners.visibilitychange();
+  await page.tick();
+  assert.deepEqual(page.calls.slice(3).map(([path]) => path), ["chip/state"]);
+});
+
+test("a pending chip transfer survives tab changes without replay and stops on real page exit", async () => {
+  const start = deferred();
+  const page = await chipPage(chipState(), path => path === "chip/start" ? start.promise : { stopping: true });
+  page.ct("out").click();
+  const command = page.ct("start").click();
+  await page.listeners.blur();
+  page.environment.document.hidden = true;
+  await page.listeners.visibilitychange();
+  const run = { status: "running", action: "out", direction: "out", phase: "pickup" };
+  start.resolve(chipState({ run }));
+  await command;
+  await page.tick();
+  assert.deepEqual(page.calls.slice(2).map(([path]) => path), ["chip/start", "chip/heartbeat"]);
+  page.chips(chipState({ run: { ...run, phase: "carry", message: "Carrying the chip" } }));
+  page.environment.document.hidden = false;
+  await page.listeners.visibilitychange();
+  assert.equal(page.ct("message").textContent, "Carrying the chip");
+  assert.equal(page.ct("stop").disabled, false);
+  page.environment.document.hidden = true;
+  await page.listeners.visibilitychange();
+  await page.listeners.pagehide();
+  await page.tick();
+  assert.deepEqual(page.calls.slice(4).map(([path]) => path), ["chip/state", "chip/heartbeat", "chip/stop"]);
+  assert.deepEqual(page.calls.at(-2)[1], { detach: true });
+  assert.equal(page.calls.at(-1)[2].keepalive, true);
+});
+
+test("leaving a stopped Chip Transfer with a held chip only detaches socket renewals", async () => {
+  const page = await chipPage(chipState({ blocked: true,
+    run: { action: "in", status: "stopped", held: true, chip_at: "cup" } }));
+  await page.role("tab-operate").click();
+  assert.deepEqual(page.calls.slice(2).map(([path]) => path), ["chip/heartbeat", "state"]);
+  assert.deepEqual(page.calls[2][1], { detach: true });
+});
+
+test("a chip click and zoom stay local, and Start sends one selection with the matching frame and revision", async () => {
+  const delayed = deferred();
+  const page = await chipPage(chipState(), path => path === "chip/start" ? delayed.promise : { stopping: true });
+  assert.equal(page.ct("start").disabled, true);
+  page.loaded(); page.ct("chip-1").click();
+  page.ct("zoom-in").click(); page.ct("expand").click();
+  assert.equal(page.ct("start").disabled, false);
+  assert.equal(page.ct("pick-1").getAttribute("aria-pressed"), "true");
+  assert.equal(page.ct("fit").textContent, "150%");
+  assert.equal(page.calls.length, 2);
+  const start = page.ct("start").click();
+  page.ct("start").click();
+  assert.deepEqual(page.calls.slice(2).map(call => call.slice(0, 2)), [["chip/start", { direction: "in", revision: 52, selection: 1, frame: "still" }]]);
+  await page.ui.hide();
+  assert.equal(page.calls.at(-1)[0], "chip/stop");
+  assert.equal(page.calls.at(-1)[2].keepalive, true);
+  delayed.resolve(chipState({ run: { status: "running", direction: "in", action: "in" } }));
+  await start;
+  assert.equal(page.calls.filter(([path]) => path === "chip/stop").length, 2);
+});
+
+test("changing the tray frame discards the previous selection and refresh polls with its own heartbeat", async () => {
+  const page = await chipPage(chipState());
+  page.loaded(); page.ct("pick-1").click();
+  const next = chipState(); next.frame.id = "fresh";
+  page.chips(next);
+  await page.tick();
+  assert.deepEqual(page.calls.slice(2).map(call => call[0]), ["chip/heartbeat", "chip/state"]);
+  page.loaded(); assert.equal(page.ct("start").disabled, true);
+  page.lang("zh");
+  assert.equal(page.role("tab-chip").textContent, "芯片搬运");
+  assert.equal(page.ct("stop").textContent, "停止搬运");
+  await page.role("tab-operate").click();
+  assert.equal(page.calls.at(-2)[0], "chip/release");
+  assert.equal(page.calls.at(-1)[0], "state");
+});
+
+test("both Start actions announce automatic extraction and show it in Check without separate commands", async () => {
+  for (const direction of ["in", "out"]) {
+    const run = { action: direction, direction, status: "running", phase: "extract_insert",
+      message: "Extracting the crucible to 0 rotations. Waiting for the stage." };
+    const page = await chipPage(chipState(), () => chipState({ run, stage: "Extracting" }));
+    if (direction === "in") { page.loaded(); page.ct("chip-1").click(); }
+    else page.ct("out").click();
+    assert.equal(page.ct("extract").hidden, false);
+    assert.match(page.ct("extract").textContent, /Insert.*0\.05 rot.*automatically.*0 rot/);
+    await page.ct("start").click();
+    assert.deepEqual(page.calls.slice(2).map(([path]) => path), ["chip/start"]);
+    assert.equal(page.calls.at(-1)[1].direction, direction);
+    assert.equal(page.ct("extract").hidden, true);
+    const currentStep = () => walk(page.root).find(node => node.getAttribute("aria-current") === "step");
+    assert.equal(currentStep().textContent, "Check");
+    assert.equal(page.ct("stage").textContent, "Extracting");
+    assert.equal(page.ct("message").textContent, run.message);
+    page.lang("zh");
+    assert.equal(currentStep().textContent, "检查");
+    assert.match(page.ct("message").textContent, /等待位移台到位/);
+    assert.equal(page.ct("stage").textContent, "正在移出");
+    await page.tick();
+    assert.equal(page.ct("extract").hidden, false);
+    assert.match(page.ct("extract").textContent, /插入轴.*0\.05 转.*自动.*0 转/);
+  }
+});
+
+test("Transfer out never reuses a tray pick, and an empty groove needs no automatic retry", async () => {
+  const stopped = chipState({ frame: null, run: {
+    action: "out", direction: "out", status: "stopped", code: "NO_TRENCH_CHIP",
+    message: "No chip visible. No pickup attempted.", advice: { source: "agent", choice: "recheck", message: "Check again." },
+  } });
+  const page = await chipPage(chipState(), () => stopped);
+  page.loaded(); page.ct("chip-1").click(); page.ct("out").click(); await page.ct("start").click();
+  assert.deepEqual(page.calls.at(-1).slice(0, 2), ["chip/start", { direction: "out", revision: 52, selection: null, frame: null }]);
+  assert.match(page.ct("message").textContent, /No pickup/);
+  assert.equal(page.ct("inspect").disabled, false);
+  assert.equal(page.ct("resume").hidden, true);
+  assert.equal(page.ct("reset").disabled, false);
+  assert.equal(page.calls.length, 3);
+});
+
+test("the run controls resume permission even with advice, and held-chip recovery retains the record", async () => {
+  const halted = chipState({ blocked: true, run: { action: "in", status: "stopped", held: true, chip_at: "cup",
+    advice: { source: "agent", choice: "resume", message: "<b>Resume?</b>" }, resume_allowed: false } });
+  const resumable = { ...halted, run: { ...halted.run, resume_allowed: true } };
+  const page = await chipPage(halted, path => path === "chip/record" ? resumable :
+    { ...halted, run: { ...halted.run, action: "resume", status: "running" } });
+  assert.equal(page.ct("reset").hidden, true);
+  assert.equal(page.ct("record").hidden, false);
+  assert.equal(page.ct("resume").hidden, true);
+  assert.ok(page.root.textContent.includes("<b>Resume?</b>"));
+  page.chips(resumable);
+  await page.tick();
+  assert.equal(page.ct("record").hidden, false);
+  assert.equal(page.ct("record").disabled, false);
+  await page.ct("record").click();
+  assert.deepEqual(page.calls.at(-1).slice(0, 2), ["chip/record", {}]);
+  assert.equal(page.ct("resume").hidden, false);
+  await page.ct("resume").click();
+  assert.deepEqual(page.calls.at(-1).slice(0, 2), ["chip/resume", { revision: 52 }]);
+  assert.equal(page.ct("resume").hidden, true);
+  assert.equal(page.ct("record").hidden, true);
+  await page.ui.hide();
+  assert.equal(page.calls.at(-1)[0], "chip/stop");
+});
+
+test("a changed chip shows both tray images and the run signer until the next transfer", async () => {
+  const run = { action: "in", direction: "in", status: "stopped", code: "CHIP_CHANGED", selection: 2, signer: "Bruce" };
+  const page = await chipPage(chipState({ run, previous_frame: { id: "old", url: "/api/old" },
+    frame: { id: "new", url: "/api/new", kind: "tray", chips: [] } }));
+  assert.match(page.ct("previous").textContent, /Original tray · Chip 2 selected/);
+  assert.equal(page.ct("previous").hidden, false);
+  assert.deepEqual(walk(page.root).filter(n => n.tagName === "img").map(n => n.getAttribute("src")), ["/api/new", "/api/old"]);
+  assert.match(page.ct("activity").textContent, /AI signerBruce/);
+  page.chips(chipState());
+  await page.tick();
+  assert.equal(page.ct("previous").hidden, true);
+  assert.equal(page.ct("previous").children.length, 0);
+});
+
+test("show placement measurements only if the result contains them", async () => {
+  const run = { action: "in", status: "done", direction: "in", result: { placed: {
+    gap_to_rims_mm: { "-Y": .77, "+Y": .72 }, yaw_to_arm_x_deg: .8655, offset_from_trench_centre: [0, -.19],
+  } } };
+  const page = await chipPage(chipState({ frame: null, run }));
+  assert.equal(page.ct("heading").textContent, "Run finished");
+  assert.equal(page.ct("gap").textContent, "0.77 / 0.72 mm");
+  assert.equal(page.ct("yaw").textContent, "0.87°");
+  assert.equal(page.ct("offset").textContent, "0.00 / -0.19 mm");
+  page.chips(chipState({ run: { ...run, result: { tray_place: [1.55, -289] } } }));
+  await page.tick();
+  assert.equal(page.ct("gap").textContent, "");
+  assert.equal(page.ct("releaseXY").textContent, "1.55 / -289.00 mm");
+  page.chips(chipState({ frame: null, run: { ...run, result: {}, review_required: true } }));
+  await page.tick();
+  assert.equal(page.ct("heading").textContent, "Needs review");
 });

@@ -1,5 +1,7 @@
 # Agent Connect
 
+We do not use Agent Connect now. The agent on Olares uses `labctl`. See [Work with the lab on Olares](working-on-olares.en.md#features-that-we-do-not-use-now).
+
 Agent Connect publishes cached device data and provides catalog commands after an explicit operator grant. The control interface uses version 6 and Phase 8. The 8082 test Console enables physical commands, including the supported furnace commands. Read streaming, normal commands and emergency Stop use separate paths.
 
 To integrate a different agent, use the [external agent integration pack](agent-connect/README.md). A human starts adaptation with the prompt in the [root README](../README.md#connect-an-external-agent). Read project knowledge first, then the communication contract. Adapt and check the external connector before operation. Runtime discovery checks compatibility and supplies current values; it does not trigger autonomous code changes. This page documents operation of the existing portal and Console.
@@ -128,6 +130,12 @@ The Commands panel labels Physical commands or Simulated commands. Available act
 Forms show units, limits and saved choices. Furnace values start empty. Enter temperatures in °C, ramps in °C/min and gas flow in percent as specified by the schema. The form checks sequence JSON against its schema. Advanced JSON and parameter schema shows the complete schema. Optional Preconditions (JSON) starts with `{}`.
 
 Move one stage axis uses an absolute encoder position in rotations, measured from the selected axis zero. The portal shows the selected axis current position and calibrated minimum and maximum. Missing or outdated calibration data disables Send command. A calibration refresh does not replace the target you entered.
+
+`stage.clear_fault` and `stage.calibrate` use action revision `4`. Wait for the affected axis to stop.
+If tracking was lost, `stage.clear_fault` sets the current position to zero and removes both limits on that axis without motion.
+If tracking remains valid, it preserves the position and limits.
+To restore absolute positioning after tracking loss, use `stage.calibrate` directly. It moves the axis to find both switches, then returns to the midpoint.
+See [Recover a lost position](stage-panel.en.md#recover-a-lost-position).
 
 The `/commands/choices` response includes `constraints.stage` from the existing device cache. These runtime limits do not change the catalog schema or its digest. The server rechecks the selected axis limits, faults, lease and Stop epoch before movement. X/Y moves do not depend on the Insert position. This applies to single-axis moves, combined coordinates, jogs, steps and saved positions. Combined X/Y moves use Bottom, then Top, and leave Insert unchanged. Named positions use Bottom, Top, then Insert without an extra extraction move. Only 1 axis moves at a time.
 

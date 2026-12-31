@@ -2,7 +2,7 @@
 
 # Olares 配置与维护
 
-[项目首页](../README.ch.md) · [网络](#网络) · [获取代码](#获取代码) · [迁移](#从旧布局迁移) · [摄像头](#摄像头)
+[项目首页](../README.ch.md) · [网络](#网络) · [磁盘用量](#磁盘用量) · [获取代码](#获取代码) · [迁移](#从旧布局迁移) · [摄像头](#摄像头)
 
 本页只说明 Olares 特有的设置和故障排查。
 安装、更新、配置和日常命令见 [主机部署](deploy.md)。
@@ -89,6 +89,40 @@ Caddy 原生反向代理转发 WebSocket 的 `Upgrade` 和 `Connection`，上游
 代理不新增请求重试，并禁用管理 API、配置持久化和请求日志。
 此 HTTP 入口使用 VPN 连接，不启用公共 HTTPS。
 
+## 磁盘用量
+
+用 `df` 查看各文件系统的可用空间。用 `du` 查看各目录占用的磁盘空间。
+使用有权读取这些目录的账户。如果出现权限错误，统计结果就不完整。
+
+```sh
+df -h /opt/mg400 /opt/mg400-twin-test /var/lib/mg400
+du -xh --max-depth=1 /opt/mg400 /opt/mg400-twin-test /usr/local/lib/mg400 /var/lib/mg400
+```
+
+同一文件系统只统计一次。主 Console 和测试 Console 可能共用根文件系统，`/var` 则可能位于单独的卷上。
+父目录的用量包含子目录。主部署目录和测试部署目录都包含各自的 `.venv` 环境。
+共享视觉服务使用 `/opt/mg400/.venv-vision`。模型、配置和运行记录存放在 `/var/lib/mg400` 下。
+
+如果只统计各 `src` 目录中的界面与后端文件，按字节累加文件大小。
+下列命令排除 Python 缓存和已安装的运行环境。检查[服务覆盖配置](deploy.md#确认实际后端)，确认是否另有源码目录。
+
+```sh
+for dir in /opt/mg400/src /opt/mg400-twin-test/src
+do
+    find "$dir" -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -printf '%s\n' |
+        awk -v path="$dir" '{bytes += $1} END {print path, bytes}'
+done
+```
+
+单独统计开发文件。只使用主机上已有的目录。
+
+```sh
+du -xsh /home/olares/dobot_mg400 /home/olares/console-work/mark /var/lib/mg400-work /var/tmp/ai-chemistry-console/mark
+```
+
+每次运行上述 `du` 命令时，硬链接指向的同一文件只统计一次。命令不跟随符号链接。
+清理时保留服务路径、校准数据和[恢复文件](deploy.md#备份)。
+
 ## 获取代码
 
 仓库公开。Olares 通过 HTTPS 从 GitHub 读取代码，不需要凭据。
@@ -99,7 +133,7 @@ Caddy 原生反向代理转发 WebSocket 的 `Upgrade` 和 `Connection`，上游
 git -C /opt/mg400 remote add origin https://github.com/shc0507/dobot_mg400.git
 ```
 
-Olares 没有 GitHub 写入凭据，不能推送。在本地修改代码，推送到 GitHub。
+`/opt/mg400` 没有 GitHub 写入凭据。在你自己的账户中修改代码，再推送到 GitHub。见[在 Olares 上使用实验室](working-on-olares.md#修改代码)。
 
 ### 无法访问 GitHub 时
 

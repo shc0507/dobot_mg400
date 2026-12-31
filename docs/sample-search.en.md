@@ -3,12 +3,12 @@
 # Sample Search: images, matching, and calibration
 
 Sample Search in AI Chemistry Console captures raw images and saves XY calibration and lens-offset profiles.
-Phase 0 adds saved reference images and image-only test matching.
-Phase 1 adds measured capture settlement and independent compatibility checks for each objective.
-The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target from the best-scoring image.
+Use **Test matching** to compare a saved reference with an image without moving the stage.
+The Console checks calibration compatibility for each objective separately. It checks encoder readings for stability before capture.
+The automatic 5x search sweeps a saved rectangular window, records view scores, and centers the marked target of the best match.
 The separate 20x and 50x operations offer full-window search or current-view matching. The operator selects each method separately.
 The 20x window comes from the selected 5x image. The 50x window comes from the selected 20x image.
-Agent search commands remain outside the current scope.
+`labctl search find` runs the searches from 5x to 50x as 1 command. See [Run the complete search with labctl](#run-the-complete-search-with-labctl).
 Button names below use English UI text.
 
 ## Prepare and capture
@@ -133,7 +133,7 @@ This operation moves physical equipment. Check clearance and native X/Y travel l
 4. Open **Automatic search → 5×**. Adjust **Movement per capture**. Check the estimated capture count. Click **Preview grid** to inspect the plan.
 5. Click **Start search**. The stage moves directly to the first capture point at the rectangle's minimum X and Y.
    It then sweeps alternate rows in opposite directions. Do not jog or change profiles during the scan.
-6. Wait for the rectangular sweep. The Console moves the highest-scoring match's marked point to the microscope view's center, even below the reporting threshold.
+6. Wait for the rectangular sweep. The Console moves the marked point of the best match to the microscope view's center, even below the reporting threshold.
 7. Inspect the final measured position and top 5 views. Save the report and any images you need before clearing or replacing the search.
 
 ### Set the distance between captures
@@ -171,7 +171,9 @@ Progress shows completed and remaining grid positions and the total planned coun
 The Console saves the grid, spacing, completed views, scores, and next target for continuation.
 
 The Console moves Bottom (Y) before Top (X). It does not move Insert or change the objective.
-Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures and compares a raw image.
+Each planned view waits for native movement completion and fresh, healthy, stationary encoder readings, then captures a raw image.
+A capture uses the settled readings of the move before it. If the stage moved after them, the capture waits for new settled readings.
+The Console compares each image while the stage moves to the next view. It finishes every comparison before it selects a target.
 The first capture occurs at the first grid point. Search sends no autofocus or objective-selection commands.
 Views and Resume retain the operator-prepared focus height with `height_retained` evidence.
 Retaining height does not verify focus. Inspect sharpness if the sample surface height varies.
@@ -179,9 +181,13 @@ The report keeps the reported objective and focus state as evidence, separate fr
 
 Every processed view records its requested target, measured X/Y/Insert, image, score or unavailable score, and matching result.
 An image without a geometric match remains a processed view. It does not cause edge turnback or block the remaining sweep.
-The acceptance threshold is reporting information only. It cannot stop scanning or block return to the highest-scoring view.
+The acceptance threshold is reporting information only. It cannot stop scanning or block the move to the best match.
 The score describes matching quality, not the probability of target identity. Undefined or invalid geometric transforms do not receive a fabricated score.
 If no view has a valid score, the scan finishes without a best-view return. Review the captured images and reference settings.
+
+The highest score selects the target. Several views can show this target with nearly the same score.
+Calibration errors grow with the distance from the image center. Therefore, the Console uses the view with the target closest to its image center.
+This choice includes only views within 3 points of the highest score. Their calculated targets must agree within 10% of the shorter image side.
 
 For new searches, the final target equals the winning capture position plus the calibrated movement from the matched point to the raw-image center.
 The full XY conversion includes camera rotation and cross-axis effects. No final rematch or repeated correction is sent.
@@ -256,7 +262,7 @@ Any full scan uses the selected 5x image footprint, preserving its rotation and 
 ### Choose the search method
 
 **Full window search** is the default. It scans every planned field in the selected 5x image footprint.
-After the sweep, it centers the marked point from the highest-scoring view.
+After the sweep, it centers the marked point of the best match.
 The reporting threshold cannot stop the scan or block this move.
 
 **Match current view** first captures at the current prepared stage position. It does not move to the first grid point.
@@ -321,6 +327,7 @@ Only this button requires the selected offset profile.
 The move does not shift the saved search windows. The 50x window still comes from its matching 20x result.
 Control, native bounds, faults, fresh healthy stationary feedback, and active setup checks remain.
 The saved parent result must retain stage identity, reference, and Insert continuity with the current setup.
+A saved Lens Offsets profile remains usable after a new turret calibration. A turret calibration that changes after the parent search still blocks the move.
 A partial parent can supply this move, but it does not enable the next objective's search.
 The result records the requested and measured positions separately, without an extra X/Y target comparison.
 Readiness and results identify the parent objective with `source_objective`.
@@ -352,42 +359,115 @@ Start each objective separately. Finishing 20x does not start 50x, change the le
 
 ### Read motion warnings and fault statistics
 
-Transient missing or outdated readings, unsettled motion, cooldown, and status-read failures trigger read-only checks for up to 10 s.
-The same deadline includes capture settlement. Before the next axis command or capture, all axes must report positioning readiness after any native stage cooldown.
-The same deadline and its diagnostics include that cooldown. The Console reports unavailable readiness separately from a target outside the travel bounds.
-During a wait, the Console shows the cause and the remaining time. On timeout, the search stops with an error.
+If readings are missing or stale, motion continues, or a status read fails, the Console retries reads for up to 10 s.
+This deadline includes stage cooldown and settling before capture. All axes must report readiness after cooldown before the next axis command or capture.
+The Console shows the cause and remaining time, including cooldown. On timeout, the search stops with an error.
+The Console reports an axis that is not ready separately from a target outside the travel limits.
 
 An accepted movement keeps its original command receipt. Missing feedback never authorizes a duplicate unknown command.
 While that command awaits completion, recovery still retries reads only. It uses a fixed 10 s completion-feedback deadline and reports `stage_feedback_timeout` on expiry.
 The Console retains the first and latest rejected snapshots, axis causes, report ages, and command identity.
 
-After a confirmed position miss at the end of a native move, the existing handler can retry the same absolute axis target.
-It can also retry after an explicit cooldown refusal. It allows up to 10 retries after the initial attempt, for 11 attempts total. Completed axes and relative jogs are not repeated.
-Before each retry, the Console requires matching command receipts, fresh healthy stationary readings, completed cooldown, unchanged context, and calibrated travel bounds.
-The log keeps each attempt and the original failure. When the retries run out, the search reports that failure, not a generic cancellation.
+The Console can retry the same absolute axis target only in these cases.
 
-Recoverable faults use the existing stage service `clear_fault` handler after fresh trusted feedback and stopped axes are established.
-The Console records the fault before recovery.
-Recovery checks the exact command receipt and only its expected single Stop revision increment before it updates the search context. Any additional Stop remains blocking.
-After recovery, all axes must report healthy stationary readings and positioning readiness before work continues.
-A retry of the same absolute axis target then uses the same budget of 10 retries, for 11 attempts total.
-This recovery changes neither firmware fault detection nor manual Motion behavior.
+- The stage reports that the motor stopped without reaching its target. A difference in the settled reading alone does not trigger a retry.
+- The stage explicitly refuses the command because of cooldown. The refusal can name the stage or the individual axis.
+- The stage clears a recoverable fault. The Console verifies the result and checks that the reference did not change.
 
-These conditions still interrupt the scan:
+These cases share a limit of 10 retries after the initial attempt, for 11 attempts total. The Console never repeats completed axes or relative jogs.
+Each retry requires matching command receipts, fresh healthy stationary readings, completed cooldown, unchanged context, and a target within calibrated limits.
+The log keeps each attempt and the original failure. If all attempts fail, the search reports `stage_retry_exhausted` and the last cause.
 
-- Stop, loss of control, or an unknown command outcome
-- a stage refusal other than a cooldown refusal
-- an unrecoverable fault, encoder disconnection, a magnet fault, or untrusted encoder feedback
-- failed or unconfirmed fault clearing
-- changed identities, references, profiles, or limits
-- active Insert movement
+Before recovery, the Console records the fault. It checks that all axes are stationary and encoder feedback is fresh and trusted.
+It sends `clear_fault` with `preserve_reference=true`. Automatic search cannot set a new zero after tracking loss.
+The Console updates the search context only if the receipt matches and the Stop revision increases exactly once.
+Before work continues, all axes must report healthy stationary readings and readiness for positioning.
+Firmware fault detection and manual [recovery in Motion](stage-panel.en.md#recover-a-lost-position) remain unchanged.
 
-Stop, unrecoverable faults, unknown outcomes, explicit encoder hardware or reference faults, and changes to control, identity, profile, limits, or Insert interrupt the scan immediately.
+The following conditions interrupt the scan immediately.
+
+- A Stop request, loss of control, or an unknown command outcome.
+- A stage refusal for any reason other than cooldown.
+- An unrecoverable fault, disconnected encoder, magnet fault, encoder hardware or reference fault, or untrusted encoder feedback.
+- Failed or unconfirmed fault recovery.
+- A change in identity, reference, profile, or limits.
+- Insert movement.
 
 Expand **Diagnostics** below **Full automation**. The panel starts collapsed.
 The **Warnings and errors** log retains timestamps, severity, causes, retry counts, and measured position differences.
 **Stage fault statistics** persists counts by axis, code, and recovery outcome across searches and restarts.
 **Reset fault statistics** clears only those counters. It does not clear device faults, erase saved logs, or reset an active retry budget.
+
+## Run the complete search with labctl
+
+`labctl search find` looks for 1 feature at 5x, then at 20x and 50x. It uses the same searches, limits, and checks as the workspace.
+This command moves physical equipment. Run it only at the operator's request.
+
+Prepare the search:
+
+1. Save the feature images in 1 search-image profile. Include an image for each lens from 5x to the last lens.
+2. Under **Calibration profiles**, select the 5x search window, an XY profile for each lens, and a ready Lens Offsets profile.
+3. Bring the sample under the microscope. `labctl transfer microscope` moves the stage to the saved position.
+4. Check the physical clearance of each lens that the search uses.
+
+Then run the command:
+
+```bash
+labctl search find --reference "NAME" --to 50x
+```
+
+The command does these steps in order:
+
+1. Select the 5x lens. [Focus](#focus-in-the-complete-search) it.
+2. Sweep the full 5x window and center the best match.
+3. Select the 20x lens. Focus it.
+4. Return to the 5x target with the saved lens offset.
+5. Match the current view. If this view has no match, run a full-window search in the winning 5x image footprint.
+6. Repeat steps 3, 4, and 5 for 50x with the 20x target.
+
+`--to` names the last lens. With this option, the operator also states that each lens up to the last lens clears the sample. The system cannot check this clearance.
+`--movement` sets the movement per capture for full-window searches. The default is 45%. The range is 15% to 50%.
+
+This command treats a match below the reporting threshold as no match. The threshold still does not change the searches themselves.
+If a full-window search finds no match, the command stops at that lens and reports `not_found`.
+If a lens change, focus, or a move fails, the command stops and sends no further step.
+If the stage is outside the 5x search window, the command sends no lens change and no movement.
+
+The command takes stage and microscope control. At the end, it releases the devices that it took. After an unknown result or an interrupt, it keeps them.
+Ctrl+C stops the search, the stage, and the microscope.
+Each search replaces the saved search at the same lens.
+The result lists each step with its lens, method, score, and duration.
+
+For single steps and for images that you crop from 1 picture, see [Agent CLI](agent-cli.en.md#sample-search-and-sample-transfer).
+
+### Focus in the complete search
+
+The focus height changes by almost the same number of pulses at each change between 2 lenses. `find` uses this difference to shorten the focus:
+
+1. After the lens change, it moves the focus motor by the measured difference between the 2 lenses.
+2. It scans down through a short range around that height. It scores 3 new pictures at each stop with the sharpness score of the native autofocus.
+3. It stops after the sharpness falls on both sides of a peak. It returns to the peak and checks the sharpness again.
+
+| Lens | Range around the known height | Distance between stops |
+| --- | --- | --- |
+| 5x | ±750 pulses | 250 pulses |
+| 20x | ±300 pulses | 60 pulses |
+| 50x | ±250 pulses | 50 pulses |
+
+The native autofocus runs from the height at the lens change in these cases:
+
+- No difference is known for this change between lenses.
+- The known height is outside the saved autofocus range of the lens.
+- The short scan shows no clear peak, for example after a sample with another thickness.
+
+All focus moves stay inside the saved autofocus range of the lens, measured from the height at the lens change.
+For 5x, the command assumes that the lens in use at the start is in focus. If it is not, the short scan shows no clear peak.
+
+Each focus at 20x and 50x saves the measured difference from the next lower lens. No calibration is necessary.
+The file is `focus-heights.json` in `~/.local/state/labctl`. `MG400_AGENT_STATE_DIR` selects another folder. Delete the file to measure all differences again.
+
+`labctl search focus --to 50x` runs only the lens changes and the focus, without a search or a stage move. As with `find`, `--to` states that each lens clears the sample.
+In the result, `focused_by` is `known_height` or `autofocus`.
 
 ## Prepare calibration test images
 
@@ -455,8 +535,10 @@ Matching runs asynchronously in a CPU subprocess with a 60 s timeout.
 ## Read and retain image results
 
 The prototype uses SIFT feature correspondences and a geometric similarity fit.
+Another microscope can show the sample as a mirror image, which rotation cannot correct. Matching compares the saved reference and its mirror image, and keeps the orientation with the stronger evidence.
+If the mirror image matched, the `mirrored` field in the result is `true`. A mirrored reference does not need a flip before the upload.
 Candidate overlays show the transformed anchor, match-region polygon, and corresponding feature points.
-Coordinates remain in the original image pixels after internal cropping or resizing.
+Coordinates remain in the original image pixels after internal cropping, resizing, or mirroring.
 Positive rotation is clockwise in image coordinates. Scale describes the fitted target size relative to the reference target.
 Inliers are feature matches that agree with the fitted transform.
 The inlier ratio and reprojection error describe that fit. They are not probabilities of physical sample identity.
@@ -469,7 +551,6 @@ Reprojection error is the RMS distance between matched test points and transform
 Blur, glare, changed illumination, occlusion, and repeated patterns can prevent a useful result.
 Additional cross-microscope image tests are deferred. They remain necessary before relying on automatic physical alignment.
 **Test matching** compares images without moving equipment. The operator starts the fixed-window scan separately under **Automatic search → 5×**.
-Agent search commands remain planned for a later phase.
 
 The JSON report records the exact reference revision, selected objective, algorithm identifier, input identities, and available capture evidence.
 Completed image results include the OpenCV and Python versions. Input SHA-256 hashes identify the retained reference and test files.
@@ -658,7 +739,8 @@ Selection does not load or overwrite editing drafts. Clear a selection when that
 The Calibration tab checks the raw image geometry and turret profile of the last capture for each objective.
 Automatic search can reuse a saved XY profile even if the turret profile ID or revision has changed since calibration.
 The Console ignores `turret_profile_id` and `turret_profile_revision` only when it compares the saved XY profile with the current setup.
-This automatic-search exception does not change the manual calibration or Lens Offsets checks.
+Saved Lens Offsets profiles follow the same rule. Older offsets do not need a new recording after a turret calibration.
+This exception does not change the manual calibration checks.
 The Console keeps the original calibration records and bindings. It still checks the raw image dimensions and the XY conversion for the selected objective.
 Saved-profile comparison ignores differences in `insert_rotations`, `camera_session`, `microscope_instance`, `stage_instance`, and `stage_reference_revision` against current state or raw observations.
 This exception applies only to saved-profile compatibility.
@@ -706,7 +788,10 @@ Live calibration still requires both stage and microscope control.
 
 ## Stop and resolve unknown results
 
-Click **STOP** to cancel further work and request stage and microscope stops. Stop requires no control lease and remains available while another request is pending.
+Click **Stop search** in the scan panel or **STOP** in the workspace header.
+Both buttons cancel further work and request stops for the stage and microscope.
+Neither requires a control lease or an agent operator grant. You can request a stop while another request is pending.
+During autofocus, **STOP** can cancel further work while the Console reads stage feedback.
 The stage can continue moving while it decelerates. Wait for measured settlement before another operation.
 Read each device result separately. One confirmed stop does not confirm the other device stopped.
 If a result is pending, unconfirmed, or unknown, inspect device state before another operation.

@@ -234,3 +234,27 @@ def test_oversized_image_is_rejected_before_feature_extraction():
     image = np.broadcast_to(np.uint8(0), (8000, 8000, 3))
     with pytest.raises(ValueError, match="48000000"):
         match_images(image, textured(), anchor=[120, 100], roi=[0, 0, 240, 200])
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_mirrored_pictures_match_with_the_marked_point_and_saved_pixels(flip):
+    texture = textured()
+    reference = np.full((340, 420, 3), 35, dtype=np.uint8)
+    reference[70:270, 90:330] = cv2.flip(texture, 1) if flip else texture
+    seen = np.full((520, 660, 3), 35, dtype=np.uint8)
+    seen[120:320, 200:440] = texture
+    # The marked feature is 60 pixels from the left of the texture seen by the camera.
+    anchor = [90 + (239 - 60 if flip else 60), 70 + 80]
+    result = match_images(
+        reference, seen, anchor=anchor, roi=[90, 70, 240, 200], exclusions=[[90, 70, 12, 200]]
+    )
+    assert_serializable(result)
+    best = result["candidates"][0]
+    assert result["status"] == "matched"
+    assert result["mirrored"] is best["mirrored"] is flip
+    assert best["anchor"] == pytest.approx([260, 200], abs=1)
+    assert best["rotation_deg"] == pytest.approx(0, abs=0.5)
+    for pair in best["correspondences"]:
+        x = pair["reference"][0] - 90
+        assert pair["test"][0] - 200 == pytest.approx(239 - x if flip else x, abs=3)
+        assert pair["reference"][0] >= 101, "Exclusions stay on the saved picture."

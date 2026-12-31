@@ -48,6 +48,8 @@ DO_TIMEOUT_S = 1800.0
 ABORT_WAIT_S = 30.0
 # A goto retry waits for the 1 s cooldown after the native miss, no longer.
 GOTO_RETRY_WAIT_S = 3.0
+# Less travel than this before a stall fault: the motor did not turn (0.05 mm).
+STALL_MOVED_ROTATIONS = 0.01
 EXIT = {"usage": 2, "invalid": 2, "unknown": 3, "timeout": 3, "interrupted": 130}
 
 
@@ -125,6 +127,15 @@ class Http:
         except (ValueError, UnicodeError):
             body = {"error": payload[:200].decode("utf-8", "replace")}
         return status, body if isinstance(body, dict) else {"value": body}
+
+    def picture(self, url):
+        """Return (frame number, bytes) of 1 camera picture, or (None, None) without one."""
+        try:
+            with self.opener.open(url, timeout=self.timeout) as response:
+                number, payload = response.headers.get("X-Frame-Id"), response.read()
+        except (OSError, http.client.HTTPException):
+            return None, None
+        return (int(number), payload) if number and payload else (None, None)
 
 
 def exit_code(result):
@@ -248,6 +259,25 @@ def _toward(axis, target):
     if type(position) not in (int, float) or target == position:
         return None
     return "lower" if target < position else "upper"
+
+
+def stall_notice(before, after):
+    """Name the likely cause when a stalled motor never left its start position."""
+    old = motors(before if isinstance(before, dict) else {})
+    for name, axis in motors(after if isinstance(after, dict) else {}).items():
+        start, end = (row.get("position_rotations") for row in (old.get(name) or {}, axis))
+        if (
+            axis.get("fault") == "stall"
+            and (old.get(name) or {}).get("fault") != "stall"
+            and type(start) in (int, float)
+            and type(end) in (int, float)
+            and abs(end - start) < STALL_MOVED_ROTATIONS
+        ):
+            return (
+                f"{name} did not move before the stall fault. Check that the motor power is on. "
+                f"Then run: labctl stage clear-fault {name}"
+            )
+    return None
 
 
 def _rotations(axis):
@@ -469,7 +499,8 @@ class Agent:
             found = self._recorded(device, action, holder, before) if wait else None
             if found is None:
                 return unknown
-            return self._await(device, action, found, holder, before, timeout, info)
+            result = self._await(device, action, found, holder, before, timeout, info)
+            return self._explained(device, before, result)
         if status != 202:
             message = body.get("error", "The command was refused.")
             code = code_for(status, message)
@@ -484,7 +515,8 @@ class Agent:
                 "command_id": command_id,
             }
         try:
-            return self._await(device, action, command_id, holder, before, timeout, info)
+            result = self._await(device, action, command_id, holder, before, timeout, info)
+            return self._explained(device, before, result)
         except KeyboardInterrupt:
             stopped = self.stop(device)
             return {
@@ -494,6 +526,13 @@ class Agent:
                 "command_id": command_id,
                 "stop": stopped,
             }
+
+    @staticmethod
+    def _explained(device, before, result):
+        if device != "stage" or result.get("ok"):
+            return result
+        notice = stall_notice(before, result.get("state"))
+        return {**result, "notice": notice} if notice else result
 
     def stage_goto(self, params, *, wait=True, timeout=DEFAULT_TIMEOUT_S):
         """Send move_to_position; after a confirmed native miss, send the same target once more.

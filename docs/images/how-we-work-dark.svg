@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+<!-- how-we-work.svg and how-we-work-dark.svg are the same drawing. Only the style block is different. -->
+<title id="title">How we work with the lab</title><desc id="desc">You ask the AI agent on Olares in a terminal, or open the Console in a browser. The agent sends labctl commands to the Console. The Console sends them to the device services, which operate the equipment.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.b{font-weight:600}
+.ink{fill:#f0f6fc}.soft{fill:#9da7b3}.plate{fill:#0d1117}
+.t{fill-opacity:.11;stroke-opacity:.45;stroke-width:1.5}
+.i{fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.l{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.d{stroke-dasharray:2 6}
+.line{fill:#7d8590}.line-f{fill:#7d8590}.line-s{stroke:#7d8590}
+.you{fill:#6cb6ff}.you-f{fill:#6cb6ff}.you-s{stroke:#6cb6ff}
+.agent{fill:#f5a267}.agent-f{fill:#f5a267}.agent-s{stroke:#f5a267}
+.console{fill:#56d4c3}.console-f{fill:#56d4c3}.console-s{stroke:#56d4c3}
+.device{fill:#a8b3bf}.device-f{fill:#a8b3bf}.device-s{stroke:#a8b3bf}
+.stop{fill:#ff8079}.stop-f{fill:#ff8079}.stop-s{stroke:#ff8079}
+</style>
+<defs><marker id="line" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="line"/></marker><marker id="you" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="you"/></marker><marker id="agent" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="agent"/></marker><marker id="console" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="console"/></marker><marker id="device" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="device"/></marker><marker id="stop" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="stop"/></marker></defs>
+<rect x="266" y="10" width="500" height="420" rx="20" class="t line-f line-s" style="fill-opacity:.045"/>
+<text x="290" y="42" class="soft b" font-size="15">Olares, the lab computer</text>
+<rect x="4" y="72" width="204" height="112" rx="12" class="t you-f you-s"/>
+<path transform="translate(20 88) scale(1)" d="M3 5h18v14H3z M7 9.5l3 2.5-3 2.5 M12.5 15H17" class="i you-s"/>
+<text x="54" y="106" class="ink b" font-size="17">Terminal</text>
+<text x="22" y="134" class="soft" font-size="14">Say what you want</text>
+<text x="22" y="155" class="soft" font-size="14">in your own words</text>
+<rect x="4" y="290" width="204" height="112" rx="12" class="t you-f you-s"/>
+<path transform="translate(20 306) scale(1)" d="M3 5h18v14H3z M3 9.2h18 M6 7.1h.01 M8.6 7.1h.01" class="i you-s"/>
+<text x="54" y="324" class="ink b" font-size="17">Browser</text>
+<text x="22" y="352" class="soft" font-size="14">Watch, move by hand,</text>
+<text x="22" y="373" class="soft" font-size="14">calibrate and stop</text>
+<rect x="294" y="72" width="232" height="112" rx="12" class="t agent-f agent-s"/>
+<path transform="translate(310 88) scale(1)" d="M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2.6 2.6 M15.4 15.4L18 18 M18 6l-2.6 2.6 M8.6 15.4L6 18" class="i agent-s"/>
+<text x="344" y="106" class="ink b" font-size="17">AI agent</text>
+<text x="312" y="134" class="soft" font-size="14">Claude Code with the</text>
+<text x="312" y="155" class="soft" font-size="14">lab's skills and tools</text>
+<rect x="294" y="290" width="232" height="112" rx="12" class="t console-f console-s"/>
+<path transform="translate(310 306) scale(1)" d="M4 7h9 M17 7h3 M4 12h3 M11 12h9 M4 17h10 M18 17h2 M15 5v4 M9 10v4 M16 15v4" class="i console-s"/>
+<text x="344" y="324" class="ink b" font-size="17">Console</text>
+<text x="312" y="352" class="soft" font-size="14">Web page, records, and</text>
+<text x="312" y="373" class="soft" font-size="14">who controls a device</text>
+<rect x="598" y="72" width="144" height="330" rx="12" class="t device-f device-s"/>
+<path transform="translate(614 88) scale(1)" d="M4 5h16v5.5H4z M4 13.5h16V19H4z M7.5 7.8h.01 M7.5 16.2h.01 M11 7.8h5.5 M11 16.2h5.5" class="i device-s"/>
+<text x="648" y="106" class="ink b" font-size="17">Services</text>
+<text x="616" y="134" class="soft" font-size="14">1 per device</text>
+<text x="616" y="155" class="soft" font-size="14"></text>
+<text x="616" y="176" class="soft" font-size="14">Each one holds</text>
+<text x="616" y="197" class="soft" font-size="14">the connection,</text>
+<text x="616" y="218" class="soft" font-size="14">the limits and</text>
+<text x="616" y="239" class="soft" font-size="14">the stop</text>
+<path d="M208 128H290" class="l you-s" marker-end="url(#you)"/>
+<path d="M208 346H290" class="l you-s" marker-end="url(#you)"/>
+<text x="237" y="118" class="soft" font-size="14" text-anchor="middle">ask</text>
+<text x="237" y="336" class="soft" font-size="14" text-anchor="middle">open</text>
+<path d="M410 184V286" class="l agent-s" marker-end="url(#agent)" marker-start="url(#agent)"/>
+<rect x="373" y="220" width="74" height="30" rx="15" class="plate"/>
+<rect x="373" y="220" width="74" height="30" rx="15" class="t agent-f agent-s"/>
+<text x="410" y="240" class="agent m" font-size="14" text-anchor="middle">labctl</text>
+<text x="456" y="231" class="soft" font-size="14">1 command,</text>
+<text x="456" y="249" class="soft" font-size="14">1 checked result</text>
+<path d="M526 346H594" class="l console-s" marker-end="url(#console)" marker-start="url(#console)"/>
+<rect x="808" y="72.0" width="148" height="52" rx="10" class="t device-f device-s"/>
+<path transform="translate(819 86.0) scale(1)" d="M4 20h7 M7.5 20v-5 M7.5 15l3-8 M10.5 7l7 2.5 M17.5 9.5V14 M15.5 14h4 M10.5 7h.01" class="i device-s"/>
+<text x="851" y="103.0" class="ink" font-size="14">Robot arm</text>
+<path d="M742 98H804" class="l device-s" marker-end="url(#device)"/>
+<rect x="808" y="141.5" width="148" height="52" rx="10" class="t device-f device-s"/>
+<path transform="translate(819 155.5) scale(1)" d="M12 3v18 M3 12h18 M9.5 5.5L12 3l2.5 2.5 M9.5 18.5L12 21l2.5-2.5 M5.5 9.5L3 12l2.5 2.5 M18.5 9.5L21 12l-2.5 2.5" class="i device-s"/>
+<text x="851" y="172.5" class="ink" font-size="14">Stage</text>
+<path d="M742 167.5H804" class="l device-s" marker-end="url(#device)"/>
+<rect x="808" y="211.0" width="148" height="52" rx="10" class="t device-f device-s"/>
+<path transform="translate(819 225.0) scale(1)" d="M12 3c.8 3.6 5.5 5.6 5.5 10.4A5.5 5.5 0 0 1 12 19a5.500 5.500 0 0 1-5.500-5.600c0-2.300 1.300-3.700 2.500-5 .2 1.700.9 2.600 1.800 3C10.600 8.500 10.700 5.500 12 3z" class="i device-s"/>
+<text x="851" y="242.0" class="ink" font-size="14">Furnace, gas</text>
+<path d="M742 237H804" class="l device-s" marker-end="url(#device)"/>
+<rect x="808" y="280.5" width="148" height="52" rx="10" class="t device-f device-s"/>
+<path transform="translate(819 294.5) scale(1)" d="M9 3.500h4v8H9z M11 11.500v3 M13 6h1.500a5.500 5.500 0 0 1 1.800 10.700 M6 20h13 M8 14.500h6" class="i device-s"/>
+<text x="851" y="311.5" class="ink" font-size="14">Microscope</text>
+<path d="M742 306.5H804" class="l device-s" marker-end="url(#device)"/>
+<rect x="808" y="350.0" width="148" height="52" rx="10" class="t device-f device-s"/>
+<path transform="translate(819 364.0) scale(1)" d="M3 7.500h4l1.500-2.500h7L17 7.500h4V19H3z M12 16.200a3.300 3.300 0 1 0 0-6.600 3.300 3.300 0 0 0 0 6.600z" class="i device-s"/>
+<text x="851" y="381.0" class="ink" font-size="14">Cameras</text>
+<path d="M742 376H804" class="l device-s" marker-end="url(#device)"/>
+</svg>

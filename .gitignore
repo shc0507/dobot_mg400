@@ -11,5 +11,8 @@ build/
 .DS_Store
 work
 
+# Records that the furnace agent writes on the bench
+agents/furnace/runs/
+
 # Impeccable design tool state (generated sidecar, critique snapshots, live mode)
 .impeccable/

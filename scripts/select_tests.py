@@ -35,6 +35,9 @@ ROBOT = [
 ORCHESTRATOR = [
     "test_orchestrator_*.py",
     "test_agent_cli*.py",
+    "test_agent_focus.py",
+    "test_agent_search.py",
+    "test_agent_transfer.py",
     "test_recipe_*.py",
     "test_deploy_labctl.py",
     "test_console*.py",
@@ -61,7 +64,12 @@ AREAS = [
     ("examples/*", ["test_joint_example.py"]),
     (
         "src/orchestrator/sample_search/*",
-        ["test_sample_search*.py", "test_console_sample_search*.py"],
+        [
+            "test_sample_search*.py",
+            "test_console_sample_search*.py",
+            "test_agent_focus.py",
+            "test_agent_search.py",
+        ],
     ),
     (
         "src/orchestrator/web/sample_search*.py",
@@ -115,7 +123,17 @@ AREAS = [
         "scripts/agent_portal.py",
         ["test_agent_connect.py", "test_agent_connect_live.py", "test_agent_connect_fallback.py"],
     ),
-    ("src/orchestrator/agent*.py", ["test_agent_cli*.py", "test_orchestrator_cli.py"]),
+    (
+        "src/orchestrator/agent*.py",
+        [
+            "test_agent_cli*.py",
+            "test_agent_focus.py",
+            "test_agent_search.py",
+            "test_agent_transfer.py",
+            "test_furnace_agent_console.py",
+            "test_orchestrator_cli.py",
+        ],
+    ),
     ("scripts/console_font.py", ["test_console.py"]),
     (
         "scripts/console_preview.py",
@@ -130,7 +148,8 @@ AREAS = [
     ("scripts/bench/chip_transfer.py", ["test_chip_transfer.py"]),
     ("scripts/bench/pick_check.py", ["test_chip_transfer.py"]),
     ("scripts/bench/arm_status.py", ["test_chip_transfer.py"]),
-    ("config/chip_transfer.toml", ["test_chip_transfer.py"]),
+    ("config/chip_transfer.toml", ["test_chip_transfer.py", "test_furnace_agent_bench.py"]),
+    ("agents/furnace/*", ["test_furnace_agent_*.py"]),
     ("src/orchestrator/*", ORCHESTRATOR),
     ("recipes/*", ORCHESTRATOR),
     (

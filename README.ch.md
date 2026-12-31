@@ -3,25 +3,38 @@
 # AI Chemistry Console
 
 这套实验室控制系统运行在 Olares 上。它连接 Dobot MG400 机械臂、位移台、相机、显微镜、炉和气体控制器。
-人通过网页面板操作和调试设备。外部智能体通过 Agent Connect 读取结构化状态，并请求系统支持的操作。
+Olares 上的 AI 智能体替你操作设备。网页面板显示实验室状态，并提供手动控制。
 
 Console 开发提供更好的工具。智能体开发提供更好的操作者。
 
 Console 用明确编写的程序实现驱动、检查和操作。智能体是独立实体，结合代码、语言模型和人的指导。
 双方依据通信契约持续开发。更好的工具与操作者共同支持更好的实验。
 
-![系统总览：人和智能体分别连接 Olares 上的 Console，由 Console 管理硬件服务。](docs/images/system-overview.svg)
-
 [系统设计](docs/system-design.md)说明双方职责、通信通道和独立开发流程。
+
+## 现在的工作方式
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-we-work-dark.svg">
+  <img src="docs/images/how-we-work.svg" width="960" alt="你在终端里向 Olares 上的 AI 智能体提出要求，或者在浏览器中打开 Console。智能体把 labctl 命令发给 Console。Console 把命令发给操作设备的服务。">
+</picture>
+
+- **向智能体提出要求**：运行实验、搜索特征和搬运芯片。它在 Olares 上你自己的账户中运行，使用 `labctl`。
+- **打开网页**：观察实验室、手动操作设备和停止设备。
+
+**[在 Olares 上使用实验室](docs/working-on-olares.md)**说明系统、目录和 1 条命令的过程。先[设置你的账户](docs/working-on-olares.md#设置你的账户)，再[启动智能体](docs/working-on-olares.md#启动智能体)。你自己的智能体可以用[设置提示词](docs/working-on-olares.md#设置提示词)完成设置。
+
+网页中仍有“账户”及其 API 密钥、“芯片搬运”和“智能体连接”。[当前不使用这些功能](docs/working-on-olares.md#当前不使用的功能)。
 
 ## 从这里开始
 
 | 我想要…… | 阅读入口 |
 | --- | --- |
+| 设置我的 Olares 账户，使用智能体 | [在 Olares 上使用实验室](docs/working-on-olares.md) |
 | 了解架构和设计目标 | [系统设计](docs/system-design.md) |
 | 在浏览器中操作实验室 | [Console 指南](docs/dashboard.md) |
-| 接入自己的智能体 | [外部智能体接入](docs/agent-connect/README.md)和[下方适配提示词](#连接外部智能体) |
-| 使用现有本地智能体门户 | [Agent Connect 指南](docs/agent-connect.md) |
+| 接入自己的智能体（当前不使用） | [外部智能体接入](docs/agent-connect/README.md)和[下方适配提示词](#连接外部智能体) |
+| 使用现有本地智能体门户（当前不使用） | [Agent Connect 指南](docs/agent-connect.md) |
 | 不连接设备，开发或测试修改 | [开发参考](docs/development.md)和[配方演练](docs/orchestrator.md) |
 | 安装、更新或排查 Olares | [部署](docs/deploy.md)和[主机维护](docs/olares.md) |
 
@@ -46,6 +59,8 @@ Console 用明确编写的程序实现驱动、检查和操作。智能体是独
 | 通气、加热、芯片转移和部署的实验台脚本 | [实验台入口脚本](docs/bench.md) |
 
 ## 连接外部智能体
+
+当前不使用这个接口。[Olares 上的智能体](docs/working-on-olares.md)使用 `labctl`。
 
 人先启动适配，再让智能体操作设备。先读[项目知识](docs/agent-connect/project-knowledge.md)，再读[通信契约](docs/agent-connect/communication-contract.md)。
 前者介绍实验室。后者规定消息、单位、控制、结果和兼容性。

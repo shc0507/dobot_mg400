@@ -306,7 +306,13 @@ class LiveAcquisition:
         read_stage = (context or {}).get("stage_reader", self.stage)
         read_microscope = getattr(check, "microscope_reader", self.microscope)
         check()
-        before, settlement = settle_stage(
+        settled = (context or {}).get("settled")
+        if settled is not None:
+            try:
+                unchanged(settled[0], read_stage())
+            except ValueError:
+                settled = None  # The stage no longer stands there. Wait for a new window.
+        before, settlement = settled or settle_stage(
             read_stage, check, progress=progress, clock=self.clock, sleep=self.sleep
         )
         position = stationary(before)

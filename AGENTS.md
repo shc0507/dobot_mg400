@@ -10,6 +10,7 @@ Development instructions for **AI Chemistry Console**. Use this file for workflo
 | [PRODUCT.md](PRODUCT.md) | Users, capabilities, constraints, and product scope |
 | [DESIGN.md](DESIGN.md) | UI layout, themes, controls, and feedback conventions |
 | [GLOSSARY.md](GLOSSARY.md) | Shared English and Chinese terms |
+| [Work with the lab on Olares](docs/working-on-olares.en.md) | How people and the agent on Olares use the lab, folders and account setup |
 | [System design](docs/system-design.en.md) | Console and agent responsibilities, communication, and independent development |
 
 Read [domain guidance](docs/agents/domain.md) and the relevant [architecture decisions](docs/adr/) before exploring an unfamiliar area.
@@ -52,9 +53,8 @@ Use the area map below to select code, tests, and detailed guides. Do not read t
 
 ### Olares development files
 
-For Mark's Console tasks, store development files outside the checkout under `/home/olares/console-work/mark/`.
-Reserve sibling contributor directories under `/home/olares/console-work/` for other developers.
-The paths below are relative to Mark's directory.
+Use `work/mark/<task>/` on the PC. On Olares, use the folders below under `/olares/home/mark/console-work/mark/`.
+Other contributors use `/olares/home/USER/`. Preserve their files, worktrees and defaults.
 
 | Directory | Contents |
 | --- | --- |
@@ -65,17 +65,18 @@ The paths below are relative to Mark's directory.
 | `scratch/<task>/` | Temporary files owned by the task |
 | `manifests/` | Move and cleanup records |
 
-- Mark is the responsible author and owner of artifacts generated for Mark's tasks.
-- Record `Author: Mark` in the task manifest or README. Where practical, add the same field to new standalone generated reports and scripts.
-- Treat archives stored under `mark/` as Mark's responsibility. Preserve their historical records.
-- Preserve authorship for copied source and third-party files. Do not rewrite Git history or change operating-system ownership for this labeling.
-- Preserve other developers' existing worktrees and defaults.
-- Keep `/home/olares/dobot_mg400`, system and application directories, and shared `YYYY-MM-DD.en.md` logs in their existing locations. Retain existing repository `work/` evidence.
-- Before moving files, check ownership, active processes, service paths, Git registration, virtual environment paths, and symbolic links.
-- Use `git worktree move` for registered worktrees. Check registration and required paths after the move. Keep a compatibility symbolic link only when an identified reference requires it.
-- Large scratch files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Keep a pointer or manifest under `/home/olares/console-work/mark/scratch/<task>/`.
-- On the PC, keep new temporary project files under repository `work/mark/<task>/`. Apply the same ownership and cleanup rules.
-- Delete disposable task-owned caches after verification. Do not delete files based only on age. Preserve data, rollback files, other developers' files, and files with uncertain ownership.
+- Mark is responsible for generated work and archives under `mark/`. Add `Author: Mark` to the task README or manifest and, where practical, new scripts and reports.
+- Preserve copied source and third-party attribution. Do not rewrite Git history or change OS ownership for attribution.
+- Keep `/home/olares/dobot_mg400`, system and application directories, and shared `YYYY-MM-DD.en.md` logs in place. Preserve existing `work/` evidence.
+- Large temporary files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Record the location in `/olares/home/mark/console-work/mark/scratch/<task>/`.
+- Before moving or deleting anything, check ownership, active processes, services, Git worktrees, environments and links. Use `git worktree move` for registered worktrees. Verify the new paths. Retain a compatibility link only for a known dependency.
+
+### Mark's working context
+
+- Start with the workspace README and relevant task summary. Group new tasks in the workspace index by feature. Read detailed evidence only as needed.
+- At handoff or when notes grow beyond one screen, replace repeated notes with the objective, decisions, verified revision and scope, open issues and next step. Link to evidence and recovery files. Preserve original logs.
+- After validation, remove verified task-owned caches and disposable test output. If disk use grows, check the largest folders first. Do not delete files based only on size or age.
+- Keep source, calibration, data, rollback files, reusable tools, historical records and anything of uncertain ownership. Record cleanup paths and size changes in the task manifest. See [development](docs/development.en.md#workspace-maintenance).
 
 ### Host access and deployment
 
@@ -153,7 +154,8 @@ Read [Sample Search](docs/sample-search.en.md) before changing Sample Search cod
 - Trust a successful native stage result for X/Y arrival. Retry the same absolute axis target only after a confirmed terminal position miss, an explicit cooldown refusal, or `clear_fault` recovery of a clearable fault. Allow at most 10 retries after the initial attempt (11 attempts total).
 - Stop, unrecoverable faults, unknown outcomes, and changes to control, identity, profile, limits, or Insert block further work immediately. Do not resend an unknown command.
 - Automatic 5x, 20x, and 50x searches trust human preparation of the objective, focus, and illumination. They send no autofocus or lens-selection commands. They do not apply lens offsets automatically.
-- In automatic search, the matching confidence threshold is reporting information only. It cannot block scanning, best-view return, or a centering move.
+- `labctl search find` is the exception for a complete search at the operator's request. The CLI sends the lens change, focus, and lens-offset move between the searches. It focuses with a short scan around the measured height difference between 2 lenses. The native autofocus is the fallback, and every focus move stays inside its saved range. `labctl search focus` runs only the lens changes and the focus. The `--to` option of both commands states that the lenses clear the sample. Never run them to test software on the real equipment without the operator's request.
+- In automatic search, the matching confidence threshold is reporting information only. It cannot block scanning, best-view return, or a centering move. Only `labctl search find` uses it, to select the next step.
 
 ## Agent Connect control
 
@@ -183,6 +185,7 @@ Read [Sample Search](docs/sample-search.en.md) before changing Sample Search cod
 
 ## Documenting
 
+- Update the affected guides as you change behavior, interfaces, configuration, or workflows. Include the documentation with the implementation and check that both agree.
 - Instruction documents describe current operation, interfaces, requirements, and known limits. Keep task and experiment history out of them.
 - Do not add test dates, test counts, measurements from individual runs, raw output, troubleshooting attempts, operator confirmations, or completion notes.
 - Update reusable instructions in place. Preserve configuration values required for future operation. Existing task records do not justify adding more.
@@ -259,7 +262,7 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Sample Transfer and named positions | `src/orchestrator/transfer_profiles.py`, `transfer_motion.py`, `src/orchestrator/web/sample_transfer.py`, `sample_transfer_preview.py`, `workspaces/sample_transfer.py`, `static/console/sample-transfer.*` | `test_transfer_profiles.py`, `test_console_sample_transfer.py`, `test_console_sample_transfer.mjs`, `test_console_preview.py`, `test_stage_contract.py` | [dashboard.md](docs/dashboard.md) |
 | Turret encoder calibration | `src/microscope/turret_calibration.py`, `src/microscope/service.py`, `src/orchestrator/web/turret.py`, `turret_preview.py`, `static/console/turret.*` | `test_microscope_turret.py`, `test_microscope_turret_service.py`, `test_console_turret.py`, `test_console_turret.mjs`, `test_console_preview.py` | [microscope.md](docs/microscope.md) |
 | Camera-to-robot calibration | `src/vision/calibration.py`, `src/orchestrator/skills/calibrate.py`, `src/orchestrator/rehearsal.py` | `test_vision_calibration.py`, `test_orchestrator_rehearsal.py` | [vision.md](docs/vision.md#相机到机器人校准) |
-| Sample Search acquisition, calibration, reference images and no-motion matching | `src/orchestrator/sample_search/`, `src/orchestrator/web/sample_search*.py`, `workspaces/sample_search.py`, `static/console/sample-search*`, `src/microscope/raw_snapshot.py` | `test_sample_search*.py`, `test_console_sample_search*.py`, `test_console_sample_search*.mjs`, `test_microscope_sample_search.py` | [Operating manual](docs/sample-search.en.md) |
+| Sample Search acquisition, calibration, reference images and no-motion matching | `src/orchestrator/sample_search/`, `src/orchestrator/web/sample_search*.py`, `workspaces/sample_search.py`, `static/console/sample-search*`, `src/microscope/raw_snapshot.py` | `test_sample_search*.py`, `test_console_sample_search*.py`, `test_console_sample_search*.mjs`, `test_microscope_sample_search.py`, `test_agent_search.py` | [Operating manual](docs/sample-search.en.md) |
 | Trench camera (camera4) measurement for the chip transfer | `src/vision/trench_camera/`, `config/trench_camera.toml`, `config/cameras/trench.json` | `test_vision_trench_camera.py`, `test_chip_transfer.py`, `fixtures/trench_camera/` | [vision.md](docs/vision.md#坩埚槽相机) |
 | Calibration drift check | `src/vision/calibration.py`, `service.py`, `src/orchestrator/skills/vision.py` | `test_vision_drift.py` | [vision.md](docs/vision.md#校准漂移检查) |
 | Wrist camera calibration | `src/vision/wrist_camera.py`, `scripts/wrist_camera_calibrate.py`, `config/cameras/wrist.json` | `test_vision_wrist_camera.py` | [vision.md](docs/vision.md#腕部相机校准) |
@@ -272,7 +275,8 @@ Read only the files that the task needs. The tests are larger than the code, so 
 | Furnace web service | `src/furnace/app.py`, `__main__.py` | `test_furnace_app.py` | [furnace.md](docs/furnace.md) |
 | Microscope recordings and furnace metadata | `src/furnace/recordings.py`, `video.py`, `src/microscope/service.py`, `src/orchestrator/skills/recording.py` | `test_furnace_recordings.py`, `test_furnace_video.py`, `test_furnace_local_run_sync.py`, `test_microscope_panel.py`, `test_orchestrator_recording.py` | [microscope.md](docs/microscope.md), [furnace.md](docs/furnace.md) |
 | Furnace run lifecycle and recovery | `src/furnace/service.py`, `state.py`, `sim.py` | `test_furnace_service.py`, `test_furnace_sim.py` | Module docstrings, [furnace lifecycle ADR](docs/adr/0005-furnace-lifecycle.en.md) |
-| Agent CLI (`labctl` device groups) | `src/orchestrator/agent.py`, `agent_cli.py`, `web/console.py`, `deploy/labctl` | `test_agent_cli.py`, `test_agent_cli_e2e.py`, `test_console.py`, `test_deploy_labctl.py` | [agent-cli.md](docs/agent-cli.md) |
+| Agent CLI (`labctl` device groups, complete search and transfer moves) | `src/orchestrator/agent.py`, `agent_cli.py`, `agent_search.py`, `agent_transfer.py`, `web/console.py`, `deploy/labctl` | `test_agent_cli.py`, `test_agent_cli_e2e.py`, `test_agent_search.py`, `test_agent_transfer.py`, `test_console.py`, `test_deploy_labctl.py` | [agent-cli.md](docs/agent-cli.md) |
+| Furnace agent: instructions, skills and tools over `labctl` and the bench scripts | `agents/furnace/` | `test_furnace_agent_*.py` | [agent-cli.md](docs/agent-cli.md#炉子智能体) |
 | Chip transfer, tray pick check and arm status entrypoints | `src/orchestrator/chip_transfer/`, `src/vision/chip_fit.py`, `scripts/bench/chip_transfer.py`, `pick_check.py`, `arm_status.py`, `config/chip_transfer.toml` | `test_chip_transfer.py`, `test_vision_chip_fit.py` | [bench.md](docs/bench.md#芯片转移) |
 | Arm move collision check | `src/orchestrator/collision.py`, `agent_cli.py` (`robot move`), `config/assets.toml` (`twin-collision`) | `test_orchestrator_collision.py`, `test_agent_cli.py`, `fixtures/collision_world.json` | [agent-cli.md](docs/agent-cli.md#碰撞检查) |
 | Recipe orchestration and rehearsal | `src/orchestrator/`, `recipes/`, `deploy/labctl` | `test_orchestrator_*.py`, `test_recipe_tray_transfer.py`, `test_deploy_labctl.py` | [orchestrator.md](docs/orchestrator.md) |

@@ -73,9 +73,11 @@ Olares 上的智能体用 `labctl` 设备命令组操作实验室设备。每次
 人工在 Operation 分别设置各物镜的搜索半范围。5x、10x、20x 默认使用 5000 个四分之一步脉冲，50x 默认使用 3000。服务的两种自动对焦模式都使用所选物镜保存的范围。Console 和 Agent Connect 使用 local 模式。组合命令可选，从 5x 开始，每次自动对焦验证成功后才继续。
 命令行解析器仍保留旧的 `microscope zero` 和 `microscope home` 快捷命令，但当前基于配置的服务不支持它们。
 
-位移台坐标使用实测轴圈数。绝对 `goto` 要求完成标定、有效限位和未过期的编码器反馈。已存位置使用 Sample Transfer。旧位移台快捷命令 `home`、`zero`、`pose` 和按名称的 `goto` 均不支持。
+位移台坐标使用实测轴圈数。绝对 `goto` 要求完成标定、有效限位和未过期的编码器反馈。已存位置使用 `labctl transfer` 或 Sample Transfer。旧位移台快捷命令 `home`、`zero`、`pose` 和按名称的 `goto` 均不支持。
 
 结果为 `Motor stopped without reaching the requested position.` 时，`stage goto` 再发送 1 次同一目标。重发前等待 1 秒冷却，最多等 3 秒。以下情况不重发：之后有 Stop 或其他命令，服务已锁定，该轴有故障或编码器异常，参考无效，或运动方向上的限位开关已按下。结果中的 `notice` 写明未到位后哪个开关处于按下状态，`retry.attempts` 给出发送次数。Insert 在上限开关旁开始取出时可能立即停止：驱动器唤醒可能压下上限开关，开关闭合过程中的读数可能像下限开关。`--no-wait` 和 `stage call` 只发送一次。
+
+如果位移台电机报告堵转且没有移动，结果中的 `notice` 提示检查电机电源。`labctl transfer` 给出相同提示。
 
 每条命令等待其结果。默认 `--timeout` 为 300 秒。`--no-wait` 在控制台接受命令后返回。
 
@@ -101,6 +103,32 @@ Agent Connect 不提供配方派发。
 
 编码器位移台不能运行旧版 `crucible-load` 或 `crucible-unload` 配方。为编码器重新设计坐标后，才能使用这些目录条目。Sample Transfer 按钮只移动位移台，不替代机器人转移流程。
 
+## 样品搜索和样品转移
+
+| 命令 | 作用 |
+| --- | --- |
+| `labctl search find --reference NAME --to LENS [--movement PERCENT]` | 运行从 5x 到 `LENS` 的[整个搜索](sample-search.md#用-labctl-完成整个搜索) |
+| `labctl search focus --to LENS` | 从 5x 到 `LENS`，依次选择各物镜并[对焦](sample-search.md#整个搜索中的对焦)，不搜索，也不移动位移台 |
+| `labctl search state` | 已存搜索、所选窗口和物镜偏移，以及图像配置 |
+| `labctl search sweep --reference NAME --lens LENS [--movement PERCENT]` | 用当前物镜运行 1 次完整窗口搜索 |
+| `labctl search match --reference NAME --lens LENS` | 在 20x 或 50x 下匹配当前视野，并将匹配居中 |
+| `labctl search offset --lens LENS` | 在 20x 或 50x 下，用已存的物镜偏移返回低一级物镜的目标 |
+| `labctl search report --lens LENS [--out PATH]` | 保存该物镜搜索的报告 JSON |
+| `labctl search reference add NAME --image FILE --panel LENS=X,Y,WIDTH,HEIGHT` | 将特征图像保存为新的搜索图像配置 |
+| `labctl search stop` | 停止搜索、位移台和显微镜 |
+| `labctl transfer insert`, `labctl transfer extract` | 将 Insert 移到 Sample Transfer 的 **Insert Sample** 或 **Extract Sample** 目标 |
+| `labctl transfer microscope` | 将 X 和 Y 移到 Sample Transfer 已存的 **Microscope** 位置 |
+
+- `LENS` 为 `5x`、`20x` 或 `50x`。`--reference` 中的 `NAME` 是搜索图像配置的名称或 ID。
+- `sweep`、`match` 和 `offset` 各运行 `find` 的 1 个步骤。它们不切换物镜，也不自动对焦。先选择物镜并自动对焦。
+- `find`、`focus`、`sweep`、`match`、`offset` 和 `transfer` 取得所用设备，并释放由它们取得的设备。结果未知或被中断后，保留这些设备。
+- 这些命令等待结果。1 次搜索最多用时 1800 秒。
+- `transfer` 不切换物镜。移动前，检查当前物镜的间隙。
+- `--panel` 从图片中裁剪 1 个物镜的图像，单位为图片像素。对每个物镜重复此选项。如果各物镜有单独的图片，为每个物镜使用 `--image LENS=FILE`。
+- `--target LENS=X,Y` 在裁剪后的图像中标记特征。没有此选项时，目标为图像中心。`--exclude LENS=X,Y,WIDTH,HEIGHT` 忽略一个区域，例如标签或比例尺。
+- 图片显示样品的镜像时，不必翻转。
+- 已安装的命令行不能读取 `/home/olares` 中的文件。使用 `--image -`，从 stdin 发送图片。
+
 ## 停止
 
 停止不需要控制权和会话。只发送 1 次，不重试。
@@ -109,6 +137,7 @@ Agent Connect 不提供配方派发。
 | --- | --- |
 | `labctl all stop` | STOP ALL MOTION：控制台停止（同时保持运行）以及机器人、位移台和显微镜的停止 |
 | `labctl <device> stop` | 停止 1 台设备 |
+| `labctl search stop` | 停止搜索、位移台和显微镜 |
 | `labctl furnace stop` | 关闭加热和气体 |
 | `labctl furnace gas-off [CHANNEL]` | 停止 1 路气体，或全部 3 路 |
 
@@ -168,7 +197,7 @@ Agent Connect 不提供配方派发。
 ```
 
 - `outcome`：`ok`、`accepted`、`failed`、`rejected`、`stopped`、`refused`、`unknown`、`interrupted`。
-- `error.code`：`usage`、`invalid`、`not_controlled`、`held_by_other`、`locked`、`busy`、`collision`、`refused`、`failed`、`rejected`、`stopped`、`unknown`、`timeout`、`unreachable`、`interrupted`。
+- `error.code`：`usage`、`invalid`、`not_controlled`、`held_by_other`、`locked`、`busy`、`collision`、`refused`、`failed`、`rejected`、`stopped`、`not_found`、`unknown`、`timeout`、`unreachable`、`interrupted`。
 - `hint`：适用时给出下一条要运行的命令。
 - 停止输出 `results`，每台设备为 `confirmed`、`pending`、`unconfirmed`、`unreachable` 或 `not-configured`。
 - 命令的回复丢失时，命令行最多读取 3 s 设备状态。服务记录了本会话的该命令时，命令行报告记录的结果。机器人命令仍为 `unknown`。
@@ -176,7 +205,7 @@ Agent Connect 不提供配方派发。
 | 退出码 | 含义 | 下一步 |
 | --- | --- | --- |
 | 0 | `ok` 或 `accepted` | 继续 |
-| 1 | 被拒绝、失败、被驳回或已停止 | 读取 `error` 和 `hint` |
+| 1 | 被拒绝、失败、被驳回、已停止或未找到特征 | 读取 `error` 和 `hint` |
 | 2 | 用法错误或参数无效 | 修正调用 |
 | 3 | 结果未知：超时、发送后连接中断或停止未确认 | 先读取状态。未检查前不要重复运动 |
 | 130 | 被中断。命令行已向正在等待的设备发送 1 次停止 | 读取状态 |
@@ -184,6 +213,16 @@ Agent Connect 不提供配方派发。
 ## 实验台入口脚本
 
 `scripts/bench/` 中的脚本以固定步骤和经过检查的参数执行实验台操作：状态读取、气路检查、通气运行、加热运行、芯片转移、托盘取片检查，以及炉子和 Console 部署。所有设备请求都经过 `labctl`。用 `sudo -n /opt/mg400/scripts/bench/<name>.py` 运行。见[实验台入口脚本](bench.md)。
+
+## 炉子智能体
+
+`agents/furnace/` 包含炉子工位的 Claude Code 智能体。它的工具调用 `labctl` 和实验台脚本，并为每个结果给出结论。这些工具不直接连接设备，也不增加限制。
+
+- 在它的目录中启动智能体：`cd agents/furnace && claude --plugin-dir .`。Claude Code 读取 `CLAUDE.md` 以及技能 `firing` 和 `sample-search`。
+- 默认会话为 `furnace-agent-USER`。如果要用其他名称，设置 `QUMUS_FURNACE_SESSION`。
+- 如果要用模拟 Console，先启动演示，再把 `--sim` 放在最前面：`python3 -m tools.console --sim furnace state`。
+- 加热、通气和机械臂运动前，必须取得所有者同意。见[实验台入口脚本](bench.md)。
+- `chip_transfer` 使用设置文件 `agents/furnace/config/chip_transfer.held2.8.toml`。它和 `config/chip_transfer.toml` 只有 `held_width` 不同。
 
 ## 限制
 

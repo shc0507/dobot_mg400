@@ -53,6 +53,11 @@ uv run python -m microscope --demo --bind 127.0.0.1 --port 8770
 Demo mode uses simulated encoder motors and generated microscope frames.
 It uses synthetic focus limits and clearance. These values do not establish safe settings for hardware.
 It keeps calibration, snapshots, and recordings in a private temporary directory and deletes that directory when it closes. It does not read or write the host data directories under `/var/lib/mg400`.
+
+Like firmware version 3, the simulator requires a valid 5x zero for turret movement.
+Without that reference, `OBJ MOVE` and `OBJ GOTO` can return `ERR OBJ NOT_REFERENCED`.
+Release both simulated motors before `OBJ ZERO`.
+
 The service opens its devices only when it starts. Invalid configuration exits with status `2`, and systemd does not restart the service.
 A device or serving failure exits with status `1`, and systemd restarts the service after 10 s. Each start resets the controller board.
 On `SIGINT`, `SIGTERM`, or `SIGHUP`, it cancels work, stops and disables the motors, closes devices, and exits.
@@ -173,7 +178,7 @@ The microscope service has no web page. Operate the microscope in the Furnace wo
 7. Open **Recording** and use **Save snapshot** to save a snapshot.
 
 After switching between 5×, 20×, and 50×, use **Lens offset** in **Operation** to bring the same feature back toward the center.
-Keep microscope control and select **Take stage control**. Choose a complete [Lens Offsets profile](sample-search.en.md) and the **Lens change** direction.
+Keep microscope control and select **Take stage control**. Choose a complete [Lens Offsets profile](sample-search.en.md) and the **Lens change** direction. The profile remains usable after a new turret calibration.
 Check the signed X/Y shifts in rotations. Select **Apply offset** once per change.
 Each application adds the shift to the current encoder position and moves Y, then X. The objective, focus, and Insert stay unchanged. Use **Stop stage** to interrupt the move.
 

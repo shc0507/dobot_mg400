@@ -1,0 +1,12 @@
+[Unit]
+Description=Chip Transfer socket for the test Console
+
+[Socket]
+ListenStream=/run/mg400-chip-transfer-test.sock
+SocketUser=mg400-panel
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -19,6 +19,7 @@ from .calibration_profiles import (
     edit_offset_value,
     import_legacy,
     new_calibration,
+    offset_compatibility,
     separate_objective,
     set_offset_pairs,
     set_offset_position,
@@ -204,8 +205,8 @@ class SampleSearchManager:
             **profile["bindings"],
             **offset_positions.current_bindings(stage, microscope, position),
         }
-        if not calibration_compatibility(profile, bindings)["compatible"]:
-            raise ValueError("The Lens Offsets profile does not match the turret calibration.")
+        if not offset_compatibility(profile, bindings)["compatible"]:
+            raise ValueError("The Lens Offsets profile does not match the current setup.")
         change = offset_positions.lens_change(
             profile, data["source_objective"], data["destination_objective"]
         )

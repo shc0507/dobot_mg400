@@ -150,23 +150,30 @@ def test_rejects_missing_identity_invalid_pairs_arbitrary_offsets_and_drafts(cli
     assert adapter.moves == adapter.commands == adapter.stops == []
 
 
-@pytest.mark.parametrize("reason", ["control", "bounds", "turret", "changed"])
+@pytest.mark.parametrize("reason", ["control", "bounds", "changed"])
 def test_refusals_explain_why_no_move_was_sent(client, rig, reason):
     manager, adapter, saved = rig
     if reason == "control":
         adapter.control = False
     elif reason == "bounds":
         adapter.position["x"] = 9.9
-    elif reason == "turret":
-        microscope = adapter.microscope()
-        microscope["turret_profile"]["digest"] = "different-turret"
-        adapter.microscope = lambda: microscope
     else:
         manager.stores["offset"].save(saved)
     response = client.post(URL, headers=HEADERS, json=correction(saved))
     assert response.status_code == 400
     assert reason in response.get_json()["error"]
     assert adapter.moves == adapter.commands == adapter.stops == []
+
+
+@pytest.mark.parametrize("change", [{"id": "newer"}, {"digest": "newer"}])
+def test_offsets_apply_after_a_new_turret_calibration(client, rig, change):
+    manager, adapter, saved = rig
+    microscope = adapter.microscope()
+    microscope["turret_profile"].update(change)
+    adapter.microscope = lambda: microscope
+    assert client.post(URL, headers=HEADERS, json=correction(saved)).status_code == 202
+    assert finish(client, manager)["status"] == "completed"
+    assert len(adapter.moves) == 1 and not adapter.stops
 
 
 def test_concurrent_move_is_refused_and_reference_change_interrupts_correction(client, rig):

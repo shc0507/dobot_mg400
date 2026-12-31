@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="380" viewBox="0 0 960 380" role="img" aria-labelledby="title desc">
+<!-- olares-folders.svg and olares-folders-dark.svg are the same drawing. Only the style block is different. -->
+<title id="title">Folders on Olares</title><desc id="desc">Your home folder holds your clone, your worktrees and your Claude login. A pull request and a deployment bring a change to /opt. The installed Consoles keep calibration, records and settings in /var/lib/mg400 and /etc/mg400.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.b{font-weight:600}
+.ink{fill:#f0f6fc}.soft{fill:#9da7b3}.plate{fill:#0d1117}
+.t{fill-opacity:.11;stroke-opacity:.45;stroke-width:1.5}
+.i{fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.l{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.d{stroke-dasharray:2 6}
+.line{fill:#7d8590}.line-f{fill:#7d8590}.line-s{stroke:#7d8590}
+.you{fill:#6cb6ff}.you-f{fill:#6cb6ff}.you-s{stroke:#6cb6ff}
+.agent{fill:#f5a267}.agent-f{fill:#f5a267}.agent-s{stroke:#f5a267}
+.console{fill:#56d4c3}.console-f{fill:#56d4c3}.console-s{stroke:#56d4c3}
+.device{fill:#a8b3bf}.device-f{fill:#a8b3bf}.device-s{stroke:#a8b3bf}
+.stop{fill:#ff8079}.stop-f{fill:#ff8079}.stop-s{stroke:#ff8079}
+</style>
+<defs><marker id="line" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="line"/></marker><marker id="you" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="you"/></marker><marker id="agent" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="agent"/></marker><marker id="console" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="console"/></marker><marker id="device" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="device"/></marker><marker id="stop" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="stop"/></marker></defs>
+<rect x="4" y="8" width="276" height="364" rx="16" class="t you-f you-s"/>
+<path transform="translate(22 24) scale(1)" d="M3 5h18v14H3z M7 9.5l3 2.5-3 2.5 M12.5 15H17" class="i you-s"/>
+<text x="58" y="42" class="ink b" font-size="17">Yours</text>
+<text x="24" y="76" class="you m" font-size="13">/olares/home/USER</text>
+<path transform="translate(24 109) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i you-s"/>
+<text x="52" y="123" class="ink m" font-size="13">dobot_mg400/</text>
+<text x="52" y="144" class="soft" font-size="13.5">Your clone, with the agent</text>
+<path transform="translate(24 175) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i you-s"/>
+<text x="52" y="189" class="ink m" font-size="13">console-work/USER/</text>
+<text x="52" y="210" class="soft" font-size="13.5">worktrees/: 1 per change</text>
+<path transform="translate(24 241) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i you-s"/>
+<text x="52" y="255" class="ink m" font-size="13">.claude/</text>
+<text x="52" y="276" class="soft" font-size="13.5">Your Claude login and chats</text>
+<rect x="352" y="8" width="256" height="364" rx="16" class="t console-f console-s"/>
+<path transform="translate(370 24) scale(1)" d="M4 8l8-4.500L20 8v8.500L12 21l-8-4.500z M4 8l8 4.500L20 8 M12 12.500V21" class="i console-s"/>
+<text x="406" y="42" class="ink b" font-size="17">Installed</text>
+<text x="372" y="76" class="console m" font-size="13">/opt</text>
+<path transform="translate(372 109) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i console-s"/>
+<text x="400" y="123" class="ink m" font-size="13">mg400/</text>
+<text x="400" y="144" class="soft" font-size="13.5">Main Console, port 8080</text>
+<path transform="translate(372 175) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i console-s"/>
+<text x="400" y="189" class="ink m" font-size="13">mg400/scripts/bench/</text>
+<text x="400" y="210" class="soft" font-size="13.5">Chip transfer, heat, gas</text>
+<path transform="translate(372 241) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i console-s"/>
+<text x="400" y="255" class="ink m" font-size="13">mg400-twin-test/</text>
+<text x="400" y="276" class="soft" font-size="13.5">Test Console, port 8082</text>
+<rect x="680" y="8" width="276" height="364" rx="16" class="t device-f device-s"/>
+<path transform="translate(698 24) scale(1)" d="M4 6.500C4 4.600 7.600 3.500 12 3.500s8 1.100 8 3-3.600 3-8 3-8-1.100-8-3z M4 6.500v11c0 1.900 3.600 3 8 3s8-1.100 8-3v-11 M4 12c0 1.900 3.600 3 8 3s8-1.100 8-3" class="i device-s"/>
+<text x="734" y="42" class="ink b" font-size="17">Lab data</text>
+<text x="700" y="76" class="device m" font-size="13">/var/lib/mg400</text>
+<path transform="translate(700 109) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i device-s"/>
+<text x="728" y="123" class="ink m" font-size="13">calibration/</text>
+<text x="728" y="144" class="soft" font-size="13.5">Lenses, stage, cameras</text>
+<path transform="translate(700 175) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i device-s"/>
+<text x="728" y="189" class="ink m" font-size="13">runs/</text>
+<text x="728" y="210" class="soft" font-size="13.5">Chips, events, searches</text>
+<path transform="translate(700 241) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i device-s"/>
+<text x="728" y="255" class="ink m" font-size="13">recordings/</text>
+<text x="728" y="276" class="soft" font-size="13.5">Microscope videos</text>
+<path transform="translate(700 307) scale(0.833333)" d="M3 6h6.500l2 2.500H21V19H3z" class="i device-s"/>
+<text x="728" y="321" class="ink m" font-size="13">/etc/mg400/</text>
+<text x="728" y="342" class="soft" font-size="13.5">Settings of this lab</text>
+<path d="M280 190H348" class="l you-s" marker-end="url(#you)"/>
+<path d="M608 190H676" class="l console-s" marker-end="url(#console)" marker-start="url(#console)"/>
+<text x="314" y="176" class="soft" font-size="13" text-anchor="middle">PR,</text>
+<text x="314" y="212" class="soft" font-size="13" text-anchor="middle">deploy</text>
+<text x="642" y="176" class="soft" font-size="13" text-anchor="middle">read,</text>
+<text x="642" y="212" class="soft" font-size="13" text-anchor="middle">write</text>
+</svg>

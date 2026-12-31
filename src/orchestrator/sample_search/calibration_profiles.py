@@ -438,6 +438,27 @@ def calibration_compatibility(profile, bindings, *, allow_stage_reuse=True):
     return binding_compatibility(saved, current, allow_stage_reuse=allow_stage_reuse)
 
 
+def without_turret_profile(result, profile, bindings):
+    """Ignore which turret calibration was active when a profile was saved.
+
+    XY conversions and lens offsets stay valid after a new turret calibration. Missing
+    identities stay mismatches, and all other bindings keep their checks.
+    """
+    saved = profile.get("bindings") or {}
+    ignored = {
+        key
+        for key in ("turret_profile_id", "turret_profile_revision")
+        if saved.get(key) and bindings.get(key)
+    }
+    mismatches = [key for key in result["mismatches"] if key not in ignored]
+    return {**result, "mismatches": mismatches, "compatible": not mismatches}
+
+
+def offset_compatibility(profile, bindings):
+    """Check whether saved lens offsets can move the stage in the current setup."""
+    return without_turret_profile(calibration_compatibility(profile, bindings), profile, bindings)
+
+
 def import_legacy(profile, kind, objective="5x"):
     old = validate_profile(profile)
     result = new_calibration(

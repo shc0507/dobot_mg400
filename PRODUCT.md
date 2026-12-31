@@ -34,11 +34,11 @@ General multi-step planning and generic physical outcome verification remain fut
 | Motion | Dobot MG400 arm, vacuum suction, wrist view, keyboard jog, encoder stage controls and the manual microscope map. |
 | Cameras | Bench camera, thermal camera, and Toupcam previews. |
 | Furnace | Furnace and gas operation, microscope operation, recordings, and human calibration. |
-| Sample Transfer | Move the stage to saved positions. On a configured Console, use Chip Transfer to move a chip between the tray and the crucible. |
+| Sample Transfer | Move the stage to saved positions. The Chip Transfer panel is not used now. The agent on Olares transfers chips. |
 | Sample Search | Find a marked chip feature at 5x and refine its position at 20x and 50x. Start each objective separately. |
 | Twin | A read-only 3D bench view with calibrated stage geometry. Unknown axis positions stay unverified. |
-| Agent Connect | Invitations, connected agents, operator control, and test views. |
-| Account | Manage shared Token Station keys and personal Claude Code subscription profiles. Track the active session and usage by signer. The signature grants no equipment control. |
+| Agent Connect | Not used now. Invitations, connected agents, operator control, and test views. |
+| Account | Not used now. Manage shared Token Station keys and personal Claude Code subscription profiles. Track the active session and usage by signer. The signature grants no equipment control. |
 | Optional | Position Finder (legacy), disabled by default. Its image measurements do not drive Motion or Sample Transfer. |
 
 The chip passport at `/chip` shows saved records for the exact chip identifier. Historical records do not establish a chip's current location.
@@ -55,7 +55,7 @@ Use short labels and omit descriptions that the layout makes unnecessary. Keep S
 - A valid short, single-use invitation grants agent connection access. The connection starts as an observer session. Normal commands require an explicit operator grant.
 - Only 1 agent operator holds a Console grant at a time. Per-device leases still permit only 1 controller for each device. The Console does not take another client's lease.
 - Connection, reconnection, profile selection, and an operator grant start no equipment. Supported catalog actions define agent access to Console functions.
-- Agent Connect uses HTTP and WebSocket interfaces. Shell agents on Olares also have the separate [`labctl` device interface](docs/agent-cli.en.md).
+- Agent Connect uses HTTP and WebSocket interfaces. It is not used now. The agent on Olares uses the [`labctl` device interface](docs/agent-cli.en.md). See [Work with the lab on Olares](docs/working-on-olares.en.md).
 
 ## Operating rules
 

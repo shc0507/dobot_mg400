@@ -10,6 +10,7 @@ Development instructions for **AI Chemistry Console**. Use this file for workflo
 | [PRODUCT.md](PRODUCT.md) | Users, capabilities, constraints, and product scope |
 | [DESIGN.md](DESIGN.md) | UI layout, themes, controls, and feedback conventions |
 | [GLOSSARY.md](GLOSSARY.md) | Shared English and Chinese terms |
+| [Work with the lab on Olares](docs/working-on-olares.en.md) | How people and the agent on Olares use the lab, folders and account setup |
 | [System design](docs/system-design.en.md) | Console and agent responsibilities, communication, and independent development |
 
 Read [domain guidance](docs/agents/domain.md) and the relevant [architecture decisions](docs/adr/) before exploring an unfamiliar area.
@@ -52,8 +53,8 @@ Use the area map below to select code, tests, and detailed guides. Do not read t
 
 ### Olares development files
 
-Use `work/mark/<task>/` on the PC. On Olares, use the folders below under `/home/olares/console-work/mark/`.
-Reserve sibling directories under `/home/olares/console-work/` for other contributors. Preserve their worktrees and defaults.
+Use `work/mark/<task>/` on the PC. On Olares, use the folders below under `/olares/home/mark/console-work/mark/`.
+Other contributors use `/olares/home/USER/`. Preserve their files, worktrees and defaults.
 
 | Directory | Contents |
 | --- | --- |
@@ -67,7 +68,7 @@ Reserve sibling directories under `/home/olares/console-work/` for other contrib
 - Mark is responsible for generated work and archives under `mark/`. Add `Author: Mark` to the task README or manifest and, where practical, new scripts and reports.
 - Preserve copied source and third-party attribution. Do not rewrite Git history or change OS ownership for attribution.
 - Keep `/home/olares/dobot_mg400`, system and application directories, and shared `YYYY-MM-DD.en.md` logs in place. Preserve existing `work/` evidence.
-- Large temporary files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Record the location in `/home/olares/console-work/mark/scratch/<task>/`.
+- Large temporary files can use `/var/tmp/ai-chemistry-console/mark/<task>/`. Record the location in `/olares/home/mark/console-work/mark/scratch/<task>/`.
 - Before moving or deleting anything, check ownership, active processes, services, Git worktrees, environments and links. Use `git worktree move` for registered worktrees. Verify the new paths. Retain a compatibility link only for a known dependency.
 
 ### Mark's working context

@@ -133,7 +133,7 @@ If `/opt/mg400` has no `origin`, add it first:
 git -C /opt/mg400 remote add origin https://github.com/shc0507/dobot_mg400.git
 ```
 
-Olares has no GitHub write credentials and cannot push. Change the code locally, then push it to GitHub.
+`/opt/mg400` has no GitHub write credentials. Change the code in your own account, then push it to GitHub. See [Work with the lab on Olares](working-on-olares.en.md#change-the-code).
 
 ### When GitHub is unavailable
 

@@ -3,25 +3,38 @@
 # AI Chemistry Console
 
 A lab control system hosted on Olares. It connects a Dobot MG400 robot, motorized stages, cameras, microscope, furnace, and gas controllers.
-Humans use the web dashboard to operate and debug equipment. External agents use Agent Connect to read structured state and request supported operations.
+An AI agent on Olares operates the equipment for you. The web dashboard shows the lab and gives manual control.
 
 **Develop better tools in the Console. Develop a better operator in the agent.**
 
 The Console contains explicitly programmed drivers, checks, and operations. An agent is a separate entity that combines code, language models, and human direction.
 Both evolve through a defined communication contract. Better tools and better operators support better experiments.
 
-![System overview: human and agent interfaces connect to the Console on Olares, which owns the hardware services.](docs/images/system-overview.svg)
-
 Read the [system design](docs/system-design.en.md) for responsibilities, communication channels, and the independent development cycles.
+
+## How we work now
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-we-work-dark.svg">
+  <img src="docs/images/how-we-work.svg" width="960" alt="You ask the AI agent on Olares in a terminal, or open the Console in a browser. The agent sends labctl commands to the Console. The Console sends them to the device services, which operate the equipment.">
+</picture>
+
+- **Ask the agent** to run experiments, search features and transfer chips. It runs on Olares in your own account and uses `labctl`.
+- **Open the web page** to watch the lab, to operate a device by hand, and to stop.
+
+**[Work with the lab on Olares](docs/working-on-olares.en.md)** explains the system, the folders and the way of 1 command. To begin, [set up your account](docs/working-on-olares.en.md#set-up-your-account), then [start the agent](docs/working-on-olares.en.md#start-the-agent). Your own agent can do the setup with the [setup prompt](docs/working-on-olares.en.md#setup-prompt).
+
+**Account**, its API keys, **Chip Transfer** and **Agent Connect** are still in the web page. [We do not use them now](docs/working-on-olares.en.md#features-that-we-do-not-use-now).
 
 ## Start here
 
 | I want to… | Start with |
 | --- | --- |
+| Set up my account on Olares and work with the agent | [Work with the lab on Olares](docs/working-on-olares.en.md) |
 | Understand the architecture and design goals | [System design](docs/system-design.en.md) |
 | Operate the lab from a browser | [Console guide](docs/dashboard.en.md) |
-| Connect my own agent | [External agent integration](docs/agent-connect/README.md) and the [adaptation prompt below](#connect-an-external-agent) |
-| Use the existing local agent portal | [Agent Connect guide](docs/agent-connect.en.md) |
+| Connect my own agent (not used now) | [External agent integration](docs/agent-connect/README.md) and the [adaptation prompt below](#connect-an-external-agent) |
+| Use the existing local agent portal (not used now) | [Agent Connect guide](docs/agent-connect.en.md) |
 | Develop or test changes without equipment | [Development reference](docs/development.en.md) and [recipe rehearsal](docs/orchestrator.en.md) |
 | Install, update, or troubleshoot Olares | [Deployment](docs/deploy.en.md) and [host maintenance](docs/olares.en.md) |
 
@@ -46,6 +59,8 @@ Before hardware operation, read the prerequisites and Stop instructions in the r
 | Bench scripts for gas, heating, chip transfer and deployment | [Bench entrypoints](docs/bench.en.md) |
 
 ## Connect an external agent
+
+We do not use this interface now. [The agent on Olares](docs/working-on-olares.en.md) uses `labctl`.
 
 A human starts adaptation before the agent operates equipment. Read [project knowledge](docs/agent-connect/project-knowledge.md), then the [communication contract](docs/agent-connect/communication-contract.md).
 The first explains the lab. The second defines messages, units, control, results, and compatibility.

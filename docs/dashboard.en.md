@@ -255,6 +255,8 @@ Schema versions `1` and `2` retain their millimetre coordinates and source metad
 
 #### Chip Transfer
 
+We do not use this panel now. The agent on Olares transfers chips. See [Work with the lab on Olares](working-on-olares.en.md#features-that-we-do-not-use-now).
+
 Open **Sample Transfer** → **Chip Transfer** on the test Console at port 8082. Release separate control of the arm, stage and vision service first. Select **Take control**. Other pages can monitor the transfer.
 
 Keep **Chip Transfer** open in the original tab. You can switch browser tabs or applications, or minimize the window. The Console continues the transfer while the controlling page stays connected. Return to the tab to see the latest progress. Leaving **Chip Transfer** within the Console, reloading the page or closing it requests a stop. If the Console receives no heartbeat or valid connection reply for 3 seconds, it requests a stop. Inspect the transfer before continuing.
@@ -309,6 +311,8 @@ The Twin workspace shows a 3D bench model with live robot, microscope turret and
 - Above 50 °C the furnace glows. The glow is full at 1000 °C. A tag above the furnace shows PV.
 
 ### Account workspace
+
+We do not use this workspace or its API keys now. Each person uses their own Linux account and Claude login on Olares. See [Work with the lab on Olares](working-on-olares.en.md#features-that-we-do-not-use-now).
 
 If the Consoles on ports 8080 and 8082 use the same Account database, they share 1 API session. The Console attributes requests to the signer. It does not verify the selected name. The signature grants no equipment control.
 

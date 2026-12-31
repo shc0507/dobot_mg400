@@ -133,7 +133,7 @@ du -xsh /home/olares/dobot_mg400 /home/olares/console-work/mark /var/lib/mg400-w
 git -C /opt/mg400 remote add origin https://github.com/shc0507/dobot_mg400.git
 ```
 
-Olares 没有 GitHub 写入凭据，不能推送。在本地修改代码，推送到 GitHub。
+`/opt/mg400` 没有 GitHub 写入凭据。在你自己的账户中修改代码，再推送到 GitHub。见[在 Olares 上使用实验室](working-on-olares.md#修改代码)。
 
 ### 无法访问 GitHub 时
 

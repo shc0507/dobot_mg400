@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400" role="img" aria-labelledby="title desc">
+<!-- one-command.svg and one-command-dark.svg are the same drawing. Only the style block is different. -->
+<title id="title">The way of 1 command</title><desc id="desc">You ask. The agent picks the command. Its tool sends the command once with labctl. The Console checks the control. The service checks the limits, moves the device and reads it back. The agent reports a verdict with the reading.</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif}.m{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.b{font-weight:600}
+.ink{fill:#f0f6fc}.soft{fill:#9da7b3}.plate{fill:#0d1117}
+.t{fill-opacity:.11;stroke-opacity:.45;stroke-width:1.5}
+.i{fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.l{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.d{stroke-dasharray:2 6}
+.line{fill:#7d8590}.line-f{fill:#7d8590}.line-s{stroke:#7d8590}
+.you{fill:#6cb6ff}.you-f{fill:#6cb6ff}.you-s{stroke:#6cb6ff}
+.agent{fill:#f5a267}.agent-f{fill:#f5a267}.agent-s{stroke:#f5a267}
+.console{fill:#56d4c3}.console-f{fill:#56d4c3}.console-s{stroke:#56d4c3}
+.device{fill:#a8b3bf}.device-f{fill:#a8b3bf}.device-s{stroke:#a8b3bf}
+.stop{fill:#ff8079}.stop-f{fill:#ff8079}.stop-s{stroke:#ff8079}
+</style>
+<defs><marker id="line" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="line"/></marker><marker id="you" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="you"/></marker><marker id="agent" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="agent"/></marker><marker id="console" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="console"/></marker><marker id="device" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="device"/></marker><marker id="stop" viewBox="0 0 10 10" refX="8.500" refY="5" markerWidth="6.500" markerHeight="6.500" orient="auto-start-reverse"><path d="M1 1.200L9 5L1 8.800z" class="stop"/></marker></defs>
+<rect x="4" y="8" width="272" height="132" rx="12" class="t you-f you-s"/>
+<path transform="translate(22 26) scale(1)" d="M3 5h18v14H3z M7 9.5l3 2.5-3 2.5 M12.5 15H17" class="i you-s"/>
+<text x="58" y="45" class="ink b" font-size="17">1. You ask</text>
+<text x="24" y="82" class="soft" font-size="15">“Search this feature</text>
+<text x="24" y="105" class="soft" font-size="15">up to 50x.”</text>
+<rect x="344" y="8" width="272" height="132" rx="12" class="t agent-f agent-s"/>
+<path transform="translate(362 26) scale(1)" d="M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2.6 2.6 M15.4 15.4L18 18 M18 6l-2.6 2.6 M8.6 15.4L6 18" class="i agent-s"/>
+<text x="398" y="45" class="ink b" font-size="17">2. Agent plans</text>
+<text x="364" y="82" class="soft" font-size="15">Reads its skill and</text>
+<text x="364" y="105" class="soft" font-size="15">chooses the command</text>
+<rect x="684" y="8" width="272" height="132" rx="12" class="t agent-f agent-s"/>
+<path transform="translate(702 26) scale(1)" d="M6 3h9l4 4v14H6z M9.500 11h6 M9.500 14.500h6 M9.500 18h3.500" class="i agent-s"/>
+<text x="738" y="45" class="ink b" font-size="17">3. Tool sends</text>
+<text x="704" y="82" class="soft" font-size="15">Calls labctl once, with</text>
+<text x="704" y="105" class="soft" font-size="15">its own session name</text>
+<rect x="684" y="236" width="272" height="132" rx="12" class="t console-f console-s"/>
+<path transform="translate(702 254) scale(1)" d="M4 7h9 M17 7h3 M4 12h3 M11 12h9 M4 17h10 M18 17h2 M15 5v4 M9 10v4 M16 15v4" class="i console-s"/>
+<text x="738" y="273" class="ink b" font-size="17">4. Console checks</text>
+<text x="704" y="310" class="soft" font-size="15">Who controls the device?</text>
+<text x="704" y="333" class="soft" font-size="15">Then forwards it once</text>
+<rect x="344" y="236" width="272" height="132" rx="12" class="t device-f device-s"/>
+<path transform="translate(362 254) scale(1)" d="M4 5h16v5.5H4z M4 13.5h16V19H4z M7.5 7.8h.01 M7.5 16.2h.01 M11 7.8h5.5 M11 16.2h5.5" class="i device-s"/>
+<text x="398" y="273" class="ink b" font-size="17">5. Service moves</text>
+<text x="364" y="310" class="soft" font-size="15">Checks the limits, moves,</text>
+<text x="364" y="333" class="soft" font-size="15">reads the device back</text>
+<rect x="4" y="236" width="272" height="132" rx="12" class="t agent-f agent-s"/>
+<path transform="translate(22 254) scale(1)" d="M4.500 12.500l5 5L19.500 7" class="i agent-s"/>
+<text x="58" y="273" class="ink b" font-size="17">6. Agent reports</text>
+<text x="24" y="310" class="soft" font-size="15">confirmed, with the</text>
+<text x="24" y="333" class="soft" font-size="15">reading, or the problem</text>
+<path d="M276 74H340" class="l you-s" marker-end="url(#you)"/>
+<path d="M616 74H680" class="l agent-s" marker-end="url(#agent)"/>
+<path d="M820 140V232" class="l agent-s" marker-end="url(#agent)"/>
+<rect x="783" y="171" width="74" height="30" rx="15" class="plate"/>
+<rect x="783" y="171" width="74" height="30" rx="15" class="t agent-f agent-s"/>
+<text x="820" y="191" class="agent m" font-size="14" text-anchor="middle">labctl</text>
+<path d="M684 302H620" class="l console-s" marker-end="url(#console)"/>
+<path d="M344 302H280" class="l device-s" marker-end="url(#device)"/>
+<path d="M140 236V144" class="l agent-s" marker-end="url(#agent)"/>
+<text x="156" y="195" class="soft" font-size="14">answer in the terminal</text>
+</svg>

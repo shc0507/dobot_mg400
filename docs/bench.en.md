@@ -2,7 +2,12 @@
 
 The scripts in `scripts/bench/` run bench operations with fixed steps and checked arguments. Use them in place of one-off scripts. Each script does 1 operation with 1 command, sends every device request through `labctl` and the services, and writes a result folder.
 
-The scripts do not replace the owner's approval. Heating, gas flow, deployment and arm motion need the owner's yes for each run.
+The scripts do not replace the owner's yes:
+
+- Heating, gas flow and arm motion need the owner's yes for the experiment plan. The plan gives the temperatures, the gas, the duration and the devices.
+- 1 yes covers all runs inside the plan. It also covers scripts that an agent writes for the plan. These scripts operate devices only through `labctl` and `scripts/bench/`.
+- A run outside the plan needs a new yes.
+- Each deployment needs the owner's yes.
 
 ## Scripts
 
@@ -11,12 +16,12 @@ The scripts do not replace the owner's approval. Heating, gas flow, deployment a
 | `status.py` | Read-only: `labctl all state`, the service units and the Console commit | Not needed |
 | `arm_status.py` | Read-only: robot, stage, furnace, chip record, and what blocks each chip transfer command | Not needed |
 | `gas_check.py` | Probes the gas port and checks that all valves stay closed. Opens no gas | Not needed. It takes the furnace lease |
-| `gas_run.py` | Flow steps on Gas 1 with a watchdog, then close | Needed |
-| `heat_run.py` | 1 native heating step with a watchdog, then 1 furnace stop | Needed |
-| `furnace_deploy.py` | Fast-forward `/opt/mg400` and restart `mg400-furnace` | Needed |
-| `web_deploy.py` | Fast-forward `/opt/mg400` and restart the main Console | Needed |
-| `chip_transfer.py` | Carry 1 chip between the tray and the crucible trench | Needed, except `status` |
-| `pick_check.py` | Pick and put chips on the tray, with a look after each put | Needed |
+| `gas_run.py` | Flow steps on Gas 1 with a watchdog, then close | For the plan |
+| `heat_run.py` | 1 native heating step with a watchdog, then 1 furnace stop | For the plan |
+| `furnace_deploy.py` | Fast-forward `/opt/mg400` and restart `mg400-furnace` | For each deployment |
+| `web_deploy.py` | Fast-forward `/opt/mg400` and restart the main Console | For each deployment |
+| `chip_transfer.py` | Carry 1 chip between the tray and the crucible trench | For the plan, except `status` |
+| `pick_check.py` | Pick and put chips on the tray, with a look after each put | For the plan |
 
 `--dry-run` and `--sim` need no owner's yes. `--dry-run` reads the live state and sends no command that changes a device. `--sim` uses only the simulator.
 
@@ -43,7 +48,7 @@ sudo -n /opt/mg400/scripts/bench/<name>.py [ARGUMENTS]
 
 - A permission rule for an agent session names this exact path. The copy in `/opt/mg400` belongs to root and changes only through a deployment. Do not allow a copy in a checkout or in a work folder.
 - The furnace and gas scripts and the deploy scripts refuse to start without root.
-- Do a dry run first, and read the commands that it prints. Then ask for the owner's yes and run the same command without `--dry-run`.
+- Do a dry run first, and read the commands that it prints. If the run is inside the approved plan, run the same command without `--dry-run`. If it is not, get the owner's yes first.
 - `--session NAME` sets the `labctl` session that holds the leases. The default is `bench-<name>`, for example `bench-gas-run` or `bench-chip_transfer`.
 - For development, run a copy in a checkout with `--dry-run` or `--sim` only. For example: `uv run python scripts/bench/chip_transfer.py to-crucible --sim`.
 

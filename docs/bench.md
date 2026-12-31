@@ -2,7 +2,12 @@
 
 `scripts/bench/` 中的脚本以固定步骤和经过检查的参数执行实验台操作。用它们代替一次性脚本。每个脚本用 1 条命令完成 1 项操作，所有设备请求都经过 `labctl` 和各服务，并写入结果目录。
 
-脚本不代替所有者的批准。加热、通气、部署和机械臂运动每次运行前都必须取得所有者同意。
+脚本不代替所有者同意：
+
+- 加热、通气和机械臂运动前，必须取得所有者对实验计划的同意。计划写明温度、气体、时长和设备。
+- 1 次同意适用于计划内的所有运行，也适用于智能体为该计划编写的脚本。这些脚本只通过 `labctl` 和 `scripts/bench/` 操作设备。
+- 超出计划的运行必须重新取得同意。
+- 每次部署都必须取得所有者同意。
 
 ## 脚本
 
@@ -11,12 +16,12 @@
 | `status.py` | 只读：`labctl all state`、服务单元和 Console 提交 | 不必 |
 | `arm_status.py` | 只读：机器人、位移台、炉子、芯片记录，以及阻止各芯片转移命令的原因 | 不必 |
 | `gas_check.py` | 探测气路端口，检查所有阀门保持关闭。不打开气体 | 不必。它会取得炉子租约 |
-| `gas_run.py` | 对 Gas 1 按步通气，带看门狗，然后关闭 | 必须 |
-| `heat_run.py` | 1 个原生加热程序段，带看门狗，然后停止炉子 1 次 | 必须 |
-| `furnace_deploy.py` | 快进 `/opt/mg400`，重启 `mg400-furnace` | 必须 |
-| `web_deploy.py` | 快进 `/opt/mg400`，重启主 Console | 必须 |
-| `chip_transfer.py` | 在托盘和坩埚槽之间搬运 1 片芯片 | 必须，`status` 除外 |
-| `pick_check.py` | 在托盘上取片和放片，每次放片后观察 | 必须 |
+| `gas_run.py` | 对 Gas 1 按步通气，带看门狗，然后关闭 | 按计划 |
+| `heat_run.py` | 1 个原生加热程序段，带看门狗，然后停止炉子 1 次 | 按计划 |
+| `furnace_deploy.py` | 快进 `/opt/mg400`，重启 `mg400-furnace` | 每次部署 |
+| `web_deploy.py` | 快进 `/opt/mg400`，重启主 Console | 每次部署 |
+| `chip_transfer.py` | 在托盘和坩埚槽之间搬运 1 片芯片 | 按计划，`status` 除外 |
+| `pick_check.py` | 在托盘上取片和放片，每次放片后观察 | 按计划 |
 
 `--dry-run` 和 `--sim` 不必取得所有者同意。`--dry-run` 读取实时状态，不发送任何改变设备的命令。`--sim` 只使用模拟器。
 
@@ -43,7 +48,7 @@ sudo -n /opt/mg400/scripts/bench/<name>.py [ARGUMENTS]
 
 - 智能体会话的权限规则写明这个确切路径。`/opt/mg400` 中的副本属于 root，只通过部署改变。不要允许检出目录或工作目录中的副本。
 - 没有 root 权限时，炉子和气体脚本以及部署脚本拒绝启动。
-- 先做试运行，阅读它打印的命令。然后取得所有者同意，去掉 `--dry-run` 运行同一条命令。
+- 先做试运行，阅读它打印的命令。如果运行在已同意的计划内，去掉 `--dry-run` 运行同一条命令。如果不在，先取得所有者同意。
 - `--session NAME` 设置持有租约的 `labctl` 会话。默认值为 `bench-<name>`，例如 `bench-gas-run` 或 `bench-chip_transfer`。
 - 开发时，检出目录中的副本只用 `--dry-run` 或 `--sim` 运行。例如：`uv run python scripts/bench/chip_transfer.py to-crucible --sim`。
 
